@@ -28,7 +28,9 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import {
   generateSupabaseId,
-  fetchAllFromSupabase,
+  fetchTableSmartCachedFromSupabase,
+  updateSupabaseTableCacheRow,
+  removeSupabaseTableCacheRow,
   mapRawRow,
   saveOvertimeEntryToSupabase,
   deleteOvertimeEntryFromSupabase,
@@ -425,16 +427,12 @@ export const OvertimeEntries: React.FC<OvertimeEntriesProps> = ({
     };
 
     loadReasons();
-    const unsub = subscribeSupabaseTableChanges('overtime_reasons_rt', ['reasons_library'], () => {
-      loadReasons();
-    });
     return () => {
       mounted = false;
-      if (unsub) unsub();
     };
   }, []);
 
-  // Escuta em tempo real no Supabase da coleção `overtime_entries` (com hidratação /api/sync/overtime se vazio)
+  // Escuta em tempo real no Supabase da coleção `overtime_entries` (com cache enxuto e hidratação /api/sync/overtime se vazio)
   useEffect(() => {
     setIsLoading(true);
     let isMounted = true;
@@ -442,7 +440,13 @@ export const OvertimeEntries: React.FC<OvertimeEntriesProps> = ({
     const loadEntries = async () => {
       try {
         const deletedIds = getDeletedOvertimeEntryIds();
-        const rows = await fetchAllFromSupabase('overtime_entries', 'date', false);
+        const rows = await fetchTableSmartCachedFromSupabase('overtime_entries', {
+          orderBy: 'date',
+          ascending: false,
+          hasUpdatedAt: false,
+          selectColumns: 'id, raw_data',
+          ttlMs: 300000
+        });
         if (!isMounted) return;
 
         let rawList = rows.map(r => mapRawRow<any>(r));
@@ -532,6 +536,7 @@ export const OvertimeEntries: React.FC<OvertimeEntriesProps> = ({
       const oldRow = payload?.old;
 
       if (ev === 'DELETE' && oldRow?.id) {
+        removeSupabaseTableCacheRow('overtime_entries', String(oldRow.id));
         setEntries(prev => {
           const next = prev.filter(item => item.id !== oldRow.id);
           try { localStorage.setItem('manupack_overtime_entries', JSON.stringify(next)); } catch {}
@@ -541,6 +546,7 @@ export const OvertimeEntries: React.FC<OvertimeEntriesProps> = ({
       }
 
       if ((ev === 'INSERT' || ev === 'UPDATE') && newRow?.id) {
+        updateSupabaseTableCacheRow('overtime_entries', { id: newRow.id, raw_data: newRow.raw_data ?? newRow });
         const deletedIds = getDeletedOvertimeEntryIds();
         const mapped = mapRawRow<any>(newRow);
         if (!mapped || mapped.isDeleted || deletedIds.has(newRow.id) || String(newRow.id).startsWith('ot_')) {

@@ -498,6 +498,75 @@
         "updatedAt": { "type": "string" }
       },
       "required": ["id", "machine", "shift", "cyclePeriod", "goalMet"]
+    },
+    "OperatorTrainingSheet": {
+      "title": "Operator Training Sheet",
+      "description": "Individual operator training matrix and qualification scores.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "operatorName": { "type": "string" },
+        "sector": { "type": "string" },
+        "machine": { "type": "string" },
+        "modules": { "type": "array" },
+        "lastUpdated": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "operatorName"]
+    },
+    "OperatorPenalty": {
+      "title": "Operator Penalty",
+      "description": "Operational occurrences and disciplinary penalties linked to operators.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "operatorName": { "type": "string" },
+        "reason": { "type": "string" },
+        "severity": { "type": "string" },
+        "date": { "type": "string" },
+        "notes": { "type": "string" }
+      },
+      "required": ["id", "operatorName", "reason"]
+    },
+    "CompanyNotice": {
+      "title": "Company Notice",
+      "description": "Factory-wide notices and announcements displayed on dashboards and TV screens.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "content": { "type": "string" },
+        "author": { "type": "string" },
+        "priority": { "type": "string" },
+        "date": { "type": "string" },
+        "isActive": { "type": "boolean" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "title"]
+    },
+    "WeeklyMeeting": {
+      "title": "Weekly Meeting",
+      "description": "Weekly production meeting minutes and action plans.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "date": { "type": "string" },
+        "title": { "type": "string" },
+        "notes": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id"]
+    },
+    "DeletedProductionEntry": {
+      "title": "Deleted Production Entry",
+      "description": "Tombstone records tracking deleted production entry IDs across devices.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "deletedAt": { "type": "string" },
+        "deletedBy": { "type": "string" }
+      },
+      "required": ["id"]
     }
   },
   "firestore": {
@@ -509,6 +578,7 @@
     "shifts": { "schema": "Shift", "description": "Available shifts" },
     "collaborators": { "schema": "Collaborator", "description": "Central database of collaborators" },
     "training_records": { "schema": "TrainingRecord", "description": "Saved training forms" },
+    "operator_training_sheets": { "schema": "OperatorTrainingSheet", "description": "Operator qualification matrices" },
     "training_template": { "schema": "TrainingTemplate", "description": "Layout configuration for training PDF" },
     "fcm_tokens": { "schema": "FcmToken", "description": "Push notification tokens" },
     "stock_entries": { "schema": "StockEntry", "description": "Daily physical stock inventory entries" },
@@ -525,6 +595,10 @@
     "reasons_library": { "schema": "SystemReason", "description": "User-saved custom justifications library for Extrusion, Ribbon, Stoppages and Overtime" },
     "custom_sectors": { "schema": "CustomSector", "description": "Custom user-created sectors on the personnel board" },
     "bonus_incidents": { "schema": "BonusIncident", "description": "Disciplinary, medical and operational incidents impacting bonus" },
-    "machine_goal_configs": { "schema": "MachineGoalConfig", "description": "Machine and shift bonus evaluation criteria by kg/h and stops" }
+    "machine_goal_configs": { "schema": "MachineGoalConfig", "description": "Machine and shift bonus evaluation criteria by kg/h and stops" },
+    "operator_penalties": { "schema": "OperatorPenalty", "description": "Operator disciplinary and operational occurrences" },
+    "company_notices": { "schema": "CompanyNotice", "description": "Company-wide announcements and notices" },
+    "weekly_meetings": { "schema": "WeeklyMeeting", "description": "Weekly meeting minutes and action plans" },
+    "deletedProductionEntries": { "schema": "DeletedProductionEntry", "description": "Tombstones for deleted production entries" }
   }
 }

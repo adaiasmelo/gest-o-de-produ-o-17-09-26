@@ -25,7 +25,9 @@ import {
   History,
   Check,
   ChevronDown,
-  ChevronUp
+  ChevronUp,
+  Database,
+  RefreshCw
 } from 'lucide-react';
 import {
   generateSupabaseId,
@@ -33,8 +35,16 @@ import {
   saveMaintenanceIssueToSupabase,
   updateMaintenanceIssueInSupabase,
   deleteMaintenanceIssueFromSupabase,
-  subscribeSupabaseTableChanges
+  subscribeSupabaseTableChanges,
+  updateSupabaseTableCacheRow,
+  removeSupabaseTableCacheRow,
+  isFirebaseFailoverActive
 } from '../lib/supabase';
+import {
+  getFirebaseAuthState,
+  signInWithGoogleForFirebase,
+  hasFirestorePermissionError
+} from '../lib/firebase';
 import { MaintenanceIssue, MaintenancePriority, MaintenanceStatus, MaintenanceProgressEntry, SystemUser, Employee, ProductionEntry, RibbonCuttingEntry, Shift } from '../types';
 import { MaintenanceDowntimeAnalyticsView } from './MaintenanceDowntimeAnalyticsView';
 import jsPDF from 'jspdf';
@@ -470,33 +480,86 @@ export const MaintenanceTab: React.FC<MaintenanceTabProps> = ({
     return Array.from(setOfMachines).sort();
   }, [employees]);
 
-  // Fetch issues real-time from Supabase
+  const [firebaseAuthConnected, setFirebaseAuthConnected] = useState<boolean>(() => getFirebaseAuthState().signedIn);
+  const [isFailoverActive, setIsFailoverActive] = useState<boolean>(() => isFirebaseFailoverActive() || hasFirestorePermissionError());
+  const [isConnectingGoogle, setIsConnectingGoogle] = useState<boolean>(false);
+
+  const handleConnectGoogleMaintenance = async () => {
+    if (isConnectingGoogle) return;
+    setIsConnectingGoogle(true);
+    try {
+      const res = await signInWithGoogleForFirebase();
+      if (res.user) {
+        setFirebaseAuthConnected(true);
+        const data = await fetchMaintenanceIssuesFromSupabase(true);
+        setIssues(data);
+        setSelectedIssueIds((prev) => prev.filter((id) => data.some((d) => d.id === id)));
+      }
+    } finally {
+      setIsConnectingGoogle(false);
+    }
+  };
+
+  // Fetch issues real-time from Supabase / Firebase Firestore failover
   useEffect(() => {
     let mounted = true;
-    const loadIssues = async () => {
+    const loadIssues = async (forceRefresh = false) => {
       try {
-        const data = await fetchMaintenanceIssuesFromSupabase();
+        const data = await fetchMaintenanceIssuesFromSupabase(forceRefresh);
         if (!mounted) return;
         setIssues(data);
         setSelectedIssueIds((prev) => prev.filter((id) => data.some((d) => d.id === id)));
+        setIsFailoverActive(isFirebaseFailoverActive() || hasFirestorePermissionError());
       } catch (error) {
-        console.error('Erro ao carregar manutenção do Supabase:', error);
+        console.error('Erro ao carregar manutenção:', error);
       } finally {
         if (mounted) setLoading(false);
       }
     };
 
-    loadIssues();
+    loadIssues(false);
+
+    const handleFirebaseAuthChange = () => {
+      if (!mounted) return;
+      const st = getFirebaseAuthState();
+      setFirebaseAuthConnected(st.signedIn);
+      setIsFailoverActive(isFirebaseFailoverActive() || st.permissionDenied);
+      if (st.signedIn) {
+        loadIssues(true);
+      }
+    };
+    const handleSupabaseStatusChange = () => {
+      if (!mounted) return;
+      setIsFailoverActive(isFirebaseFailoverActive() || hasFirestorePermissionError());
+      if (!isFirebaseFailoverActive()) {
+        loadIssues(true);
+      }
+    };
+    window.addEventListener('firebase_auth_status_changed', handleFirebaseAuthChange);
+    window.addEventListener('supabase_status_changed', handleSupabaseStatusChange);
+
     const unsubscribe = subscribeSupabaseTableChanges('maintenance_realtime', ['maintenance_requests'], (_tbl, payload) => {
       if (!mounted) return;
       if (payload?.eventType === 'DELETE' && payload?.old?.id) {
         const deletedId = payload.old.id;
+        removeSupabaseTableCacheRow('maintenance_requests', String(deletedId));
         setIssues(prev => prev.filter(i => i.id !== deletedId));
         setSelectedIssueIds(prev => prev.filter(id => id !== deletedId));
         return;
       }
       if ((payload?.eventType === 'INSERT' || payload?.eventType === 'UPDATE') && payload?.new) {
         const row = payload.new;
+        updateSupabaseTableCacheRow('maintenance_requests', {
+          id: row.id,
+          machine: row.machine,
+          description: row.description,
+          priority: row.priority,
+          status: row.status,
+          requester: row.requester,
+          created_at: row.created_at,
+          updated_at: row.updated_at,
+          raw_data: row.raw_data
+        });
         const mapped: MaintenanceIssue = (row.raw_data && typeof row.raw_data === 'object' && Object.keys(row.raw_data).length > 0)
           ? { ...row.raw_data, id: row.id }
           : {
@@ -515,11 +578,13 @@ export const MaintenanceTab: React.FC<MaintenanceTabProps> = ({
         });
         return;
       }
-      loadIssues();
+      loadIssues(false);
     });
 
     return () => {
       mounted = false;
+      window.removeEventListener('firebase_auth_status_changed', handleFirebaseAuthChange);
+      window.removeEventListener('supabase_status_changed', handleSupabaseStatusChange);
       if (unsubscribe) unsubscribe();
     };
   }, []);
@@ -594,10 +659,11 @@ export const MaintenanceTab: React.FC<MaintenanceTabProps> = ({
       .filter(issue => {
         const matchesPriority = priorityFilter === 'Todos' || issue.priority === priorityFilter;
         const matchesSector = sectorFilter === 'Todos' || issue.sector === sectorFilter;
-        const matchesSearch = (issue.title || '').toLowerCase().includes(search.toLowerCase()) ||
-                              issue.cause.toLowerCase().includes(search.toLowerCase()) || 
-                              issue.machine.toLowerCase().includes(search.toLowerCase()) ||
-                              issue.reporter.toLowerCase().includes(search.toLowerCase());
+        const searchLower = search.toLowerCase();
+        const matchesSearch = (issue.title || '').toLowerCase().includes(searchLower) ||
+                              (issue.cause || '').toLowerCase().includes(searchLower) || 
+                              (issue.machine || '').toLowerCase().includes(searchLower) ||
+                              (issue.reporter || '').toLowerCase().includes(searchLower);
         
         return matchesPriority && matchesSector && matchesSearch;
       })
@@ -657,10 +723,11 @@ export const MaintenanceTab: React.FC<MaintenanceTabProps> = ({
     }
     return list.filter(issue => {
       const matchesPriority = priorityFilter === 'Todos' || issue.priority === priorityFilter;
-      const matchesSearch = (issue.title || '').toLowerCase().includes(search.toLowerCase()) ||
-                            issue.cause.toLowerCase().includes(search.toLowerCase()) ||
-                            issue.machine.toLowerCase().includes(search.toLowerCase()) ||
-                            issue.reporter.toLowerCase().includes(search.toLowerCase());
+      const searchLower = search.toLowerCase();
+      const matchesSearch = (issue.title || '').toLowerCase().includes(searchLower) ||
+                            (issue.cause || '').toLowerCase().includes(searchLower) ||
+                            (issue.machine || '').toLowerCase().includes(searchLower) ||
+                            (issue.reporter || '').toLowerCase().includes(searchLower);
       return matchesPriority && matchesSearch;
     });
   }, [issues, statusFilter, priorityFilter, search]);
@@ -2071,6 +2138,33 @@ export const MaintenanceTab: React.FC<MaintenanceTabProps> = ({
           </button>
         )}
       </div>
+
+      {isFailoverActive && !firebaseAuthConnected && (
+        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-xs">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0">
+              <Database size={20} />
+            </div>
+            <div>
+              <p className="text-xs font-black uppercase tracking-wider text-amber-950">
+                Conectar ao Firebase para Carregar Solicitações de Manutenção
+              </p>
+              <p className="text-[11px] font-semibold text-amber-900/80 mt-0.5">
+                O Supabase está temporariamente bloqueado. Conecte sua conta Google para carregar as solicitações de manutenção salvas no Firebase.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleConnectGoogleMaintenance}
+            disabled={isConnectingGoogle}
+            className="px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-[11px] font-black uppercase tracking-wider flex items-center gap-2 shrink-0 shadow-sm transition-all active:scale-95 cursor-pointer"
+          >
+            <RefreshCw size={14} className={isConnectingGoogle ? 'animate-spin' : ''} />
+            {isConnectingGoogle ? 'Conectando...' : 'Conectar Google (Firebase)'}
+          </button>
+        </div>
+      )}
 
       {activeSubTab === 'analytics' ? (
         <MaintenanceDowntimeAnalyticsView

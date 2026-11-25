@@ -1,8 +1,328 @@
 rules_version = '2';
+
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    // Default-Deny Catch-All (Global Safety Net)
     match /{document=**} {
-      allow read, write: if true;
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // REUSABLE SECURITY PRIMITIVES
+    // =========================================================================
+
+    function isSignedIn() {
+      return request.auth != null
+        && request.auth.token.email_verified == true;
+    }
+
+    function isValidDocId(docId) {
+      return docId is string
+        && docId.size() >= 1
+        && docId.size() <= 160;
+    }
+
+    function isValidMapPayload() {
+      return request.resource.data is map
+        && request.resource.data.keys().size() >= 1
+        && request.resource.data.keys().size() <= 150;
+    }
+
+    function isOptStr(data, field, maxLen) {
+      return !(field in data)
+        || data[field] == null
+        || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptNum(data, field) {
+      return !(field in data)
+        || data[field] == null
+        || data[field] is number;
+    }
+
+    function isOptBool(data, field) {
+      return !(field in data)
+        || data[field] == null
+        || data[field] is bool;
+    }
+
+    function isValidEmployeeDoc(data, docId) {
+      return isValidDocId(docId)
+        && isValidMapPayload()
+        && isOptStr(data, 'name', 200)
+        && isOptStr(data, 'role', 160)
+        && isOptStr(data, 'sector', 160)
+        && isOptStr(data, 'machine', 160)
+        && isOptStr(data, 'shift', 100)
+        && isOptStr(data, 'status', 80)
+        && isOptStr(data, 'registration', 64)
+        && isOptBool(data, 'isSilenced');
+    }
+
+    function isValidCollaboratorDoc(data, docId) {
+      return isValidDocId(docId)
+        && isValidMapPayload()
+        && isOptStr(data, 'name', 200)
+        && isOptStr(data, 'registration', 64)
+        && isOptStr(data, 'role', 160)
+        && isOptStr(data, 'sector', 160)
+        && isOptStr(data, 'status', 80)
+        && isOptBool(data, 'isSilenced')
+        && isOptBool(data, 'isBrigadista');
+    }
+
+    function isValidProductionDoc(data, docId) {
+      return isValidDocId(docId)
+        && isValidMapPayload()
+        && isOptStr(data, 'date', 32)
+        && isOptStr(data, 'machine', 120)
+        && isOptStr(data, 'shift', 80)
+        && isOptStr(data, 'operator', 200)
+        && isOptNum(data, 'netWeight')
+        && isOptNum(data, 'grossWeight');
+    }
+
+    function isValidGenericDoc(docId) {
+      return isValidDocId(docId) && isValidMapPayload();
+    }
+
+    // =========================================================================
+    // CONNECTION HEALTH CHECK
+    // =========================================================================
+
+    match /test/{docId} {
+      allow get: if isSignedIn() && isValidDocId(docId);
+      allow list, create, update, delete: if false;
+    }
+
+    // =========================================================================
+    // PERSONNEL & ORGANIZATIONAL COLLECTIONS
+    // =========================================================================
+
+    match /employees/{docId} {
+      allow get: if isSignedIn() && isValidDocId(docId);
+      allow list: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidEmployeeDoc(request.resource.data, docId);
+      allow delete: if isSignedIn() && isValidDocId(docId);
+    }
+
+    match /collaborators/{docId} {
+      allow get: if isSignedIn() && isValidDocId(docId);
+      allow list: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidCollaboratorDoc(request.resource.data, docId);
+      allow delete: if isSignedIn() && isValidDocId(docId);
+    }
+
+    match /shifts/{docId} {
+      allow get: if isSignedIn() && isValidDocId(docId);
+      allow list: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidGenericDoc(docId);
+      allow delete: if isSignedIn() && isValidDocId(docId);
+    }
+
+    match /custom_sectors/{docId} {
+      allow get: if isSignedIn() && isValidDocId(docId);
+      allow list: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidGenericDoc(docId);
+      allow delete: if isSignedIn() && isValidDocId(docId);
+    }
+
+    match /vacations/{docId} {
+      allow get: if isSignedIn() && isValidDocId(docId);
+      allow list: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidGenericDoc(docId);
+      allow delete: if isSignedIn() && isValidDocId(docId);
+    }
+
+    match /personnelLogs/{docId} {
+      allow get: if isSignedIn() && isValidDocId(docId);
+      allow list: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidGenericDoc(docId);
+      allow delete: if isSignedIn() && isValidDocId(docId);
+    }
+
+    match /personnel_logs/{docId} {
+      allow get: if isSignedIn() && isValidDocId(docId);
+      allow list: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidGenericDoc(docId);
+      allow delete: if isSignedIn() && isValidDocId(docId);
+    }
+
+    match /lunch_schedules/{docId} {
+      allow get: if isSignedIn() && isValidDocId(docId);
+      allow list: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidGenericDoc(docId);
+      allow delete: if isSignedIn() && isValidDocId(docId);
+    }
+
+    match /overtime_entries/{docId} {
+      allow get: if isSignedIn() && isValidDocId(docId);
+      allow list: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidGenericDoc(docId);
+      allow delete: if isSignedIn() && isValidDocId(docId);
+    }
+
+    match /overtime_requests/{docId} {
+      allow get: if isSignedIn() && isValidDocId(docId);
+      allow list: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidGenericDoc(docId);
+      allow delete: if isSignedIn() && isValidDocId(docId);
+    }
+
+    match /training_records/{docId} {
+      allow get: if isSignedIn() && isValidDocId(docId);
+      allow list: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidGenericDoc(docId);
+      allow delete: if isSignedIn() && isValidDocId(docId);
+    }
+
+    match /operator_training_sheets/{docId} {
+      allow get: if isSignedIn() && isValidDocId(docId);
+      allow list: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidGenericDoc(docId);
+      allow delete: if isSignedIn() && isValidDocId(docId);
+    }
+
+    match /operator_penalties/{docId} {
+      allow get: if isSignedIn() && isValidDocId(docId);
+      allow list: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidGenericDoc(docId);
+      allow delete: if isSignedIn() && isValidDocId(docId);
+    }
+
+    // =========================================================================
+    // PRODUCTION, RIBBON, STOCK, MAINTENANCE & GOALS
+    // =========================================================================
+
+    match /productionEntries/{docId} {
+      allow get: if isSignedIn() && isValidDocId(docId);
+      allow list: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidProductionDoc(request.resource.data, docId);
+      allow delete: if isSignedIn() && isValidDocId(docId);
+    }
+
+    match /production_entries/{docId} {
+      allow get: if isSignedIn() && isValidDocId(docId);
+      allow list: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidProductionDoc(request.resource.data, docId);
+      allow delete: if isSignedIn() && isValidDocId(docId);
+    }
+
+    match /deletedProductionEntries/{docId} {
+      allow get: if isSignedIn() && isValidDocId(docId);
+      allow list: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidGenericDoc(docId);
+      allow delete: if isSignedIn() && isValidDocId(docId);
+    }
+
+    match /ribbon_cutting_entries/{docId} {
+      allow get: if isSignedIn() && isValidDocId(docId);
+      allow list: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidGenericDoc(docId);
+      allow delete: if isSignedIn() && isValidDocId(docId);
+    }
+
+    match /stock_entries/{docId} {
+      allow get: if isSignedIn() && isValidDocId(docId);
+      allow list: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidGenericDoc(docId);
+      allow delete: if isSignedIn() && isValidDocId(docId);
+    }
+
+    match /maintenance_requests/{docId} {
+      allow get: if isSignedIn() && isValidDocId(docId);
+      allow list: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidGenericDoc(docId);
+      allow delete: if isSignedIn() && isValidDocId(docId);
+    }
+
+    match /maintenance_issues/{docId} {
+      allow get: if isSignedIn() && isValidDocId(docId);
+      allow list: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidGenericDoc(docId);
+      allow delete: if isSignedIn() && isValidDocId(docId);
+    }
+
+    match /reasons_library/{docId} {
+      allow get: if isSignedIn() && isValidDocId(docId);
+      allow list: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidGenericDoc(docId);
+      allow delete: if isSignedIn() && isValidDocId(docId);
+    }
+
+    match /bonus_incidents/{docId} {
+      allow get: if isSignedIn() && isValidDocId(docId);
+      allow list: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidGenericDoc(docId);
+      allow delete: if isSignedIn() && isValidDocId(docId);
+    }
+
+    match /machine_goal_configs/{docId} {
+      allow get: if isSignedIn() && isValidDocId(docId);
+      allow list: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidGenericDoc(docId);
+      allow delete: if isSignedIn() && isValidDocId(docId);
+    }
+
+    // =========================================================================
+    // SYSTEM SETTINGS, USERS, NOTICES & LOGS
+    // =========================================================================
+
+    match /settings/{docId} {
+      allow get: if isSignedIn() && isValidDocId(docId);
+      allow list: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidGenericDoc(docId);
+      allow delete: if isSignedIn() && isValidDocId(docId);
+    }
+
+    match /system_users/{docId} {
+      allow get: if isSignedIn() && isValidDocId(docId);
+      allow list: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidGenericDoc(docId);
+      allow delete: if isSignedIn() && isValidDocId(docId);
+    }
+
+    match /company_notices/{docId} {
+      allow get: if isSignedIn() && isValidDocId(docId);
+      allow list: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidGenericDoc(docId);
+      allow delete: if isSignedIn() && isValidDocId(docId);
+    }
+
+    match /weekly_meetings/{docId} {
+      allow get: if isSignedIn() && isValidDocId(docId);
+      allow list: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidGenericDoc(docId);
+      allow delete: if isSignedIn() && isValidDocId(docId);
+    }
+
+    match /active_sessions/{docId} {
+      allow get: if isSignedIn() && isValidDocId(docId);
+      allow list: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidGenericDoc(docId);
+      allow delete: if isSignedIn() && isValidDocId(docId);
+    }
+
+    match /access_logs/{docId} {
+      allow get: if isSignedIn() && isValidDocId(docId);
+      allow list: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidGenericDoc(docId);
+      allow delete: if isSignedIn() && isValidDocId(docId);
+    }
+
+    match /user_activity_logs/{docId} {
+      allow get: if isSignedIn() && isValidDocId(docId);
+      allow list: if isSignedIn();
+      allow create, update: if isSignedIn() && isValidGenericDoc(docId);
+      allow delete: if isSignedIn() && isValidDocId(docId);
+    }
+
+    match /audit_trail/{docId} {
+      allow get: if isSignedIn() && isValidDocId(docId);
+      allow list: if isSignedIn();
+      allow create: if isSignedIn() && isValidGenericDoc(docId);
+      allow update, delete: if false;
     }
   }
 }

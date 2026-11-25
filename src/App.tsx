@@ -178,6 +178,10 @@ import {
   mapRawRow,
   mapSupabaseRowToProductionEntry,
   fetchAllFromSupabase,
+  fetchAllRibbonFromSupabase,
+  fetchTableSmartCachedFromSupabase,
+  updateSupabaseTableCacheRow,
+  removeSupabaseTableCacheRow,
   saveProductionEntryToSupabase, 
   deleteProductionEntryFromSupabase,
   deleteProductionEntriesFromSupabase,
@@ -193,7 +197,8 @@ import {
   deleteEmployeeFromSupabase,
   saveSettingsToSupabase,
   mergeSettingsInSupabase,
-  fetchSettingsKeyFromSupabase,
+  fetchSettingsKeyCachedFromSupabase,
+  updateSettingsLocalCache,
   saveVacationToSupabase,
   saveVacationsBatchToSupabase,
   deleteVacationFromSupabase,
@@ -217,17 +222,29 @@ import {
   fetchSystemUsersFromSupabase,
   saveSystemUserToSupabase,
   deleteSystemUserFromSupabase,
-  fetchCollectionSmartFromSupabase,
   upsertCollectionItemSmartToSupabase,
   deleteCollectionItemSmartFromSupabase,
-  saveKvCollectionToSupabase,
   fetchDeletedProductionIdsFromSupabase,
   recordDeletedProductionIdsInSupabase,
   removeDeletedProductionIdFromSupabase,
   subscribeSupabaseTableChanges,
   seedInitialDataToSupabase,
-  mapSupabaseRowToSystemUser
+  mapSupabaseRowToSystemUser,
+  getOfflineOutboxCount,
+  flushOfflineOutboxToSupabase,
+  isFirebaseFailoverActive,
+  readSupabaseTableCacheRows,
+  fetchCollectionSmartFromSupabase,
+  resetSupabaseCircuitBreaker
 } from './lib/supabase';
+import {
+  syncAllSystemDataToFirestore,
+  fetchAllFromFirestore,
+  auth,
+  subscribeToFirebaseAuth,
+  signInWithGoogleForFirebase,
+  getFirebaseAuthState
+} from './lib/firebase';
 
 const MANUAL_MAP: Record<string, { registration: string; name: string }> = {
   "marcelo": { registration: "1611", name: "MARCELO DA SILVA CASTRO" },
@@ -382,19 +399,22 @@ const cleanUndefined = (obj: any): any => {
 };
 
 const upgradeEmployee = (emp: Employee): Employee  => {
-  let updatedRole = emp.role;
-  if (emp.role === 'Auxiliar 1' || emp.role === 'Auxiliar 2' || emp.role === 'Auxiliar de Produção 1' || emp.role === 'Auxiliar de Produção 2') {
+  const safeName = typeof emp?.name === 'string' ? emp.name : '';
+  const safeRole = typeof emp?.role === 'string' ? emp.role : '';
+  let updatedRole = safeRole;
+  if (safeRole === 'Auxiliar 1' || safeRole === 'Auxiliar 2' || safeRole === 'Auxiliar de Produção 1' || safeRole === 'Auxiliar de Produção 2') {
     updatedRole = 'Auxiliar de Produção';
   }
-  if (emp.role === 'Supervisor') {
+  if (safeRole === 'Supervisor') {
     updatedRole = 'Supervisor de Produção';
   }
 
-  if (emp.role !== updatedRole) {
+  if (emp.role !== updatedRole || emp.name !== safeName) {
     return {
       ...emp,
+      name: safeName,
       role: updatedRole,
-      updatedAt: new Date().toISOString()
+      updatedAt: emp.role !== updatedRole ? new Date().toISOString() : emp.updatedAt
     };
   }
 
@@ -1723,12 +1743,41 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     try {
       const saved = localStorage.getItem('manupackaging_employees');
       const loaded: Employee[] = saved ? JSON.parse(saved) : [];
-      return loaded.map(e => upgradeEmployee({ ...e, shift: sanitizeShift(e.shift, e.sector || e.machine) }));
+      if (Array.isArray(loaded) && loaded.length > 0) {
+        return loaded.map(e => upgradeEmployee({ ...e, shift: sanitizeShift(e.shift, e.sector || e.machine) }));
+      }
+      const cachedSbRows = readSupabaseTableCacheRows('employees');
+      if (Array.isArray(cachedSbRows) && cachedSbRows.length > 0) {
+        return cachedSbRows.map(row => {
+          const raw = mapRawRow<Employee>(row);
+          return upgradeEmployee({ ...raw, shift: sanitizeShift(raw.shift, raw.sector || raw.machine), id: row.id });
+        });
+      }
+      return INITIAL_EMPLOYEES.map(e => upgradeEmployee({ ...e, shift: sanitizeShift(e.shift, e.sector || e.machine) }));
     } catch (e) {
-      return [];
+      return INITIAL_EMPLOYEES.map(emp => upgradeEmployee({ ...emp, shift: sanitizeShift(emp.shift, emp.sector || emp.machine) }));
     }
   });
-  const [collaborators, setCollaborators] = useState<Collaborator[]>([]);
+  const [collaborators, setCollaborators] = useState<Collaborator[]>(() => {
+    try {
+      const saved = localStorage.getItem('manupackaging_collaborators');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+      const cachedSbRows = readSupabaseTableCacheRows('collaborators');
+      if (Array.isArray(cachedSbRows) && cachedSbRows.length > 0) {
+        return cachedSbRows
+          .map(row => upgradeCollaborator({ ...mapRawRow<Collaborator>(row), id: row.id }))
+          .filter(c => String(c.registration || '').trim().length > 0);
+      }
+    } catch {}
+    return IMPORTED_COLLABORATORS.map(c => ({
+      ...c,
+      id: `collab_imp_${c.registration}`,
+      updatedAt: ''
+    }));
+  });
   const employeesRef = useRef<Employee[]>(employees);
   employeesRef.current = employees;
   const collaboratorsRef = useRef<Collaborator[]>(collaborators);
@@ -1736,7 +1785,25 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
 
   const activeOperators = useMemo(() => {
     const silencedNamesSet = getSilencedNamesSet(collaborators, employees);
-    return (operators || []).filter(op => !silencedNamesSet.has(normalizeText(op)));
+    const mergedMap = new Map<string, string>();
+    const addCandidate = (raw?: string) => {
+      const clean = upgradeName(String(raw || '').trim());
+      if (!clean || clean === 'VAGA DISPONÍVEL') return;
+      const norm = normalizeText(clean);
+      if (!norm || silencedNamesSet.has(norm)) return;
+      if (!mergedMap.has(norm)) mergedMap.set(norm, clean);
+    };
+
+    (operators || []).forEach(addCandidate);
+    (employees || []).forEach(emp => {
+      if (emp?.name && emp.name !== 'VAGA DISPONÍVEL' && String(emp.role || '').toLowerCase().includes('operador')) {
+        addCandidate(emp.name);
+      }
+    });
+    if (mergedMap.size === 0) {
+      DEFAULT_OPERATORS.forEach(addCandidate);
+    }
+    return Array.from(mergedMap.values());
   }, [operators, collaborators, employees]);
 
   const recentGlobalCollaborators = useMemo(() => {
@@ -1749,7 +1816,21 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     return getUnallocatedRecentCollaborators(active, employees, 30);
   }, [collaborators, employees]);
   const [personnelLogs, setPersonnelLogs] = useState<PersonnelLog[]>([]);
-  const [availableShifts, setAvailableShifts] = useState<Shift[]>([]);
+  const [availableShifts, setAvailableShifts] = useState<Shift[]>(() => {
+    try {
+      const cachedShifts = readSupabaseTableCacheRows('shifts');
+      if (Array.isArray(cachedShifts) && cachedShifts.length > 0) {
+        return cachedShifts.map(row => ({ ...mapRawRow<Shift>(row), id: row.id }));
+      }
+    } catch {}
+    return [
+      { id: 'default_d1', name: 'Diurno 1', startTime: '06:00', endTime: '18:00', type: 'Diurno' },
+      { id: 'default_n1', name: 'Noturno 1', startTime: '18:00', endTime: '06:00', type: 'Noturno' },
+      { id: 'default_d2', name: 'Diurno 2', startTime: '06:00', endTime: '18:00', type: 'Diurno' },
+      { id: 'default_n2', name: 'Noturno 2', startTime: '18:00', endTime: '06:00', type: 'Noturno' },
+      { id: 'default_com', name: 'Comercial', startTime: '07:00', endTime: '17:00', type: 'Comercial' },
+    ];
+  });
   const [operatorPenalties, setOperatorPenalties] = useState<OperatorPenalty[]>(() => {
     try {
       const saved = localStorage.getItem('manupackaging_operator_penalties');
@@ -2388,15 +2469,143 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     }
   }, [systemLogo, settingsLoaded, loggedUser]);
 
-  // Sincronização contínua bi-direcional automática via servidor e Supabase (modo delta econômico)
+  // Sincronização contínua bi-direcional automática via servidor, Supabase e contingência Firebase
   const [isCrossDeviceSyncing, setIsCrossDeviceSyncing] = useState(false);
+  const [pendingOutboxCount, setPendingOutboxCount] = useState<number>(() => getOfflineOutboxCount());
+  const [isFlushingOutbox, setIsFlushingOutbox] = useState(false);
+  const [isFirebaseFailoverMode, setIsFirebaseFailoverMode] = useState<boolean>(() => isFirebaseFailoverActive());
+  const [isSyncingToFirebase, setIsSyncingToFirebase] = useState<boolean>(false);
+  const [firebaseSyncProgressLabel, setFirebaseSyncProgressLabel] = useState<string>('');
+  const [firebaseAuthEmail, setFirebaseAuthEmail] = useState<string | null>(() => getFirebaseAuthState().email);
+  const [firebasePermissionDenied, setFirebasePermissionDenied] = useState<boolean>(() => getFirebaseAuthState().permissionDenied);
+  const [isConnectingFirebaseGoogle, setIsConnectingFirebaseGoogle] = useState<boolean>(false);
+  const [firebaseReloadNonce, setFirebaseReloadNonce] = useState<number>(0);
   const lastAutoSyncMsRef = useRef<number>(0);
   const hasSyncedLocalServerRef = useRef<boolean>(false);
+  const prevFirebaseUidRef = useRef<string | null>(auth.currentUser?.uid || null);
+
+  const handleConnectFirebaseGoogle = useCallback(async () => {
+    if (isConnectingFirebaseGoogle) return false;
+    setIsConnectingFirebaseGoogle(true);
+    try {
+      const res = await signInWithGoogleForFirebase();
+      if (res.user) {
+        setFirebaseAuthEmail(res.user.email || 'Conta Google conectada');
+        setFirebasePermissionDenied(false);
+        setFirebaseReloadNonce((n) => n + 1);
+        addNotification(`Conta Google conectada (${res.user.email || 'Firebase'}). Carregando dados do Firebase...`);
+        return true;
+      }
+      if (res.error) {
+        addNotification(res.error);
+      }
+      return false;
+    } finally {
+      setIsConnectingFirebaseGoogle(false);
+    }
+  }, [isConnectingFirebaseGoogle]);
+
+  const handleReloadFromFirebase = useCallback(async () => {
+    if (!auth.currentUser) {
+      await handleConnectFirebaseGoogle();
+      return;
+    }
+    setFirebaseReloadNonce((n) => n + 1);
+    addNotification('Recarregando quadro de pessoal e dados do Firebase...');
+  }, [handleConnectFirebaseGoogle]);
+
+  const handleFlushOfflineOutbox = useCallback(async (showFeedback = false) => {
+    if (getOfflineOutboxCount() === 0) {
+      setPendingOutboxCount(0);
+      return { synced: 0, remaining: 0, blocked: false };
+    }
+    setIsFlushingOutbox(true);
+    try {
+      resetSupabaseCircuitBreaker();
+      const res = await flushOfflineOutboxToSupabase();
+      setPendingOutboxCount(res.remaining);
+      setIsFirebaseFailoverMode(isFirebaseFailoverActive());
+      if (res.synced > 0) {
+        addNotification(
+          res.remaining === 0
+            ? `${res.synced} registro(s) offline enviado(s) com sucesso para o Supabase.`
+            : `${res.synced} registro(s) enviado(s). Ainda restam ${res.remaining} pendente(s).`
+        );
+      } else if (showFeedback && res.blocked) {
+        addNotification('O Supabase ainda está bloqueado. O sistema continua operando normalmente via Firebase.');
+      }
+      return res;
+    } finally {
+      setIsFlushingOutbox(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const unsubFbAuth = subscribeToFirebaseAuth((user) => {
+      const nextUid = user?.uid || null;
+      setFirebaseAuthEmail(user?.email || null);
+      if (user) {
+        setFirebasePermissionDenied(false);
+      }
+      if (nextUid && nextUid !== prevFirebaseUidRef.current) {
+        prevFirebaseUidRef.current = nextUid;
+        setFirebaseReloadNonce((n) => n + 1);
+      } else if (!nextUid) {
+        prevFirebaseUidRef.current = null;
+      }
+    });
+
+    const handleFirebaseAuthEvent = (ev: Event) => {
+      const custom = ev as CustomEvent<{ email?: string | null; permissionDenied?: boolean }>;
+      const state = getFirebaseAuthState();
+      setFirebaseAuthEmail(custom.detail?.email !== undefined ? custom.detail.email : state.email);
+      setFirebasePermissionDenied(
+        typeof custom.detail?.permissionDenied === 'boolean' ? custom.detail.permissionDenied : state.permissionDenied
+      );
+    };
+
+    const handleOutboxEvent = (ev: Event) => {
+      const custom = ev as CustomEvent<{ count?: number }>;
+      setPendingOutboxCount(typeof custom.detail?.count === 'number' ? custom.detail.count : getOfflineOutboxCount());
+    };
+    const handleSupabaseStatusEvent = (ev: Event) => {
+      const custom = ev as CustomEvent<{ failoverActive?: boolean }>;
+      setIsFirebaseFailoverMode(
+        typeof custom.detail?.failoverActive === 'boolean' ? custom.detail.failoverActive : isFirebaseFailoverActive()
+      );
+    };
+    const handleOnlineFlush = () => {
+      if (getOfflineOutboxCount() > 0) {
+        handleFlushOfflineOutbox(false);
+      }
+    };
+    window.addEventListener('firebase_auth_status_changed', handleFirebaseAuthEvent);
+    window.addEventListener('supabase_outbox_changed', handleOutboxEvent);
+    window.addEventListener('supabase_status_changed', handleSupabaseStatusEvent);
+    window.addEventListener('online', handleOnlineFlush);
+
+    // Retentativa automática leve a cada 10 min SOMENTE quando houver pendências na fila (0 requisições quando vazio)
+    const retryTimer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (getOfflineOutboxCount() > 0) {
+        handleFlushOfflineOutbox(false);
+      }
+    }, 600000);
+
+    return () => {
+      unsubFbAuth();
+      window.removeEventListener('firebase_auth_status_changed', handleFirebaseAuthEvent);
+      window.removeEventListener('supabase_outbox_changed', handleOutboxEvent);
+      window.removeEventListener('supabase_status_changed', handleSupabaseStatusEvent);
+      window.removeEventListener('online', handleOnlineFlush);
+      clearInterval(retryTimer);
+    };
+  }, [handleFlushOfflineOutbox]);
 
   const syncProductionBetweenDevices = useCallback(async (showToast = false) => {
     if (!showToast) {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      if (Date.now() - lastAutoSyncMsRef.current < 300000) return; // Cooldown de 5 minutos entre syncs automáticos
+      if (Date.now() - lastAutoSyncMsRef.current < 900000) return; // Cooldown de 15 minutos entre syncs automáticos
     }
     lastAutoSyncMsRef.current = Date.now();
     setIsCrossDeviceSyncing(true);
@@ -2443,6 +2652,15 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       // 3. Sincronização incremental (delta por updated_at) com Supabase para economizar saída de dados
       if (isSupabaseConfigured()) {
         try {
+          // Reenvia pendências offline primeiro para nunca perder lançamentos locais
+          if (getOfflineOutboxCount() > 0) {
+            const flushRes = await flushOfflineOutboxToSupabase();
+            setPendingOutboxCount(flushRes.remaining);
+            if (flushRes.synced > 0 && flushRes.remaining === 0) {
+              addNotification(`${flushRes.synced} registro(s) offline sincronizado(s) com a nuvem.`);
+            }
+          }
+
           const hasValidCache = localEntries.length > 0 && localCache.lastSyncTime && !isNaN(Date.parse(localCache.lastSyncTime));
           const sinceIso = hasValidCache && !showToast
             ? new Date(Date.parse(localCache.lastSyncTime!) - 120000).toISOString()
@@ -2450,7 +2668,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
 
           const [supabaseRows, remoteDeleted] = await Promise.all([
             fetchAllProductionFromSupabase(sinceIso ? { sinceUpdatedAt: sinceIso } : undefined),
-            fetchDeletedProductionIdsFromSupabase()
+            showToast || !hasValidCache ? fetchDeletedProductionIdsFromSupabase() : Promise.resolve<string[]>([])
           ]);
 
           if (remoteDeleted.length > 0) {
@@ -2492,9 +2710,12 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     }
   }, []);
 
-  // Fallback de segurança em baixa frequência (Realtime já entrega alterações instantaneamente)
+  // Fallback de segurança em baixíssima frequência (Realtime já entrega alterações instantaneamente)
   useEffect(() => {
-    const timer = setInterval(() => syncProductionBetweenDevices(false), 600000); // 10 minutos, modo delta
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      syncProductionBetweenDevices(false);
+    }, 1800000); // 30 minutos, modo delta
 
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
@@ -2502,23 +2723,27 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       }
     };
     const handleOnline = () => syncProductionBetweenDevices(false);
-    const handleFocus = () => syncProductionBetweenDevices(false);
 
     document.addEventListener('visibilitychange', handleVisibility);
     window.addEventListener('online', handleOnline);
-    window.addEventListener('focus', handleFocus);
 
     return () => {
       clearInterval(timer);
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('online', handleOnline);
-      window.removeEventListener('focus', handleFocus);
     };
   }, [syncProductionBetweenDevices]);
 
+  const hasActiveSessionOrExternal =
+    Boolean(currentUser) ||
+    isExternalTvView ||
+    isExternalTvRoute() ||
+    isExternalCalculatorRoute() ||
+    isExternalOperatorRoute();
+
   useEffect(() => {
-    // Permite sincronização contínua de dados em tempo real (100% Supabase, sem Firebase)
-    if (!currentUser && !isExternalTvView && !isExternalTvRoute() && !isExternalCalculatorRoute() && !isExternalOperatorRoute()) return;
+    // Permite sincronização contínua de dados em tempo real (100% Supabase, sem recargas duplicadas)
+    if (!hasActiveSessionOrExternal) return;
 
     let isDisposed = false;
     const audioRef = { current: new Audio('https://assets.mixkit.co/active_storage/sfx/2869/2869-preview.mp3') };
@@ -2643,12 +2868,30 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
         ]);
         if (isDisposed) return;
 
+        // Durante contingência Firebase ou cache vazio, mescla também a base do servidor local (/api/sync/production)
+        let serverEntries: any[] = [];
+        if (isFirebaseFailoverActive() || !hasValidCache || supEntries.length === 0) {
+          try {
+            const srvRes = await fetch('/api/sync/production', { cache: 'no-store' });
+            if (srvRes.ok) {
+              const srvJson = await srvRes.json();
+              if (Array.isArray(srvJson?.deletedIds) && srvJson.deletedIds.length > 0) {
+                recordLocalDeletedProductionIds(srvJson.deletedIds);
+              }
+              if (Array.isArray(srvJson?.entries)) {
+                serverEntries = srvJson.entries;
+              }
+            }
+          } catch {}
+        }
+        if (isDisposed) return;
+
         if (remoteDeleted.length > 0) {
           recordLocalDeletedProductionIds(remoteDeleted);
         }
         const delSet = new Set(getLocalDeletedProductionIds());
 
-        const sanitizedDelta = supEntries
+        const sanitizedDelta = [...supEntries, ...serverEntries]
           .filter((e: any) => e && e.id && !delSet.has(e.id))
           .map((e: any) => ({
             ...e,
@@ -2685,7 +2928,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
           }));
         }
       } catch (err) {
-        console.warn('Erro ao carregar produção do Supabase, usando servidor/cache:', err);
+        console.warn('Erro ao carregar produção do Supabase, usando Firebase/servidor/cache:', err);
         setProductionSyncStatus(prev => ({ ...prev, isSyncing: false }));
         fetch('/api/sync/production')
           .then(res => res.json())
@@ -2703,21 +2946,34 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     };
 
     const loadEmployees = async () => {
-      const rows = await fetchAllFromSupabase('employees', 'name', true);
+      const rows = await fetchTableSmartCachedFromSupabase('employees', {
+        orderBy: 'name',
+        ascending: true,
+        hasUpdatedAt: true,
+        forceRefresh: firebaseReloadNonce > 0
+      });
       if (isDisposed) return;
       const data = rows.map(row => {
         const raw = mapRawRow<Employee>(row);
         const cleaned = { ...raw, shift: sanitizeShift(raw.shift, raw.sector || raw.machine), id: row.id };
         return upgradeEmployee(cleaned);
       });
-      setEmployees(data);
       if (data.length > 0) {
-        localStorage.setItem('manupackaging_employees', JSON.stringify(data));
+        setEmployees(data);
+        try { localStorage.setItem('manupackaging_employees', JSON.stringify(data)); } catch {}
+      } else if (!isFirebaseFailoverActive() && employeesRef.current.length === 0) {
+        const fallback = INITIAL_EMPLOYEES.map(e => upgradeEmployee({ ...e, shift: sanitizeShift(e.shift, e.sector || e.machine) }));
+        setEmployees(fallback);
       }
     };
 
     const loadCollaborators = async () => {
-      const rows = await fetchAllFromSupabase('collaborators', 'name', true);
+      const rows = await fetchTableSmartCachedFromSupabase('collaborators', {
+        orderBy: 'name',
+        ascending: true,
+        hasUpdatedAt: true,
+        forceRefresh: firebaseReloadNonce > 0
+      });
       if (isDisposed) return;
       const seenRegs = new Set<string>();
       const validCollaborators: Collaborator[] = [];
@@ -2730,11 +2986,25 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
         seenRegs.add(regKey);
         validCollaborators.push(upgradeCollaborator({ ...raw, id: row.id, registration: reg }));
       }
-      setCollaborators(validCollaborators);
+      if (validCollaborators.length > 0) {
+        setCollaborators(validCollaborators);
+        try { localStorage.setItem('manupackaging_collaborators', JSON.stringify(validCollaborators)); } catch {}
+      } else if (collaboratorsRef.current.length === 0) {
+        const fallbackCollabs: Collaborator[] = IMPORTED_COLLABORATORS.map(c => ({
+          ...c,
+          id: `collab_imp_${c.registration}`,
+          updatedAt: ''
+        }));
+        setCollaborators(fallbackCollabs);
+      }
     };
 
     const loadTrainingRecords = async () => {
-      const rows = await fetchAllFromSupabase('training_records', 'id', true);
+      const rows = await fetchTableSmartCachedFromSupabase('training_records', {
+        orderBy: 'id',
+        ascending: true,
+        hasUpdatedAt: true
+      });
       if (isDisposed) return;
       const data = rows.map(row => {
         const raw = mapRawRow<TrainingRecord>(row);
@@ -2744,23 +3014,35 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
         if (upgradedName !== cleaned.instructor) cleaned.instructor = upgradedName;
         return { ...cleaned, participants: upgradedParticipants };
       });
-      setTrainingRecords(data.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')));
+      if (data.length > 0 || !isFirebaseFailoverActive()) {
+        setTrainingRecords(data.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')));
+      }
     };
 
     const loadOperatorTrainingSheets = async () => {
-      const rows = await fetchAllFromSupabase('operator_training_sheets', 'id', true);
+      const rows = await fetchTableSmartCachedFromSupabase('operator_training_sheets', {
+        orderBy: 'id',
+        ascending: true,
+        hasUpdatedAt: true
+      });
       if (isDisposed) return;
       const data = rows.map(row => ({ ...mapRawRow<OperatorTrainingSheet>(row), id: row.id }));
-      setOperatorTrainingSheets(data.sort((a, b) => (b.lastUpdated || '').localeCompare(a.lastUpdated || '')));
+      if (data.length > 0 || !isFirebaseFailoverActive()) {
+        setOperatorTrainingSheets(data.sort((a, b) => (b.lastUpdated || '').localeCompare(a.lastUpdated || '')));
+      }
     };
 
     const loadTrainingTemplate = async () => {
-      const data = await fetchSettingsKeyFromSupabase<TrainingTemplate>('training_template');
+      const data = await fetchSettingsKeyCachedFromSupabase<TrainingTemplate>('training_template');
       if (!isDisposed && data) setTrainingTemplate(data);
     };
 
     const loadPersonnelLogs = async () => {
-      const rows = await fetchAllFromSupabase('personnel_logs', 'date', false);
+      const rows = await fetchTableSmartCachedFromSupabase('personnel_logs', {
+        orderBy: 'date',
+        ascending: false,
+        hasUpdatedAt: true
+      });
       if (isDisposed) return;
       const data = rows.map(row => {
         const raw = mapRawRow<PersonnelLog>(row);
@@ -2768,18 +3050,32 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
         const upgradedName = upgradeName(cleaned.employeeName);
         return upgradedName ? { ...cleaned, employeeName: upgradedName } : cleaned;
       });
-      setPersonnelLogs(data.sort((a, b) => (b.date || '').localeCompare(a.date || '')));
+      if (data.length > 0 || !isFirebaseFailoverActive()) {
+        setPersonnelLogs(data.sort((a, b) => (b.date || '').localeCompare(a.date || '')));
+      }
     };
 
     const loadShifts = async () => {
-      const rows = await fetchAllFromSupabase('shifts', 'id', true);
+      const rows = await fetchTableSmartCachedFromSupabase('shifts', {
+        orderBy: 'id',
+        ascending: true,
+        hasUpdatedAt: true,
+        forceRefresh: firebaseReloadNonce > 0
+      });
       if (isDisposed) return;
       const data = rows.map(row => ({ ...mapRawRow<Shift>(row), id: row.id }));
       if (data.length > 0) setAvailableShifts(data);
     };
 
     const loadCustomSectors = async () => {
-      const rows = await fetchAllFromSupabase('custom_sectors', 'name', true);
+      const rows = await fetchTableSmartCachedFromSupabase('custom_sectors', {
+        orderBy: 'name',
+        ascending: true,
+        hasUpdatedAt: false,
+        selectColumns: 'id, raw_data',
+        ttlMs: 600000,
+        forceRefresh: firebaseReloadNonce > 0
+      });
       if (isDisposed) return;
       const data = rows.map(row => ({ ...mapRawRow<CustomSector>(row), id: row.id }));
       if (data.length > 0) {
@@ -2800,59 +3096,106 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
         }
         return raw;
       });
-      setSystemUsers(data);
+      if (data.length > 0 || !isFirebaseFailoverActive()) {
+        setSystemUsers(data);
+      }
       setIsInitializing(false);
     };
 
     const loadGlobalSettings = async () => {
-      const data = await fetchSettingsKeyFromSupabase<any>('global');
+      const data = await fetchSettingsKeyCachedFromSupabase<any>('global');
       if (isDisposed) return;
       if (data) applyGlobalSettingsData(data);
       setSettingsLoaded(true);
     };
 
     const loadStockEntries = async () => {
-      const rows = await fetchAllFromSupabase('stock_entries', 'date', false);
+      const rows = await fetchTableSmartCachedFromSupabase('stock_entries', {
+        orderBy: 'date',
+        ascending: false,
+        hasUpdatedAt: false,
+        selectColumns: 'id, raw_data',
+        ttlMs: 600000
+      });
       if (isDisposed) return;
       const data = rows.map(row => ({ ...mapRawRow<StockEntry>(row), id: row.id }));
-      setStockEntries(data.sort((a, b) => (b.date || '').localeCompare(a.date || '')));
+      if (data.length > 0 || !isFirebaseFailoverActive()) {
+        setStockEntries(data.sort((a, b) => (b.date || '').localeCompare(a.date || '')));
+      }
     };
 
     const loadRibbonEntries = async () => {
-      const rows = await fetchAllFromSupabase('ribbon_cutting_entries', 'date', false);
+      const cached = loadRibbonCache();
+      const hasValidCache = cached.entries.length > 0 && cached.lastSyncTime && !isNaN(Date.parse(cached.lastSyncTime));
+      const sinceIso = hasValidCache
+        ? new Date(Date.parse(cached.lastSyncTime!) - 120000).toISOString()
+        : null;
+
+      const deltaEntries = await fetchAllRibbonFromSupabase(sinceIso ? { sinceUpdatedAt: sinceIso } : undefined);
       if (isDisposed) return;
-      const data = rows.map(row => ({ ...mapRawRow<RibbonCuttingEntry>(row), id: row.id }));
-      const sorted = data.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-      setRibbonEntries(sorted);
-      saveRibbonCache(sorted);
+
+      const syncTs = new Date().toISOString();
+      const map = new Map<string, RibbonCuttingEntry>();
+      if (hasValidCache) {
+        cached.entries.forEach((item: RibbonCuttingEntry) => {
+          if (item && item.id) map.set(item.id, item);
+        });
+      }
+      deltaEntries.forEach((item: RibbonCuttingEntry) => {
+        if (item && item.id) map.set(item.id, item);
+      });
+      const sorted = Array.from(map.values()).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+      if (sorted.length > 0 || !isFirebaseFailoverActive()) {
+        setRibbonEntries(sorted);
+        saveRibbonCache(sorted, syncTs);
+      }
     };
 
     const loadVacations = async () => {
-      const rows = await fetchAllFromSupabase('vacations', 'id', true);
+      const rows = await fetchTableSmartCachedFromSupabase('vacations', {
+        orderBy: 'id',
+        ascending: true,
+        hasUpdatedAt: true
+      });
       if (isDisposed) return;
-      setVacations(rows.map(row => ({ ...mapRawRow<Vacation>(row), id: row.id })));
+      const mapped = rows.map(row => ({ ...mapRawRow<Vacation>(row), id: row.id }));
+      if (mapped.length > 0 || !isFirebaseFailoverActive()) {
+        setVacations(mapped);
+      }
     };
 
-    const loadActiveSessions = async () => {
-      const data = await fetchCollectionSmartFromSupabase<ActiveSession>('active_sessions');
-      if (!isDisposed) setActiveSessions(data);
-    };
-
-    const loadAccessLogs = async () => {
-      const data = await fetchCollectionSmartFromSupabase<AccessLog>('access_logs');
-      if (!isDisposed) setAccessLogs(data);
+    const loadLocalAccessLogs = () => {
+      try {
+        const raw = localStorage.getItem('manupackaging_access_logs');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) setAccessLogs(parsed);
+        }
+      } catch {}
     };
 
     const loadOperatorPenalties = async () => {
-      const rows = await fetchAllFromSupabase('operator_penalties', 'date', false);
+      const rows = await fetchTableSmartCachedFromSupabase('operator_penalties', {
+        orderBy: 'date',
+        ascending: false,
+        hasUpdatedAt: false,
+        selectColumns: 'id, raw_data',
+        ttlMs: 600000
+      });
       if (isDisposed) return;
       const data = rows.map(row => ({ ...mapRawRow<OperatorPenalty>(row), id: row.id }));
-      setOperatorPenalties(data);
-      try { localStorage.setItem('manupackaging_operator_penalties', JSON.stringify(data)); } catch {}
+      if (data.length > 0 || !isFirebaseFailoverActive()) {
+        setOperatorPenalties(data);
+        try { localStorage.setItem('manupackaging_operator_penalties', JSON.stringify(data)); } catch {}
+      }
     };
 
     const loadCompanyNotices = async () => {
-      const rows = await fetchAllFromSupabase('company_notices', 'date', false);
+      const rows = await fetchTableSmartCachedFromSupabase('company_notices', {
+        orderBy: 'date',
+        ascending: false,
+        hasUpdatedAt: true
+      });
       if (isDisposed) return;
       if (rows.length > 0) {
         const data = rows.map(row => ({ ...mapRawRow<CompanyNotice>(row), id: row.id }));
@@ -2874,39 +3217,53 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     const isOperatorOnly = isExternalOperatorRoute();
     const isLightweightExternal = isTvOrCalcOnly || isOperatorOnly;
 
-    const initialLoadTasks: Promise<any>[] = [
-      loadGlobalSettings(),
-      loadProductionAndDeleted(),
-      loadEmployees(),
-      loadCollaborators(),
-      loadShifts(),
-      loadRibbonEntries(),
-      loadCompanyNotices(),
-      loadOperatorPenalties()
-    ];
+    const runInitialSync = async () => {
+      // 1. Se houver registros salvos offline na fila local, sobe TUDO antes de baixar dados da nuvem
+      if (getOfflineOutboxCount() > 0) {
+        const flushRes = await flushOfflineOutboxToSupabase();
+        if (!isDisposed) {
+          setPendingOutboxCount(flushRes.remaining);
+          if (flushRes.synced > 0 && flushRes.remaining === 0) {
+            addNotification(`${flushRes.synced} registro(s) salvo(s) offline foram sincronizados com a nuvem.`);
+          }
+        }
+      }
+      if (isDisposed) return;
 
-    if (!isTvOrCalcOnly) {
-      initialLoadTasks.push(loadSystemUsers(), loadVacations(), loadCustomSectors());
-    }
-    if (!isLightweightExternal) {
-      initialLoadTasks.push(
-        loadTrainingRecords(),
-        loadOperatorTrainingSheets(),
-        loadTrainingTemplate(),
-        loadPersonnelLogs(),
-        loadStockEntries(),
-        loadActiveSessions(),
-        loadAccessLogs()
-      );
-    }
+      const initialLoadTasks: Promise<any>[] = [
+        loadGlobalSettings(),
+        loadProductionAndDeleted(),
+        loadEmployees(),
+        loadCollaborators(),
+        loadShifts(),
+        loadRibbonEntries(),
+        loadCompanyNotices(),
+        loadOperatorPenalties()
+      ];
 
-    setProductionSyncStatus(prev => ({ ...prev, isSyncing: true }));
-    Promise.allSettled(initialLoadTasks).finally(() => {
+      if (!isTvOrCalcOnly) {
+        initialLoadTasks.push(loadSystemUsers(), loadVacations(), loadCustomSectors());
+      }
+      if (!isLightweightExternal) {
+        loadLocalAccessLogs();
+        initialLoadTasks.push(
+          loadTrainingRecords(),
+          loadOperatorTrainingSheets(),
+          loadTrainingTemplate(),
+          loadPersonnelLogs(),
+          loadStockEntries()
+        );
+      }
+
+      await Promise.allSettled(initialLoadTasks);
       if (!isDisposed) {
         setSettingsLoaded(true);
         setIsInitializing(false);
       }
-    });
+    };
+
+    setProductionSyncStatus(prev => ({ ...prev, isSyncing: true }));
+    runInitialSync();
 
     const unsubActivities = !isLightweightExternal
       ? subscribeUserActivities((data) => {
@@ -2915,7 +3272,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       : null;
 
     const subscribedTables = isTvOrCalcOnly
-      ? ['production_entries', 'employees', 'collaborators', 'settings', 'shifts', 'ribbon_cutting_entries', 'operator_penalties', 'company_notices']
+      ? ['production_entries', 'ribbon_cutting_entries', 'settings', 'company_notices']
       : [
           'production_entries',
           'employees',
@@ -2999,12 +3356,14 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
           }
           case 'employees': {
             if (ev === 'DELETE' && oldRow?.id) {
+              removeSupabaseTableCacheRow('employees', String(oldRow.id));
               setEmployees(prev => {
                 const next = prev.filter(item => item.id !== oldRow.id);
                 try { localStorage.setItem('manupackaging_employees', JSON.stringify(next)); } catch {}
                 return next;
               });
             } else if ((ev === 'INSERT' || ev === 'UPDATE') && newRow?.id) {
+              updateSupabaseTableCacheRow('employees', { id: newRow.id, updated_at: newRow.updated_at, raw_data: newRow.raw_data ?? newRow });
               const raw = mapRawRow<Employee>(newRow);
               const cleaned = upgradeEmployee({ ...raw, shift: sanitizeShift(raw.shift, raw.sector || raw.machine), id: newRow.id });
               setEmployees(prev => {
@@ -3022,8 +3381,10 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
           }
           case 'collaborators': {
             if (ev === 'DELETE' && oldRow?.id) {
+              removeSupabaseTableCacheRow('collaborators', String(oldRow.id));
               setCollaborators(prev => prev.filter(item => item.id !== oldRow.id));
             } else if ((ev === 'INSERT' || ev === 'UPDATE') && newRow?.id) {
+              updateSupabaseTableCacheRow('collaborators', { id: newRow.id, updated_at: newRow.updated_at, raw_data: newRow.raw_data ?? newRow });
               const raw = mapRawRow<Collaborator>(newRow);
               const reg = String(raw.registration || '').trim();
               if (reg) {
@@ -3042,8 +3403,10 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
           }
           case 'training_records': {
             if (ev === 'DELETE' && oldRow?.id) {
+              removeSupabaseTableCacheRow('training_records', String(oldRow.id));
               setTrainingRecords(prev => prev.filter(item => item.id !== oldRow.id));
             } else if ((ev === 'INSERT' || ev === 'UPDATE') && newRow?.id) {
+              updateSupabaseTableCacheRow('training_records', { id: newRow.id, updated_at: newRow.updated_at, raw_data: newRow.raw_data ?? newRow });
               const raw = mapRawRow<TrainingRecord>(newRow);
               const cleaned: TrainingRecord = {
                 ...raw,
@@ -3062,8 +3425,10 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
           }
           case 'operator_training_sheets': {
             if (ev === 'DELETE' && oldRow?.id) {
+              removeSupabaseTableCacheRow('operator_training_sheets', String(oldRow.id));
               setOperatorTrainingSheets(prev => prev.filter(item => item.id !== oldRow.id));
             } else if ((ev === 'INSERT' || ev === 'UPDATE') && newRow?.id) {
+              updateSupabaseTableCacheRow('operator_training_sheets', { id: newRow.id, updated_at: newRow.updated_at, raw_data: newRow.raw_data ?? newRow });
               const item = { ...mapRawRow<OperatorTrainingSheet>(newRow), id: newRow.id };
               setOperatorTrainingSheets(prev =>
                 [item, ...prev.filter(x => x.id !== item.id)].sort((a, b) => (b.lastUpdated || '').localeCompare(a.lastUpdated || ''))
@@ -3075,8 +3440,10 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
           }
           case 'personnel_logs': {
             if (ev === 'DELETE' && oldRow?.id) {
+              removeSupabaseTableCacheRow('personnel_logs', String(oldRow.id));
               setPersonnelLogs(prev => prev.filter(item => item.id !== oldRow.id));
             } else if ((ev === 'INSERT' || ev === 'UPDATE') && newRow?.id) {
+              updateSupabaseTableCacheRow('personnel_logs', { id: newRow.id, updated_at: newRow.updated_at, raw_data: newRow.raw_data ?? newRow });
               const raw = mapRawRow<PersonnelLog>(newRow);
               const upgradedName = upgradeName(raw.employeeName);
               const item = upgradedName ? { ...raw, id: newRow.id, employeeName: upgradedName } : { ...raw, id: newRow.id };
@@ -3090,8 +3457,10 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
           }
           case 'shifts': {
             if (ev === 'DELETE' && oldRow?.id) {
+              removeSupabaseTableCacheRow('shifts', String(oldRow.id));
               setAvailableShifts(prev => prev.filter(item => item.id !== oldRow.id));
             } else if ((ev === 'INSERT' || ev === 'UPDATE') && newRow?.id) {
+              updateSupabaseTableCacheRow('shifts', { id: newRow.id, updated_at: newRow.updated_at, raw_data: newRow.raw_data ?? newRow });
               const item = { ...mapRawRow<Shift>(newRow), id: newRow.id };
               setAvailableShifts(prev => {
                 const exists = prev.some(x => x.id === item.id);
@@ -3104,12 +3473,14 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
           }
           case 'custom_sectors': {
             if (ev === 'DELETE' && oldRow?.id) {
+              removeSupabaseTableCacheRow('custom_sectors', String(oldRow.id));
               setCustomSectors(prev => {
                 const next = prev.filter(item => item.id !== oldRow.id);
                 persistCustomSectorsLocal(next);
                 return next;
               });
             } else if ((ev === 'INSERT' || ev === 'UPDATE') && newRow?.id) {
+              updateSupabaseTableCacheRow('custom_sectors', { id: newRow.id, raw_data: newRow.raw_data ?? newRow });
               const item = { ...mapRawRow<CustomSector>(newRow), id: newRow.id };
               setCustomSectors(prev => {
                 const exists = prev.some(x => x.id === item.id);
@@ -3126,8 +3497,17 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
           }
           case 'system_users': {
             if (ev === 'DELETE' && oldRow?.id) {
+              removeSupabaseTableCacheRow('system_users', String(oldRow.id));
               setSystemUsers(prev => prev.filter(item => item.id !== oldRow.id));
             } else if ((ev === 'INSERT' || ev === 'UPDATE') && newRow?.id) {
+              updateSupabaseTableCacheRow('system_users', {
+                id: newRow.id,
+                email: newRow.email,
+                name: newRow.name,
+                role: newRow.role,
+                permissions: newRow.permissions,
+                updated_at: newRow.updated_at
+              });
               const mapped = mapSupabaseRowToSystemUser(newRow) as SystemUser | null;
               if (mapped) {
                 const normName = (mapped.name || '').trim().toLowerCase();
@@ -3149,8 +3529,10 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
           }
           case 'stock_entries': {
             if (ev === 'DELETE' && oldRow?.id) {
+              removeSupabaseTableCacheRow('stock_entries', String(oldRow.id));
               setStockEntries(prev => prev.filter(item => item.id !== oldRow.id));
             } else if ((ev === 'INSERT' || ev === 'UPDATE') && newRow?.id) {
+              updateSupabaseTableCacheRow('stock_entries', { id: newRow.id, raw_data: newRow.raw_data ?? newRow });
               const item = { ...mapRawRow<StockEntry>(newRow), id: newRow.id };
               setStockEntries(prev =>
                 [item, ...prev.filter(x => x.id !== item.id)].sort((a, b) => (b.date || '').localeCompare(a.date || ''))
@@ -3164,14 +3546,14 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
             if (ev === 'DELETE' && oldRow?.id) {
               setRibbonEntries(prev => {
                 const next = prev.filter(item => item.id !== oldRow.id);
-                saveRibbonCache(next);
+                saveRibbonCache(next, new Date().toISOString());
                 return next;
               });
             } else if ((ev === 'INSERT' || ev === 'UPDATE') && newRow?.id) {
               const item = { ...mapRawRow<RibbonCuttingEntry>(newRow), id: newRow.id };
               setRibbonEntries(prev => {
                 const next = [item, ...prev.filter(x => x.id !== item.id)].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-                saveRibbonCache(next);
+                saveRibbonCache(next, new Date().toISOString());
                 return next;
               });
             } else {
@@ -3181,8 +3563,10 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
           }
           case 'vacations': {
             if (ev === 'DELETE' && oldRow?.id) {
+              removeSupabaseTableCacheRow('vacations', String(oldRow.id));
               setVacations(prev => prev.filter(item => item.id !== oldRow.id));
             } else if ((ev === 'INSERT' || ev === 'UPDATE') && newRow?.id) {
+              updateSupabaseTableCacheRow('vacations', { id: newRow.id, updated_at: newRow.updated_at, raw_data: newRow.raw_data ?? newRow });
               const item = { ...mapRawRow<Vacation>(newRow), id: newRow.id };
               setVacations(prev => {
                 const exists = prev.some(x => x.id === item.id);
@@ -3195,12 +3579,14 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
           }
           case 'operator_penalties': {
             if (ev === 'DELETE' && oldRow?.id) {
+              removeSupabaseTableCacheRow('operator_penalties', String(oldRow.id));
               setOperatorPenalties(prev => {
                 const next = prev.filter(item => item.id !== oldRow.id);
                 try { localStorage.setItem('manupackaging_operator_penalties', JSON.stringify(next)); } catch {}
                 return next;
               });
             } else if ((ev === 'INSERT' || ev === 'UPDATE') && newRow?.id) {
+              updateSupabaseTableCacheRow('operator_penalties', { id: newRow.id, raw_data: newRow.raw_data ?? newRow });
               const item = { ...mapRawRow<OperatorPenalty>(newRow), id: newRow.id };
               setOperatorPenalties(prev => {
                 const next = [item, ...prev.filter(x => x.id !== item.id)].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
@@ -3214,12 +3600,14 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
           }
           case 'company_notices': {
             if (ev === 'DELETE' && oldRow?.id) {
+              removeSupabaseTableCacheRow('company_notices', String(oldRow.id));
               setCompanyNotices(prev => {
                 const next = prev.filter(item => item.id !== oldRow.id);
                 try { localStorage.setItem('manupackaging_company_notices', JSON.stringify(next)); } catch {}
                 return next;
               });
             } else if ((ev === 'INSERT' || ev === 'UPDATE') && newRow?.id) {
+              updateSupabaseTableCacheRow('company_notices', { id: newRow.id, updated_at: newRow.updated_at, raw_data: newRow.raw_data ?? newRow });
               const item = { ...mapRawRow<CompanyNotice>(newRow), id: newRow.id };
               setCompanyNotices(prev => {
                 const next = [item, ...prev.filter(x => x.id !== item.id)].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
@@ -3235,33 +3623,18 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
             const changedId = newRow?.id || oldRow?.id;
             const changedData = newRow?.data;
             if (changedId === 'global') {
-              if (changedData) applyGlobalSettingsData(changedData);
-              else loadGlobalSettings();
-            } else if (changedId === 'training_template') {
-              if (changedData) setTrainingTemplate(changedData);
-              else loadTrainingTemplate();
-            } else if (changedId === 'kv_active_sessions') {
-              if (Array.isArray(changedData?.items)) setActiveSessions(changedData.items);
-            } else if (changedId === 'kv_access_logs') {
-              if (Array.isArray(changedData?.items)) setAccessLogs(changedData.items);
-            } else if (changedId === 'kv_deletedProductionEntries') {
-              if (Array.isArray(changedData?.items)) {
-                const deletedItems = changedData.items.map(String);
-                recordLocalDeletedProductionIds(deletedItems);
-                const delSet = new Set(deletedItems);
-                setProductionData(prev => {
-                  const next = prev.filter(p => !delSet.has(p.id));
-                  saveProductionCache(next, new Date().toISOString());
-                  return next;
-                });
+              if (changedData) {
+                updateSettingsLocalCache('global', changedData, newRow?.updated_at);
+                applyGlobalSettingsData(changedData);
               } else {
-                loadProductionAndDeleted();
+                loadGlobalSettings();
               }
             }
             break;
           }
         }
-      }
+      },
+      { settings: 'id=eq.global' }
     );
 
     return () => {
@@ -3269,7 +3642,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       if (unsubActivities) unsubActivities();
       if (unsubRealtime) unsubRealtime();
     };
-  }, [currentUser, isExternalTvView]);
+  }, [hasActiveSessionOrExternal, isExternalTvView, firebaseReloadNonce]);
 
   // Auto-migrar funcionários existentes para colaboradores se não existirem (Supabase)
   const migrationRef = useRef(false);
@@ -3387,22 +3760,260 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     return `${parts[0]} ${parts[parts.length - 1]}`;
   };
 
+  const isUsingFallbackInitialEmployees = (list: Employee[]): boolean => {
+    if (!Array.isArray(list) || list.length === 0) return true;
+    const initialIds = new Set(INITIAL_EMPLOYEES.map((e) => e.id));
+    return (
+      list.length === INITIAL_EMPLOYEES.length &&
+      list.every((e) => initialIds.has(e.id) && e.updatedAt === '2024-01-30T12:00:00Z')
+    );
+  };
+
+  const handleSyncAllToFirebase = async (silent = false) => {
+    if (isSyncingToFirebase) return;
+    if (!auth.currentUser) {
+      if (silent) return;
+      const connected = await handleConnectFirebaseGoogle();
+      if (!connected || !auth.currentUser) return;
+    }
+    try {
+      setIsSyncingToFirebase(true);
+      setFirebaseSyncProgressLabel('Coletando dados do sistema');
+
+      // 1. Mescla lançamentos em memória + servidor local (/api/sync/production)
+      let mergedProduction = [...productionData];
+      let serverOvertimeEntries: any[] = [];
+      try {
+        const [prodRes, otRes] = await Promise.all([
+          fetch('/api/sync/production', { cache: 'no-store' }).catch(() => null),
+          fetch('/api/sync/overtime', { cache: 'no-store' }).catch(() => null),
+        ]);
+        if (prodRes && prodRes.ok) {
+          const prodJson = await prodRes.json();
+          if (Array.isArray(prodJson?.entries) && prodJson.entries.length > 0) {
+            const delSet = new Set(getLocalDeletedProductionIds());
+            mergedProduction = deduplicateProductionEntries([
+              ...mergedProduction,
+              ...prodJson.entries.filter((e: any) => e && e.id && !delSet.has(e.id)),
+            ]);
+          }
+        }
+        if (otRes && otRes.ok) {
+          const otJson = await otRes.json();
+          if (Array.isArray(otJson?.entries)) {
+            serverOvertimeEntries = otJson.entries;
+          }
+        }
+      } catch {}
+
+      // 2. Coleta módulos auxiliares do cache local e coleções inteligentes
+      const mergeById = (a: any[], b: any[]) => {
+        const map = new Map<string, any>();
+        [...a, ...b].forEach((item) => {
+          const raw = mapRawRow<any>(item);
+          if (raw && raw.id) map.set(String(raw.id), raw);
+        });
+        return Array.from(map.values());
+      };
+
+      const cachedOvertime = readSupabaseTableCacheRows('overtime_entries');
+      const overtimeEntriesMerged = mergeById(cachedOvertime, serverOvertimeEntries);
+
+      // Quando o Supabase estiver acessível, busca os registros mais recentes de manutenção e tabelas auxiliares antes de espelhar no Firebase
+      const [
+        liveMaintenanceRows,
+        liveOvertimeReqRows,
+        liveLunchRows,
+        liveReasonsRows,
+      ] = !isFirebaseFailoverActive()
+        ? await Promise.all([
+            fetchTableSmartCachedFromSupabase('maintenance_requests', { orderBy: 'created_at', ascending: false, hasUpdatedAt: true, forceRefresh: true }).catch(() => []),
+            fetchTableSmartCachedFromSupabase('overtime_requests', { orderBy: 'id', ascending: true, hasUpdatedAt: true, forceRefresh: true }).catch(() => []),
+            fetchTableSmartCachedFromSupabase('lunch_schedules', { orderBy: 'id', ascending: true, hasUpdatedAt: false, forceRefresh: true }).catch(() => []),
+            fetchTableSmartCachedFromSupabase('reasons_library', { orderBy: 'id', ascending: true, hasUpdatedAt: false, forceRefresh: true }).catch(() => []),
+          ])
+        : [[], [], [], []];
+
+      const overtimeRequests = mergeById(readSupabaseTableCacheRows('overtime_requests'), liveOvertimeReqRows);
+      const maintenanceRequests = mergeById(readSupabaseTableCacheRows('maintenance_requests'), liveMaintenanceRows);
+      const lunchSchedules = mergeById(readSupabaseTableCacheRows('lunch_schedules'), liveLunchRows);
+      const reasonsLibrary = mergeById(readSupabaseTableCacheRows('reasons_library'), liveReasonsRows);
+
+      const [bonusIncidents, machineGoalConfigs] = await Promise.all([
+        fetchCollectionSmartFromSupabase('bonus_incidents').catch(() => []),
+        fetchCollectionSmartFromSupabase('machine_goal_configs').catch(() => []),
+      ]);
+
+      // PROTEÇÃO CRÍTICA: nunca sobrescreve funcionários reais do Firebase com o array inicial de 2024
+      let employeesToPush: Employee[] | undefined = employees;
+      if (isUsingFallbackInitialEmployees(employees)) {
+        const existingFbEmps = await fetchAllFromFirestore('employees').catch(() => []);
+        if (existingFbEmps.length > 0) {
+          employeesToPush = undefined;
+          const restored = existingFbEmps.map((row) => {
+            const raw = mapRawRow<Employee>(row);
+            return upgradeEmployee({ ...raw, shift: sanitizeShift(raw.shift, raw.sector || raw.machine), id: row.id });
+          });
+          setEmployees(restored);
+          try { localStorage.setItem('manupackaging_employees', JSON.stringify(restored)); } catch {}
+        }
+      }
+
+      const operatorsToSave = Array.from(new Set([...(operators || []), ...(activeOperators || [])])).filter(Boolean);
+
+      const res = await syncAllSystemDataToFirestore(
+        {
+          productionEntries: mergedProduction,
+          ribbonEntries,
+          employees: employeesToPush,
+          collaborators: collaborators.length > 0 ? collaborators : undefined,
+          systemUsers,
+          personnelLogs,
+          stockEntries,
+          vacations,
+          operatorPenalties,
+          companyNotices,
+          trainingRecords,
+          operatorTrainingSheets,
+          shifts: availableShifts.filter((s) => !String(s.id).startsWith('default_')),
+          customSectors,
+          overtimeEntries: overtimeEntriesMerged,
+          overtimeRequests,
+          maintenanceRequests,
+          lunchSchedules,
+          bonusIncidents,
+          machineGoalConfigs,
+          reasonsLibrary,
+          deletedProductionIds: getLocalDeletedProductionIds(),
+          globalSettings: {
+            operators: operatorsToSave,
+            availableRoles,
+            goals,
+            ribbonGoals,
+            eremaGoals,
+            extrusionWasteLimits,
+            extrusionWasteLimit,
+            ecoBalanceSettings,
+            systemName,
+            loginSystemName,
+            loginSystemSubtitle,
+            systemLogo,
+            systemCoverImage,
+            chartPdfLogo,
+            dashboardMonth,
+            lastSynced: new Date().toISOString(),
+          },
+          trainingTemplate,
+        },
+        (label) => setFirebaseSyncProgressLabel(label)
+      );
+
+      if (!silent) {
+        if (res.totalDocs > 0) {
+          openConfirm(
+            'Banco Enviado para o Firebase',
+            `${res.totalDocs} registro(s) distribuídos em ${res.collectionsSynced} módulo(s) (operadores, equipe, lançamentos, configurações e históricos) foram salvos no Firebase Firestore com sucesso.${
+              res.errors.length > 0 ? `\n\nAvisos: ${res.errors.join('; ')}` : ''
+            }`,
+            () => {},
+            'info'
+          );
+        } else {
+          openConfirm(
+            'Falha ao Enviar para o Firebase',
+            `Não foi possível gravar os dados no Firebase agora.${res.errors.length > 0 ? ` Detalhes: ${res.errors.join('; ')}` : ''}`,
+            () => {},
+            'warning'
+          );
+        }
+      } else if (res.totalDocs > 0) {
+        addNotification(`Backup espelhado no Firebase com sucesso (${res.totalDocs} registros).`);
+      }
+    } catch (err: any) {
+      console.error('Firebase full sync error:', err);
+      if (!silent) {
+        openConfirm(
+          'Erro ao Sincronizar com o Firebase',
+          `Ocorreu um erro ao enviar os dados para o Firebase: ${err?.message || 'erro desconhecido'}.`,
+          () => {},
+          'warning'
+        );
+      }
+    } finally {
+      setIsSyncingToFirebase(false);
+      setFirebaseSyncProgressLabel('');
+    }
+  };
+
+  // Espelhamento automático 1:1 Supabase -> Firebase quando o Supabase estiver ONLINE e o usuário conectado ao Google
+  const hasAutoMirroredSupabaseToFirebaseRef = useRef<boolean>(false);
+  useEffect(() => {
+    if (hasAutoMirroredSupabaseToFirebaseRef.current) return;
+    if (!settingsLoaded || isInitializing || isExternalTvView || isExternalTvRoute() || isExternalCalculatorRoute()) return;
+    if (isFirebaseFailoverMode) return;
+    if (!firebaseAuthEmail || !auth.currentUser) return;
+    if (isUsingFallbackInitialEmployees(employees)) return;
+    try {
+      if (sessionStorage.getItem('supabase_to_firebase_mirror_done_v2') === 'true') {
+        hasAutoMirroredSupabaseToFirebaseRef.current = true;
+        return;
+      }
+      sessionStorage.setItem('supabase_to_firebase_mirror_done_v2', 'true');
+    } catch {}
+    hasAutoMirroredSupabaseToFirebaseRef.current = true;
+    handleSyncAllToFirebase(true);
+  }, [settingsLoaded, isInitializing, isFirebaseFailoverMode, firebaseAuthEmail, employees.length]);
+
   const handleSyncLocalToCloud = async () => {
     try {
       setIsInitializing(true);
-      await seedInitialDataToSupabase({
+      resetSupabaseCircuitBreaker();
+      const flushRes = await flushOfflineOutboxToSupabase();
+      setPendingOutboxCount(flushRes.remaining);
+      setIsFirebaseFailoverMode(isFirebaseFailoverActive());
+      if (flushRes.blocked) {
+        openConfirm(
+          'Supabase Temporariamente Indisponível',
+          `O Supabase ainda não aceitou a conexão. O sistema está operando pelo banco de contingência Firebase e seus ${flushRes.remaining || 'registros'} dados continuam protegidos. Deseja enviar toda a base local agora para o Firebase?`,
+          () => {
+            handleSyncAllToFirebase(false);
+          },
+          'warning'
+        );
+        return;
+      }
+
+      const seedOk = await seedInitialDataToSupabase({
         productionEntries: productionData,
+        ribbonEntries,
         employees,
+        collaborators,
         logs: personnelLogs,
+        stockEntries,
+        vacations,
+        operatorPenalties,
+        companyNotices,
+        trainingRecords,
+        operatorTrainingSheets,
+        shifts: availableShifts,
+        customSectors,
         operators,
         roles: availableRoles,
-        goals
+        goals,
+        ribbonGoals,
+        eremaGoals,
+        extrusionWasteLimits,
+        extrusionWasteLimit
       });
 
-      await mergeSettingsInSupabase('global', {
+      const settingsOk = seedOk ? await mergeSettingsInSupabase('global', {
         operators,
         availableRoles,
         goals,
+        ribbonGoals,
+        eremaGoals,
+        extrusionWasteLimits,
+        extrusionWasteLimit,
         systemName,
         loginSystemName,
         loginSystemSubtitle,
@@ -3410,12 +4021,27 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
         systemCoverImage,
         chartPdfLogo,
         lastSynced: new Date().toISOString()
-      });
+      }) : false;
 
-      openConfirm('Sincronização Concluída', 'Todos os seus dados locais foram enviados para o Supabase com sucesso.', () => {}, 'info');
+      if (!seedOk || !settingsOk) {
+        openConfirm(
+          'Supabase Temporariamente Indisponível',
+          'Não foi possível gravar no Supabase neste momento (serviço bloqueado ou sem conexão). Deseja enviar os dados para o Firebase agora?',
+          () => {
+            handleSyncAllToFirebase(false);
+          },
+          'warning'
+        );
+        return;
+      }
+
+      // Espelha também no Firebase quando a sincronização com o Supabase concluir
+      await handleSyncAllToFirebase(true);
+      setPendingOutboxCount(getOfflineOutboxCount());
+      openConfirm('Sincronização Concluída', 'Todos os seus dados locais (Extrusão, Corte de Fita, Estoque, Pessoal e Configurações) foram enviados para o Supabase e espelhados no Firebase com sucesso.', () => {}, 'info');
     } catch (error) {
       console.error('Sync error:', error);
-      alert('Erro ao sincronizar dados. Verifique sua conexão.');
+      openConfirm('Erro de Sincronização', 'Não foi possível enviar os dados ao Supabase agora. Eles continuam salvos localmente e no Firebase.', () => {}, 'warning');
     } finally {
       setIsInitializing(false);
     }
@@ -3804,7 +4430,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       return;
     }
     try {
-      const rows = await fetchAllFromSupabase('collaborators', 'name', true);
+      const rows = await fetchAllFromSupabase('collaborators', 'name', true, 'id, updated_at, raw_data');
       let deletedCount = 0;
       let withoutRegCount = 0;
 
@@ -4003,7 +4629,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
   const getCurrentScreenInfoRef = useRef(getCurrentScreenInfo);
   getCurrentScreenInfoRef.current = getCurrentScreenInfo;
 
-  // User Presence & Heartbeat em tempo real via Supabase (intervalo econômico de 5 min)
+  // Presença local do usuário logado (zero escrita ou broadcast Realtime na tabela settings do Supabase)
   useEffect(() => {
     if (!loggedUser || isExternalTvView || isExternalTvRoute() || isExternalCalculatorRoute() || isExternalOperatorRoute()) return;
 
@@ -4015,35 +4641,19 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       localStorage.setItem(storageKey, loginTime);
     }
 
-    const updatePresence = async () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-
-      const now = new Date().toISOString();
-      const currentInfo = getCurrentScreenInfoRef.current();
-      const sessionObj: ActiveSession = {
-        id: sessionId,
-        name: loggedUser.name,
-        registration: loggedUser.registration,
-        role: loggedUser.role,
-        lastSeen: now,
-        loginTime: loginTime!,
-        currentScreen: currentInfo.screen,
-        currentSubScreen: currentInfo.subScreen || '',
-        device: typeof window !== 'undefined' && window.innerWidth < 768 ? 'Mobile' : 'Desktop'
-      };
-      try {
-        await upsertCollectionItemSmartToSupabase('active_sessions', sessionObj, 80);
-        setActiveSessions(prev => [sessionObj, ...prev.filter(s => s.id !== sessionId)]);
-      } catch (e) {
-        console.error('Erro ao atualizar presença em tempo real:', e);
-      }
+    const currentInfo = getCurrentScreenInfoRef.current();
+    const sessionObj: ActiveSession = {
+      id: sessionId,
+      name: loggedUser.name,
+      registration: loggedUser.registration,
+      role: loggedUser.role,
+      lastSeen: new Date().toISOString(),
+      loginTime: loginTime!,
+      currentScreen: currentInfo.screen,
+      currentSubScreen: currentInfo.subScreen || '',
+      device: typeof window !== 'undefined' && window.innerWidth < 768 ? 'Mobile' : 'Desktop'
     };
-
-    const interval = setInterval(updatePresence, 300000);
-
-    return () => {
-      clearInterval(interval);
-    };
+    setActiveSessions(prev => [sessionObj, ...prev.filter(s => s.id !== sessionId)]);
   }, [loggedUser?.id, loggedUser?.registration, loggedUser?.name, loggedUser?.role, isExternalTvView]);
 
   const recordAccessLog = async (user: { name: string; registration: string; role: string }, action: 'login' | 'logout' | 'disconnect') => {
@@ -4061,8 +4671,11 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
         timestamp: now,
         device
       };
-      setAccessLogs(prev => [newAccessLog, ...prev].slice(0, 500));
-      await upsertCollectionItemSmartToSupabase('access_logs', newAccessLog, 500);
+      setAccessLogs(prev => {
+        const next = [newAccessLog, ...prev].slice(0, 100);
+        try { localStorage.setItem('manupackaging_access_logs', JSON.stringify(next)); } catch {}
+        return next;
+      });
       recordUserActivity({
         user: { name: user.name, registration: user.registration, role: user.role },
         type: 'auth',
@@ -4080,7 +4693,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     if (!confirm('Tem certeza que deseja limpar todo o histórico de acessos?')) return;
     try {
       setAccessLogs([]);
-      await saveKvCollectionToSupabase('access_logs', []);
+      try { localStorage.removeItem('manupackaging_access_logs'); } catch {}
       addNotification('Histórico de acessos limpo com sucesso.');
     } catch (e) {
       console.error('Erro ao limpar histórico:', e);
@@ -4120,7 +4733,6 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
         }, 'disconnect');
       }
       setActiveSessions(prev => prev.filter(s => s.id !== sessionId));
-      await deleteCollectionItemSmartFromSupabase('active_sessions', sessionId);
       addNotification('Sessão encerrada com sucesso.');
     } catch (e) {
       console.error('Erro ao desconectar usuário:', e);
@@ -4150,9 +4762,6 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       const sessionId = previousUser.id || previousUser.registration;
       recordAccessLog(previousUser, 'logout').catch(() => {});
       setActiveSessions(prev => prev.filter(s => s.id !== sessionId));
-      deleteCollectionItemSmartFromSupabase('active_sessions', sessionId).catch((err) => {
-        console.warn('Erro ao remover sessão ativa no Supabase:', err);
-      });
     }
   };
 
@@ -6720,7 +7329,7 @@ Atenciosamente,
       if (!isSpecialStopMode && ribbonHasBonusOccurrence) {
         const opName = (ribbonOperator || '').trim();
         const matchedEmp = employees.find(emp =>
-          emp.name.toLowerCase().trim() === opName.toLowerCase()
+          (emp?.name || '').toLowerCase().trim() === opName.toLowerCase()
         );
         const finalTargetDailyM2 = payload.targetDailyM2;
         const prodVal = payload.producedM2;
@@ -8274,16 +8883,28 @@ Atenciosamente,
       return;
     }
     const backupData = {
+      exportedAt: new Date().toISOString(),
       productionData,
+      ribbonEntries,
       employees,
       collaborators,
       trainingRecords,
+      operatorTrainingSheets,
       operators,
       availableRoles,
       availableShifts,
+      customSectors,
       goals,
+      ribbonGoals,
+      eremaGoals,
+      extrusionWasteLimits,
+      extrusionWasteLimit,
       dashboardMonth,
       personnelLogs,
+      stockEntries,
+      vacations,
+      operatorPenalties,
+      companyNotices,
       systemUsers
     };
     const blob = new Blob([JSON.stringify(backupData, null, 2)], { type: 'application/json' });
@@ -8301,33 +8922,51 @@ Atenciosamente,
       handleBlockedReadOnlyAction('Download de Gráfico Bloqueado', 'O download de gráficos não é permitido no Modo de Leitura.');
       return;
     }
-    // 1. Compute Extrusion Filtered Data
+    const normalizeEntryDate = (raw?: string): string => {
+      if (!raw) return '';
+      const s = String(raw).trim();
+      const iso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+      if (iso) return `${iso[1]}-${iso[2].padStart(2, '0')}-${iso[3].padStart(2, '0')}`;
+      const br = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+      if (br) return `${br[3]}-${br[2].padStart(2, '0')}-${br[1].padStart(2, '0')}`;
+      return s.slice(0, 10);
+    };
+
+    const normStartDate = normalizeEntryDate(biStartDate);
+    const normEndDate = normalizeEntryDate(biEndDate);
+
+    // 1. Compute Extrusion Filtered Data (respeitando exatamente o filtro ativo ou o mês inteiro se sem filtro)
     const biData = productionData.filter(e => {
       if (!e || !e.date) return false;
-      const isExcludedMonth = e.date.substring(5, 7) === '05' || e.date.substring(5, 7) === '06';
+      const entryDate = normalizeEntryDate(e.date);
+      if (!entryDate) return false;
+
+      const isExcludedMonth = entryDate.substring(5, 7) === '05' || entryDate.substring(5, 7) === '06';
       const isExistingPastEntry = !e.updatedAt || e.updatedAt < '2026-06-12T17:44:00Z';
       if (isExcludedMonth && e.machine?.toLowerCase().includes('cast 2') && isExistingPastEntry) {
         return false;
       }
 
-      const matchMachine = biMachineFilter === 'all' ? true : e.machine?.toLowerCase().includes(biMachineFilter.toLowerCase());
+      const matchMachine = biMachineFilter === 'all' ? true : (e.machine || '').toLowerCase().includes(biMachineFilter.toLowerCase());
       const matchOperator = biOperatorFilter === 'all' ? true : e.operator === biOperatorFilter;
       const matchShift = biShiftFilter === 'all' ? true : e.shift === biShiftFilter;
       
-      const hasBiDateFilter = biStartDate !== '' || biEndDate !== '';
+      const hasBiDateFilter = normStartDate !== '' || normEndDate !== '';
       const matchSubDate = hasBiDateFilter
-        ? (biStartDate ? e.date >= biStartDate : true) && (biEndDate ? e.date <= biEndDate : true)
-        : e.date.startsWith(dashboardMonth);
+        ? (normStartDate ? entryDate >= normStartDate : true) && (normEndDate ? entryDate <= normEndDate : true)
+        : entryDate.startsWith(dashboardMonth);
 
       return matchMachine && matchOperator && matchShift && matchSubDate;
     });
 
     // 2. Compute Ribbon Filtered Data
     const ribbonData = ribbonEntries.filter(entry => {
+      if (!entry || !entry.date) return false;
+      const entryDate = normalizeEntryDate(entry.date);
       const matchOp = ribbonBiOperatorFilter === 'all' || entry.operator === ribbonBiOperatorFilter;
       const matchShift = ribbonBiShiftFilter === 'all' || entry.shift === ribbonBiShiftFilter;
       const matchMachine = ribbonBiMachineFilter === 'all' || (entry.machine || 'Fita 01') === ribbonBiMachineFilter;
-      const matchMonth = entry.date.startsWith(dashboardMonth);
+      const matchMonth = entryDate.startsWith(dashboardMonth);
       return matchOp && matchShift && matchMachine && matchMonth;
     });
 
@@ -8339,7 +8978,8 @@ Atenciosamente,
       chartType = 'bi-chart-composed';
       const dailyTrendMap: Record<string, any> = {};
       biData.forEach(e => {
-        const d = e.date;
+        const d = normalizeEntryDate(e.date);
+        if (!d) return;
         const label = d.split('-').reverse().slice(0, 2).join('/');
         if (!dailyTrendMap[d]) {
           dailyTrendMap[d] = {
@@ -8409,7 +9049,9 @@ Atenciosamente,
         scatterMap[op].wastes += opEcoB;
         scatterMap[op].stopsProcess += (e.processoMin || 0);
       });
-      dataForLegend = Object.values(scatterMap).filter(d => d.prod > 0 || d.ecoB > 0);
+      dataForLegend = Object.values(scatterMap)
+        .filter(d => d.prod > 0 || d.ecoB > 0)
+        .sort((a, b) => (b.prod || 0) - (a.prod || 0));
     } else if (id === 'bi-chart-stacked') {
       chartType = 'bi-chart-stacked';
       const stopsGroupMap: Record<string, any> = {};
@@ -8426,18 +9068,34 @@ Atenciosamente,
         const total = d.manut + d.proc + d.outros;
         return {
           name: d.name,
+          manut: d.manut,
+          proc: d.proc,
+          outros: d.outros,
           manutPct: total > 0 ? Number(((d.manut / total) * 100).toFixed(1)) : 0,
           procPct: total > 0 ? Number(((d.proc / total) * 100).toFixed(1)) : 0,
           outrosPct: total > 0 ? Number(((d.outros / total) * 100).toFixed(1)) : 0,
           totalMin: total
         };
-      }).filter(d => d.totalMin > 0);
+      }).filter(d => d.totalMin > 0).sort((a, b) => b.totalMin - a.totalMin);
       extraInfo = { groupBy: stackedGroupBy };
     } else if (id === 'bi-chart-donut') {
       chartType = 'bi-chart-donut';
-      const extEcoB = biData.filter(e => !e.machine.toLowerCase().includes('erema')).reduce((acc, e) => acc + (e.ecoBP || 0) + (e.ecoBM || 0), 0);
-      const ereRec = biData.filter(e => e.machine.toLowerCase().includes('erema')).reduce((acc, e) => acc + (e.netWeight || 0), 0);
-      extraInfo = { extruderEcoB: extEcoB, eremaRecycled: ereRec };
+      const extruderRows = biData.filter(e => !(e.machine || '').toLowerCase().includes('erema'));
+      const eremaRows = biData.filter(e => (e.machine || '').toLowerCase().includes('erema'));
+      const extEcoBP = extruderRows.reduce((acc, e) => acc + (Number(e.ecoBP) || 0), 0);
+      const extEcoBM = extruderRows.reduce((acc, e) => acc + (Number(e.ecoBM) || 0), 0);
+      const extEcoB = extEcoBP + extEcoBM;
+      const ereRec = eremaRows.reduce((acc, e) => acc + (Number(e.netWeight) || 0), 0);
+      dataForLegend = [
+        { name: 'Eco B Gerado (Cast)', value: extEcoB },
+        { name: 'Reciclado (Erema)', value: ereRec }
+      ];
+      extraInfo = {
+        extruderEcoB: extEcoB,
+        extruderEcoBP: extEcoBP,
+        extruderEcoBM: extEcoBM,
+        eremaRecycled: ereRec,
+      };
     } else if (id === 'bi-chart-dynamic') {
       chartType = 'bi-chart-dynamic';
       const dynamicGroupMap: Record<string, number> = {};
@@ -8451,11 +9109,17 @@ Atenciosamente,
           dynamicGroupMap[key] = (dynamicGroupMap[key] || 0) + val;
         }
       });
-      dataForLegend = Object.entries(dynamicGroupMap).map(([name, value]) => ({
-        name,
-        value: selMetric?.formatter ? selMetric.formatter(value) : value
-      }));
-      extraInfo = { metricLabel: selMetric?.label || biDynamicMetric };
+      dataForLegend = Object.entries(dynamicGroupMap)
+        .map(([name, rawValue]) => ({
+          name,
+          rawValue,
+          value: selMetric?.formatter ? selMetric.formatter(rawValue) : rawValue
+        }))
+        .sort((a, b) => b.rawValue - a.rawValue);
+      extraInfo = {
+        metricLabel: selMetric?.label || biDynamicMetric,
+        groupBy: biDynamicGroup,
+      };
     } else if (id === 'ribbon-chart-composed') {
       chartType = 'ribbon-chart-composed';
       dataForLegend = ribbonDailyTrendData;
@@ -8480,19 +9144,28 @@ Atenciosamente,
       chartType = 'stops-motifs-card';
     }
 
+    const activeSourceForDates = id.startsWith('ribbon') ? ribbonData : biData;
+    const uniqueRegisteredDates = Array.from(
+      new Set(activeSourceForDates.map((e: any) => normalizeEntryDate(e.date)).filter(Boolean))
+    ).sort();
+    const registeredDaysCount = uniqueRegisteredDates.length;
+    const latestRegisteredDate = uniqueRegisteredDates.length > 0 ? uniqueRegisteredDates[uniqueRegisteredDates.length - 1] : '';
+
     const appliedFilters = {
       machine: (id.startsWith('ribbon') ? (ribbonBiMachineFilter !== 'all' ? ribbonBiMachineFilter : undefined) : (biMachineFilter !== 'all' ? biMachineFilter : undefined)),
       operator: (id.startsWith('ribbon') ? (ribbonBiOperatorFilter !== 'all' ? ribbonBiOperatorFilter : undefined) : (biOperatorFilter !== 'all' ? biOperatorFilter : undefined)),
       shift: (id.startsWith('ribbon') ? (ribbonBiShiftFilter !== 'all' ? ribbonBiShiftFilter : undefined) : (biShiftFilter !== 'all' ? biShiftFilter : undefined)),
-      dateRange: (biStartDate || biEndDate) ? `${biStartDate || 'Início'} até ${biEndDate || 'Fim'}` : dashboardMonth,
+      startDate: !id.startsWith('ribbon') && normStartDate ? normStartDate : undefined,
+      endDate: !id.startsWith('ribbon') && normEndDate ? normEndDate : undefined,
+      dateRange: (!id.startsWith('ribbon') && (normStartDate || normEndDate))
+        ? `${normStartDate || 'Início'} até ${normEndDate || 'Fim'}`
+        : dashboardMonth,
     };
 
     const currentSector = id.startsWith('ribbon')
       ? 'fita'
       : (biMachineFilter.toLowerCase().includes('erema') ? 'reciclagem' : 'extrusao');
 
-    // REGRA DE NEGÓCIO: O PDF baixado NÃO contém o gráfico solto ou imagem do gráfico.
-    // O PDF contém exclusivamente as tabelas e dados estruturados no padrão industrial HUD.
     await downloadChartAsLandscapePDF({
       id,
       title,
@@ -8505,11 +9178,14 @@ Atenciosamente,
       formatMinutes,
       extraInfo: {
         ...extraInfo,
+        registeredDaysCount,
+        latestDate: latestRegisteredDate,
+        wasteLimit: currentExtrusionWasteLimit,
         filters: appliedFilters,
       },
-      systemName: 'MANUPACKAGING FITAS & AMAZÔNIA',
+      systemName: 'MANUPACKAGING FITASA & AMAZÔNIA',
       systemLogo: systemLogo || localStorage.getItem('manupackaging_system_logo') || "https://static.wixstatic.com/media/765089_472b535780514937a09c07be49495392~mv2.png",
-      chartLogoImage: chartPdfLogo || localStorage.getItem('manupackaging_chart_pdf_logo') || systemLogo || null,
+      chartLogoImage: chartPdfLogo || localStorage.getItem('manupackaging_chart_pdf_logo') || null,
       loggedUser: loggedUser ? { name: loggedUser.name, role: loggedUser.role } : null,
     });
   };
@@ -9173,9 +9849,9 @@ Atenciosamente,
                 const remainingVacant = Math.max(0, adjustedCapacity - currentlyFilled);
                 for (let i = 0; i < remainingVacant; i++) {
                     const isOpSlot = i === 0 && 
-                        !machineEmps.some(e => e.role.toLowerCase().includes('operador')) &&
-                        !uncoveredVacationing.some(e => (e.role || '').toLowerCase().includes('operador')) &&
-                        !uncoveredDismissed.some(e => (e.role || '').toLowerCase().includes('operador'));
+                        !machineEmps.some(e => (e?.role || '').toLowerCase().includes('operador')) &&
+                        !uncoveredVacationing.some(e => (e?.role || '').toLowerCase().includes('operador')) &&
+                        !uncoveredDismissed.some(e => (e?.role || '').toLowerCase().includes('operador'));
                     const defaultRole = isOpSlot ? 'Operador 1' : 'Auxiliar de Produção';
                     
                     slots.push({
@@ -12709,14 +13385,14 @@ Atenciosamente,
           )}
         </div>
         {!isVacant ? (
-          <span className={`text-[9px] font-black px-1.5 py-0.5 rounded-md uppercase tracking-tighter shrink-0 slot-tag ${emp.role.toLowerCase().includes('operador') ? 'bg-blue-100 text-blue-600' : 'bg-orange-100 text-orange-600'}`}>
-            {emp.role.includes('Operador') ? 'OPE' : emp.role.includes('Auxiliar') ? 'AUX' : emp.role.substring(0,3).toUpperCase()}
+          <span className={`text-[9px] font-black px-1.5 py-0.5 rounded-md uppercase tracking-tighter shrink-0 slot-tag ${(emp?.role || '').toLowerCase().includes('operador') ? 'bg-blue-100 text-blue-600' : 'bg-orange-100 text-orange-600'}`}>
+            {(emp?.role || '').includes('Operador') ? 'OPE' : (emp?.role || '').includes('Auxiliar') ? 'AUX' : (emp?.role || 'FUN').substring(0,3).toUpperCase()}
           </span>
         ) : (
           <div className="flex items-center gap-1.5 shrink-0">
             {isDismissedVacant ? (
               <span className="text-[9px] font-black px-1.5 py-0.5 rounded-md uppercase tracking-tighter bg-rose-200 text-rose-800 border border-rose-300">
-                {label || (role.toLowerCase().includes('operador') ? 'OPE' : 'AUX')}
+                {label || ((role || '').toLowerCase().includes('operador') ? 'OPE' : 'AUX')}
               </span>
             ) : isHiring ? (
               <UserPlus size={12} className="text-orange-400" />
@@ -12820,8 +13496,8 @@ Atenciosamente,
     const totalFilled = machineEmps.length + uncoveredVacationing.length;
     for (let i = totalFilled; i < adjustedCapacity; i++) {
         const isOpSlot = i === 0 && 
-          !machineEmps.some(e => e.role.toLowerCase().includes('operador')) && 
-          !uncoveredVacationing.some(e => (e.role || '').toLowerCase().includes('operador'));
+          !machineEmps.some(e => (e?.role || '').toLowerCase().includes('operador')) && 
+          !uncoveredVacationing.some(e => (e?.role || '').toLowerCase().includes('operador'));
         const defaultRole = isOpSlot ? 'Operador 1' : 'Auxiliar de Produção';
         const label = isOpSlot ? 'OPE' : 'AUX';
         slots.push(renderSlot(sector, machine, shift, defaultRole, label, undefined, `-${i}`));
@@ -15654,12 +16330,26 @@ Atenciosamente,
               const biOperatorsList = Array.from(new Set(productionData.map(e => e.operator))).filter(Boolean).sort();
               const biShiftsList = Array.from(new Set(productionData.map(e => e.shift))).filter(Boolean).sort();
 
+              const normalizeBiDate = (raw?: string): string => {
+                if (!raw) return '';
+                const s = String(raw).trim();
+                const iso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+                if (iso) return `${iso[1]}-${iso[2].padStart(2, '0')}-${iso[3].padStart(2, '0')}`;
+                const br = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+                if (br) return `${br[3]}-${br[2].padStart(2, '0')}-${br[1].padStart(2, '0')}`;
+                return s.slice(0, 10);
+              };
+              const normBiStart = normalizeBiDate(biStartDate);
+              const normBiEnd = normalizeBiDate(biEndDate);
+
               // Calculate active filtered subset based on cross-filters (Slicers)
               const biFilteredData = productionData.filter(e => {
                 if (!e || !e.date) return false;
+                const entryDate = normalizeBiDate(e.date);
+                if (!entryDate) return false;
 
                 // Exclui lançamentos do Cast 2 para os meses de Maio e Junho apenas se forem registros antigos importados/existentes
-                const isExcludedMonth = e.date.substring(5, 7) === '05' || e.date.substring(5, 7) === '06';
+                const isExcludedMonth = entryDate.substring(5, 7) === '05' || entryDate.substring(5, 7) === '06';
                 const isExistingPastEntry = !e.updatedAt || e.updatedAt < '2026-06-12T17:44:00Z';
                 if (isExcludedMonth && e.machine.toLowerCase().includes('cast 2') && isExistingPastEntry) {
                   return false;
@@ -15670,10 +16360,10 @@ Atenciosamente,
                 const matchShift = biShiftFilter === 'all' ? true : e.shift === biShiftFilter;
                 
                 // Se nenhum filtro de data específico de BI estiver preenchido, filtramos pelo mês de referência ativo (dashboardMonth) por padrão
-                const hasBiDateFilter = biStartDate !== '' || biEndDate !== '';
+                const hasBiDateFilter = normBiStart !== '' || normBiEnd !== '';
                 const matchSubDate = hasBiDateFilter
-                  ? (biStartDate ? e.date >= biStartDate : true) && (biEndDate ? e.date <= biEndDate : true)
-                  : e.date.startsWith(dashboardMonth);
+                  ? (normBiStart ? entryDate >= normBiStart : true) && (normBiEnd ? entryDate <= normBiEnd : true)
+                  : entryDate.startsWith(dashboardMonth);
 
                 return matchMachine && matchOperator && matchShift && matchSubDate;
               });
@@ -17523,7 +18213,16 @@ Atenciosamente,
                             </div>
                             <div className="flex items-center gap-2">
                               <button 
-                                onClick={() => downloadChartAsPNG(fullscreenChart, 'Gráfico Ampliado')}
+                                onClick={() => {
+                                  const chartTitles: Record<string, string> = {
+                                    'bi-chart-composed': 'Evolução de Perdas vs Produção Líquida',
+                                    'bi-chart-scatter': 'Desempenho Produção vs Eco B Operador',
+                                    'bi-chart-stacked': 'Distribuição Proporcional de Paradas',
+                                    'bi-chart-donut': 'Balanço de Massa Residuo vs Reciclado',
+                                    'bi-chart-dynamic': 'Ranking e Métricas Dinâmicas',
+                                  };
+                                  downloadChartAsPNG(fullscreenChart, chartTitles[fullscreenChart] || 'Gráfico Ampliado');
+                                }}
                                 className="p-2.5 bg-slate-100 hover:bg-emerald-50 text-slate-500 hover:text-emerald-600 rounded-xl transition-all cursor-pointer border border-slate-200"
                                 title="Baixar Imagem"
                               >
@@ -24335,6 +25034,33 @@ Atenciosamente,
               </div>
             </div>
 
+            {(isFirebaseFailoverMode || firebasePermissionDenied) && !firebaseAuthEmail && (
+              <div className="no-print bg-amber-50 border border-amber-200 rounded-[2rem] p-5 flex flex-col sm:flex-row items-center justify-between gap-4 shadow-sm">
+                <div className="flex items-center gap-3.5">
+                  <div className="w-11 h-11 rounded-2xl bg-amber-500 text-white flex items-center justify-center shrink-0 shadow-sm">
+                    <Database size={22} />
+                  </div>
+                  <div>
+                    <p className="text-xs font-black uppercase tracking-wider text-amber-950">
+                      Conectar ao Firebase para Restaurar o Quadro Geral de Pessoal
+                    </p>
+                    <p className="text-[11px] font-semibold text-amber-900/80 mt-0.5">
+                      O Supabase está temporariamente bloqueado. Conecte sua conta Google para carregar imediatamente os operadores, lideranças, turnos e setores salvos no Firebase Firestore.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleConnectFirebaseGoogle}
+                  disabled={isConnectingFirebaseGoogle}
+                  className="px-4 py-3 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-[11px] font-black uppercase tracking-wider flex items-center gap-2 shrink-0 shadow-md transition-all active:scale-95 cursor-pointer"
+                >
+                  <RefreshCw size={14} className={isConnectingFirebaseGoogle ? 'animate-spin' : ''} />
+                  {isConnectingFirebaseGoogle ? 'Conectando...' : 'Conectar Google (Firebase)'}
+                </button>
+              </div>
+            )}
+
             <div ref={personnelRef} id="personnel-board-container" data-ref-personnel-root className="space-y-8">
               <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-5">
                 {renderPersonnelStat('Colaboradores', totalAtivos, 'Ativos', <Users size={20} className="sm:w-6 sm:h-6"/>, 'text-blue-400', () => setPersonnelStatModalType('colaboradores'))}
@@ -25137,6 +25863,14 @@ Atenciosamente,
         downloadBackup={downloadBackup}
         handleRestoreData={handleRestoreData}
         handleSyncLocalToCloud={handleSyncLocalToCloud}
+        handleSyncAllToFirebase={() => handleSyncAllToFirebase(false)}
+        isSyncingToFirebase={isSyncingToFirebase}
+        firebaseSyncProgressLabel={firebaseSyncProgressLabel}
+        isFirebaseFailoverMode={isFirebaseFailoverMode}
+        firebaseAuthEmail={firebaseAuthEmail}
+        onConnectFirebaseGoogle={handleConnectFirebaseGoogle}
+        onReloadFromFirebase={handleReloadFromFirebase}
+        isConnectingFirebaseGoogle={isConnectingFirebaseGoogle}
         openConfirm={openConfirm}
         isInitializing={isInitializing}
         fileInputRef={fileInputRef}
@@ -25379,8 +26113,8 @@ Atenciosamente,
           if (bonusOcc && bonusOcc.enabled && bonusOcc.type) {
             const opName = (entry.operator || '').trim();
             const matchedEmp = employees.find(emp =>
-              emp.name.toLowerCase().trim() === opName.toLowerCase() ||
-              (emp.registration && emp.registration === (entry as any).operatorRegistration)
+              (emp?.name || '').toLowerCase().trim() === opName.toLowerCase() ||
+              (emp?.registration && emp.registration === (entry as any).operatorRegistration)
             );
 
             const bonusIncident = {
@@ -25448,7 +26182,7 @@ Atenciosamente,
           }
         } catch (error) {
           console.error("Erro ao salvar:", error);
-          alert("Ocorreu um erro ao salvar o lançamento.");
+          addNotification("Ocorreu um erro ao salvar o lançamento.");
         }
         setEditingEntry(null);
       }} collaborators={collaborators} employees={employees} vacations={vacations} activeMachines={launchModalMachines} presetMachine={launchModalPresetMachine} availableShifts={availableShifts} initialData={editingEntry} dashboardMonth={dashboardMonth} productionEntries={productionData} ribbonEntries={ribbonEntries} isReadOnly={isReadOnlyAccount} />
@@ -26075,6 +26809,92 @@ Atenciosamente,
         availableEmployees={employees}
         canManage={canManagePersonnel}
       />
+
+      {/* Contingência Firebase / Fila Offline: aparece quando o Supabase está bloqueado ou há registros pendentes */}
+      {(pendingOutboxCount > 0 || isFirebaseFailoverMode || firebasePermissionDenied) && !isExternalTvView && !isExternalTvRoute() && (
+        <div className="fixed bottom-4 right-4 z-[240] max-w-sm bg-slate-900/95 text-amber-50 border border-orange-500/50 rounded-2xl shadow-2xl p-3.5 backdrop-blur-md">
+          <div className="flex items-start gap-2.5">
+            <div className="w-8 h-8 rounded-xl bg-orange-500/20 text-orange-300 flex items-center justify-center shrink-0 mt-0.5">
+              <Database size={16} />
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-xs font-black uppercase tracking-wide text-orange-300">
+                {!firebaseAuthEmail
+                  ? 'Conectar Firebase (Google)'
+                  : isFirebaseFailoverMode
+                  ? 'Modo Contingência Firebase Ativo'
+                  : `${pendingOutboxCount} ${pendingOutboxCount === 1 ? 'registro pendente (Supabase)' : 'registros pendentes (Supabase)'}`}
+              </p>
+              <p className="text-[11px] text-slate-200/90 leading-snug mt-0.5">
+                {!firebaseAuthEmail
+                  ? 'O Supabase está bloqueado. Conecte sua conta Google para liberar a leitura e gravação dos seus dados no Firebase Firestore.'
+                  : isFirebaseFailoverMode
+                  ? `Conectado ao Firebase (${firebaseAuthEmail}). Leituras e gravações operando normalmente.${
+                      pendingOutboxCount > 0 ? ` (${pendingOutboxCount} aguardando Supabase)` : ''
+                    }`
+                  : 'Aguardando liberação do Supabase para reenvio automático. Os dados já estão espelhados no Firebase.'}
+              </p>
+              <div className="flex flex-wrap items-center gap-2 mt-2.5">
+                {!firebaseAuthEmail ? (
+                  <button
+                    type="button"
+                    onClick={handleConnectFirebaseGoogle}
+                    disabled={isConnectingFirebaseGoogle}
+                    className="px-2.5 py-1.5 rounded-lg bg-orange-500 hover:bg-orange-400 disabled:opacity-60 text-slate-950 text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <RefreshCw size={12} className={isConnectingFirebaseGoogle ? 'animate-spin' : ''} />
+                    {isConnectingFirebaseGoogle ? 'Conectando...' : 'Conectar Google'}
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleReloadFromFirebase}
+                      className="px-2.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer"
+                      title="Recarregar equipe, operadores e dados do Firebase"
+                    >
+                      <RefreshCw size={12} />
+                      Recarregar Firebase
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSyncAllToFirebase(false)}
+                      disabled={isSyncingToFirebase}
+                      className="px-2.5 py-1.5 rounded-lg bg-orange-500 hover:bg-orange-400 disabled:opacity-60 text-slate-950 text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <Upload size={12} className={isSyncingToFirebase ? 'animate-spin' : ''} />
+                      {isSyncingToFirebase
+                        ? (firebaseSyncProgressLabel ? `${firebaseSyncProgressLabel}...` : 'Enviando...')
+                        : 'Enviar p/ Firebase'}
+                    </button>
+                  </>
+                )}
+                {pendingOutboxCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => handleFlushOfflineOutbox(true)}
+                    disabled={isFlushingOutbox}
+                    className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-60 text-amber-100 text-[10px] font-bold uppercase tracking-wider flex items-center gap-1 transition-colors cursor-pointer"
+                    title="Tentar reenviar fila pendente para o Supabase"
+                  >
+                    <Upload size={12} />
+                    {isFlushingOutbox ? 'Reenviando...' : 'Supabase'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={downloadBackup}
+                  className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-amber-100 text-[10px] font-bold uppercase tracking-wider flex items-center gap-1 transition-colors cursor-pointer"
+                  title="Baixar cópia de segurança completa em JSON"
+                >
+                  <Download size={12} />
+                  Backup
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Real-time Notifications Portal */}
       <div className="fixed top-6 right-6 z-[250] flex flex-col gap-3 pointer-events-none w-full max-w-sm">

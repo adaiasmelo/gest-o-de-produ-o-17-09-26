@@ -24,6 +24,7 @@ import {
   ComposedChart,
   Legend,
   Line,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip as RechartsTooltip,
   XAxis,
@@ -470,6 +471,9 @@ export const MaintenanceDowntimeAnalyticsView: React.FC<MaintenanceDowntimeAnaly
   const [isExportingPdf, setIsExportingPdf] = useState<boolean>(false);
   const [openInfoId, setOpenInfoId] = useState<string | null>(null);
   const [hoverInfoId, setHoverInfoId] = useState<string | null>(null);
+  const [paretoMetric, setParetoMetric] = useState<'count' | 'minutes'>('count');
+  const [paretoScope, setParetoScope] = useState<'Todas' | 'Manutenção'>('Todas');
+  const [paretoMachine, setParetoMachine] = useState<'Todas' | PlantMachineId>('Todas');
 
   useEffect(() => {
     if (!openInfoId) return;
@@ -530,7 +534,7 @@ export const MaintenanceDowntimeAnalyticsView: React.FC<MaintenanceDowntimeAnaly
   }, [validProductionData, validRibbonData]);
 
   // Apply date / sector / machine / shift / search filters
-  const { filteredProd, filteredRibbon } = useMemo(() => {
+  const { filteredProd, filteredRibbon, allMachinesProd, allMachinesRibbon } = useMemo(() => {
     const hasCustomRange = startDate !== '' || endDate !== '';
     const matchDate = (date: string) => {
       if (hasCustomRange) {
@@ -573,29 +577,39 @@ export const MaintenanceDowntimeAnalyticsView: React.FC<MaintenanceDowntimeAnaly
       );
     };
 
-    const fp = validProductionData.filter((e) => {
+    const amp = validProductionData.filter((e) => {
       const mId = normalizeProductionMachine(e.machine);
       if (!mId) return false;
-      const spec = MACHINE_SPECS.find((s) => s.id === mId)!;
       if (!matchDate(e.date)) return false;
-      if (!matchMachineAndSector(mId, spec.sector)) return false;
       if (selectedShift !== 'Todos' && (e.shift || '') !== selectedShift) return false;
       if (!matchSearchProd(e)) return false;
       return true;
     });
 
-    const fr = validRibbonData.filter((e) => {
+    const amr = validRibbonData.filter((e) => {
       const mId = normalizeRibbonMachine(e.machine);
       if (!mId) return false;
-      const spec = MACHINE_SPECS.find((s) => s.id === mId)!;
       if (!matchDate(e.date)) return false;
-      if (!matchMachineAndSector(mId, spec.sector)) return false;
       if (selectedShift !== 'Todos' && (e.shift || '') !== selectedShift) return false;
       if (!matchSearchRibbon(e)) return false;
       return true;
     });
 
-    return { filteredProd: fp, filteredRibbon: fr };
+    const fp = amp.filter((e) => {
+      const mId = normalizeProductionMachine(e.machine);
+      if (!mId) return false;
+      const spec = MACHINE_SPECS.find((s) => s.id === mId)!;
+      return matchMachineAndSector(mId, spec.sector);
+    });
+
+    const fr = amr.filter((e) => {
+      const mId = normalizeRibbonMachine(e.machine);
+      if (!mId) return false;
+      const spec = MACHINE_SPECS.find((s) => s.id === mId)!;
+      return matchMachineAndSector(mId, spec.sector);
+    });
+
+    return { filteredProd: fp, filteredRibbon: fr, allMachinesProd: amp, allMachinesRibbon: amr };
   }, [
     validProductionData,
     validRibbonData,
@@ -627,10 +641,10 @@ export const MaintenanceDowntimeAnalyticsView: React.FC<MaintenanceDowntimeAnaly
   };
 
   // Extract individual StopOccurrences across Extrusão + Reciclagem + Corte de Fita
-  const occurrences = useMemo(() => {
+  const extractOccurrences = (prodList: ProductionEntry[], ribbonList: RibbonCuttingEntry[]): StopOccurrence[] => {
     const list: StopOccurrence[] = [];
 
-    filteredProd.forEach((e) => {
+    prodList.forEach((e) => {
       const mId = normalizeProductionMachine(e.machine);
       if (!mId) return;
       const spec = MACHINE_SPECS.find((s) => s.id === mId)!;
@@ -766,7 +780,7 @@ export const MaintenanceDowntimeAnalyticsView: React.FC<MaintenanceDowntimeAnaly
     });
 
     // Corte de Fita entries
-    filteredRibbon.forEach((e) => {
+    ribbonList.forEach((e) => {
       const mId = normalizeRibbonMachine(e.machine);
       if (!mId) return;
       const shift = e.shift || 'Comercial';
@@ -926,7 +940,17 @@ export const MaintenanceDowntimeAnalyticsView: React.FC<MaintenanceDowntimeAnaly
     });
 
     return list;
-  }, [filteredProd, filteredRibbon, availableShifts]);
+  };
+
+  const occurrences = useMemo<StopOccurrence[]>(
+    () => extractOccurrences(filteredProd, filteredRibbon),
+    [filteredProd, filteredRibbon, availableShifts]
+  );
+
+  const allPlantOccurrences = useMemo<StopOccurrence[]>(
+    () => extractOccurrences(allMachinesProd, allMachinesRibbon),
+    [allMachinesProd, allMachinesRibbon, availableShifts]
+  );
 
   // Machine-level Availability & OEE Metrics across all 6 machines
   const machineMetrics = useMemo<MachineDowntimeMetrics[]>(() => {
@@ -1379,15 +1403,134 @@ export const MaintenanceDowntimeAnalyticsView: React.FC<MaintenanceDowntimeAnaly
     });
   }, [occurrences]);
 
-  const paretoChartRows = useMemo(() => {
-    return maintenancePareto.slice(0, 10).map((item) => ({
-      shortName: item.reason.length > 24 ? `${item.reason.slice(0, 22)}...` : item.reason,
-      fullName: item.reason,
-      totalMinutes: item.totalMinutes,
-      cumPct: item.cumPct,
-      count: item.count,
-    }));
-  }, [maintenancePareto]);
+  const { paretoChartRows, paretoSummary } = useMemo(() => {
+    const baseOccs = paretoMachine === 'Todas'
+      ? occurrences
+      : allPlantOccurrences.filter((o) => o.machine === paretoMachine);
+
+    const scopedOccs = baseOccs.filter((o) => {
+      if (paretoScope === 'Manutenção' && o.category !== 'Manutenção') return false;
+      return o.minutes > 0 || Boolean(o.reason);
+    });
+
+    const totalScopeMinutes = scopedOccs.reduce((acc, o) => acc + o.minutes, 0);
+    const totalScopeCount = scopedOccs.length;
+
+    const groups: Record<
+      string,
+      {
+        reason: string;
+        category: string;
+        count: number;
+        totalMinutes: number;
+        machinesMap: Record<string, number>;
+        occurrences: StopOccurrence[];
+      }
+    > = {};
+
+    scopedOccs.forEach((occ) => {
+      const cleanReason = (occ.reason || (occ.category === 'Manutenção' ? 'Manutenção Corretiva' : 'Parada Operacional')).trim();
+      const normalizedKey = cleanReason.toUpperCase();
+      if (!groups[normalizedKey]) {
+        groups[normalizedKey] = {
+          reason: cleanReason,
+          category: occ.category,
+          count: 0,
+          totalMinutes: 0,
+          machinesMap: {},
+          occurrences: [],
+        };
+      }
+      groups[normalizedKey].count += 1;
+      groups[normalizedKey].totalMinutes += occ.minutes;
+      groups[normalizedKey].machinesMap[occ.machine] =
+        (groups[normalizedKey].machinesMap[occ.machine] || 0) + (paretoMetric === 'count' ? 1 : occ.minutes);
+      groups[normalizedKey].occurrences.push(occ);
+    });
+
+    const sorted = Object.values(groups).sort((a, b) =>
+      paretoMetric === 'count'
+        ? (b.count - a.count) || (b.totalMinutes - a.totalMinutes)
+        : (b.totalMinutes - a.totalMinutes) || (b.count - a.count)
+    );
+
+    const grandTotalMetric = paretoMetric === 'count' ? totalScopeCount : totalScopeMinutes;
+    let runningMetric = 0;
+    let vitalFewCount = 0;
+    let vitalFewMetricSum = 0;
+    let vitalFewMinutes = 0;
+    let reached80 = false;
+
+    const allRows = sorted.map((g, index) => {
+      const value = paretoMetric === 'count' ? g.count : g.totalMinutes;
+      const prevCumPct = grandTotalMetric > 0 ? (runningMetric / grandTotalMetric) * 100 : 0;
+      runningMetric += value;
+      const cumPct = grandTotalMetric > 0 ? Math.min(100, (runningMetric / grandTotalMetric) * 100) : 0;
+      const sharePct = grandTotalMetric > 0 ? (value / grandTotalMetric) * 100 : 0;
+      const timeSharePct = totalScopeMinutes > 0 ? (g.totalMinutes / totalScopeMinutes) * 100 : 0;
+      const countSharePct = totalScopeCount > 0 ? (g.count / totalScopeCount) * 100 : 0;
+
+      const isVitalFew = !reached80 || index === 0;
+      if (isVitalFew) {
+        vitalFewCount += 1;
+        vitalFewMetricSum += value;
+        vitalFewMinutes += g.totalMinutes;
+      }
+      if (cumPct >= 80 || prevCumPct >= 80) {
+        reached80 = true;
+      }
+
+      let topMachine = '—';
+      let maxVal = -1;
+      Object.entries(g.machinesMap).forEach(([m, v]) => {
+        if (v > maxVal) {
+          maxVal = v;
+          topMachine = m;
+        }
+      });
+
+      const groupObj: MaintenanceReasonGroup = {
+        reason: g.reason,
+        count: g.count,
+        totalMinutes: g.totalMinutes,
+        avgMinutes: g.count > 0 ? Math.round(g.totalMinutes / g.count) : 0,
+        pctOfMaintTime: Number(timeSharePct.toFixed(1)),
+        cumPct: Number(cumPct.toFixed(1)),
+        topMachine,
+        machinesMap: g.machinesMap,
+        occurrences: [...g.occurrences].sort((a, b) => b.date.localeCompare(a.date)),
+      };
+
+      return {
+        rank: index + 1,
+        shortName: g.reason.length > 22 ? `${g.reason.slice(0, 20)}…` : g.reason,
+        fullName: g.reason,
+        category: g.category,
+        value,
+        totalMinutes: g.totalMinutes,
+        count: g.count,
+        avgMinutes: groupObj.avgMinutes,
+        sharePct: Number(sharePct.toFixed(1)),
+        countSharePct: Number(countSharePct.toFixed(1)),
+        timeSharePct: Number(timeSharePct.toFixed(1)),
+        cumPct: Number(cumPct.toFixed(1)),
+        topMachine,
+        isVitalFew,
+        group: groupObj,
+      };
+    });
+
+    return {
+      paretoChartRows: allRows.slice(0, 10),
+      paretoSummary: {
+        totalReasons: sorted.length,
+        vitalFewCount,
+        vitalFewSharePct: grandTotalMetric > 0 ? Number(((vitalFewMetricSum / grandTotalMetric) * 100).toFixed(1)) : 0,
+        vitalFewMinutes,
+        vitalFewTimePct: totalScopeMinutes > 0 ? Number(((vitalFewMinutes / totalScopeMinutes) * 100).toFixed(1)) : 0,
+      },
+    };
+  }, [occurrences, allPlantOccurrences, paretoMetric, paretoScope, paretoMachine]);
 
   const handleResetFilters = () => {
     setStartDate('');
@@ -1396,6 +1539,7 @@ export const MaintenanceDowntimeAnalyticsView: React.FC<MaintenanceDowntimeAnaly
     setSelectedMachine('Todas');
     setSelectedShift('Todos');
     setSearchTerm('');
+    setParetoMachine('Todas');
     if (availableMonths.length > 0) {
       setSelectedMonth(dashboardMonth && availableMonths.includes(dashboardMonth) ? dashboardMonth : availableMonths[0]);
     }
@@ -2338,18 +2482,18 @@ export const MaintenanceDowntimeAnalyticsView: React.FC<MaintenanceDowntimeAnaly
           {/* Section 4: Exclusive Maintenance Root Causes Analysis (Pareto Chart + Drilldown Table) */}
           <div className="grid grid-cols-1 xl:grid-cols-5 gap-5">
             {/* Pareto Chart */}
-            <div className="xl:col-span-2 bg-white rounded-2xl border border-slate-200/90 p-5 shadow-2xs space-y-4">
-              <div className="pb-3 border-b border-slate-100">
+            <div className="xl:col-span-2 bg-white rounded-2xl border border-slate-200/90 p-5 shadow-2xs space-y-3.5">
+              <div className="pb-3 border-b border-slate-100 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-900">
-                    Pareto de Paradas por Manutenção
+                    Pareto de Motivos de Parada ({paretoMetric === 'count' ? 'Frequência' : 'Tempo'})
                   </h3>
                   <div className="flex items-center gap-1.5 shrink-0">
-                    <BarChart3 size={16} className="text-orange-600" />
+                    <BarChart3 size={16} className="text-blue-600" />
                     <CardInfoBadge
                       id="chart-pareto"
-                      title="Pareto de Paradas por Manutenção"
-                      description="Ordena as 10 causas de manutenção que mais geraram tempo de máquina parada. As barras mostram os minutos perdidos por causa e a linha azul mostra o percentual acumulado (princípio 80/20 para priorizar ações corretivas)."
+                      title="Gráfico de Pareto de Paradas"
+                      description="Ordena os 10 principais motivos de parada em ordem decrescente de frequência (ocorrências) ou tempo perdido (min), junto com a curva de percentual acumulado e a linha de corte 80% de Pareto. Clique em qualquer barra para abrir o histórico de apontamentos."
                       openInfoId={openInfoId}
                       hoverInfoId={hoverInfoId}
                       onToggleClick={handleToggleInfo}
@@ -2360,53 +2504,216 @@ export const MaintenanceDowntimeAnalyticsView: React.FC<MaintenanceDowntimeAnaly
                     />
                   </div>
                 </div>
-                <p className="text-[11px] text-slate-500 mt-0.5">
-                  Top 10 causas de manutenção que mais consomem disponibilidade (min e % acum.)
-                </p>
+
+                {/* Compact Controls: Metric (Frequência vs Tempo) & Scope (Todas vs Manutenção) */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="inline-flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200/80">
+                    <button
+                      type="button"
+                      onClick={() => setParetoMetric('count')}
+                      className={`px-2.5 py-1 rounded-md text-[10px] font-bold transition-all ${
+                        paretoMetric === 'count'
+                          ? 'bg-blue-600 text-white shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Frequência (Qtd)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setParetoMetric('minutes')}
+                      className={`px-2.5 py-1 rounded-md text-[10px] font-bold transition-all ${
+                        paretoMetric === 'minutes'
+                          ? 'bg-orange-600 text-white shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Tempo (min)
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="inline-flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200/80">
+                      <button
+                        type="button"
+                        onClick={() => setParetoScope('Todas')}
+                        className={`px-2 py-1 rounded-md text-[10px] font-bold transition-all ${
+                          paretoScope === 'Todas'
+                            ? 'bg-slate-800 text-white shadow-2xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Todas
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setParetoScope('Manutenção')}
+                        className={`px-2 py-1 rounded-md text-[10px] font-bold transition-all ${
+                          paretoScope === 'Manutenção'
+                            ? 'bg-slate-800 text-white shadow-2xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Manutenção
+                      </button>
+                    </div>
+
+                    <select
+                      aria-label="Selecionar máquina no Pareto"
+                      value={paretoMachine}
+                      onChange={(e) => setParetoMachine(e.target.value as 'Todas' | PlantMachineId)}
+                      className="bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 text-[10px] font-bold text-slate-700 outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
+                    >
+                      <option value="Todas">Todas Máquinas</option>
+                      {MACHINE_SPECS.map((spec) => (
+                        <option key={spec.id} value={spec.id}>
+                          {spec.id} ({spec.sector})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {paretoChartRows.length > 0 && (
+                  <div className="bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-2 text-[11px] text-slate-600 flex flex-wrap items-center justify-between gap-1.5">
+                    <span>
+                      <strong className="text-slate-900">{paretoSummary.vitalFewCount}</strong> de {paretoSummary.totalReasons} motivos concentram{' '}
+                      <strong className={paretoMetric === 'count' ? 'text-blue-700' : 'text-orange-700'}>
+                        {paretoSummary.vitalFewSharePct}%
+                      </strong>{' '}
+                      {paretoMetric === 'count' ? 'das ocorrências' : 'do tempo parado'}
+                    </span>
+                    <span className="text-[10px] font-bold text-slate-500 tabular-nums">
+                      ({formatMinutesShort(paretoSummary.vitalFewMinutes)} · {paretoSummary.vitalFewTimePct}% do tempo)
+                    </span>
+                  </div>
+                )}
               </div>
 
               <div className="w-full h-[320px]">
                 {paretoChartRows.length > 0 ? (
                   <ResponsiveContainer width="100%" height={320}>
-                    <ComposedChart data={paretoChartRows} margin={{ top: 10, right: 10, left: -14, bottom: 38 }}>
+                    <ComposedChart data={paretoChartRows} margin={{ top: 12, right: 12, left: -12, bottom: 44 }}>
                       <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
                       <XAxis
                         dataKey="shortName"
                         stroke="#64748b"
                         style={{ fontSize: 9, fontWeight: 600 }}
                         interval={0}
-                        angle={-25}
+                        angle={-26}
                         textAnchor="end"
-                        height={54}
+                        height={58}
                       />
-                      <YAxis yAxisId="left" stroke="#64748b" style={{ fontSize: 10, fontWeight: 700 }} unit="m" />
+                      <YAxis
+                        yAxisId="left"
+                        stroke="#64748b"
+                        style={{ fontSize: 10, fontWeight: 700 }}
+                        allowDecimals={false}
+                        unit={paretoMetric === 'count' ? 'x' : 'm'}
+                      />
                       <YAxis
                         yAxisId="right"
                         orientation="right"
                         domain={[0, 100]}
+                        ticks={[0, 20, 40, 60, 80, 100]}
                         stroke="#2563eb"
                         style={{ fontSize: 10, fontWeight: 700 }}
                         unit="%"
                       />
-                      <RechartsTooltip
-                        formatter={(val: any, name: any) => [
-                          name === '% Acumulado' ? `${val}%` : `${val} min`,
-                          name,
-                        ]}
-                        labelFormatter={(_label, payload) => payload?.[0]?.payload?.fullName || _label}
-                        contentStyle={{ borderRadius: '12px', border: '1px solid #e2e8f0', fontSize: '12px' }}
+                      <ReferenceLine
+                        yAxisId="right"
+                        y={80}
+                        stroke="#e11d48"
+                        strokeDasharray="5 4"
+                        strokeWidth={1.5}
+                        label={{
+                          value: '80%',
+                          position: 'insideTopRight',
+                          fill: '#be123c',
+                          fontSize: 10,
+                          fontWeight: 700,
+                        }}
                       />
-                      <Bar yAxisId="left" dataKey="totalMinutes" name="Tempo Parado (min)" fill="#ea580c" radius={[4, 4, 0, 0]} barSize={20}>
-                        {paretoChartRows.map((_, i) => (
-                          <Cell key={i} fill={i === 0 ? '#dc2626' : i < 3 ? '#ea580c' : '#f59e0b'} />
+                      <RechartsTooltip
+                        content={({ active, payload }) => {
+                          if (!active || !payload || !payload.length) return null;
+                          const item = payload[0]?.payload;
+                          if (!item) return null;
+                          return (
+                            <div className="bg-white border border-slate-200 rounded-xl p-3 shadow-lg max-w-[260px] text-xs space-y-1.5">
+                              <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-1.5">
+                                <p className="font-bold text-slate-900 leading-snug">
+                                  #{item.rank} {item.fullName}
+                                </p>
+                                <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[9px] font-bold uppercase shrink-0">
+                                  {item.category}
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[11px]">
+                                <span className="text-slate-500">Frequência:</span>
+                                <span className="text-blue-700 font-bold text-right tabular-nums">
+                                  {item.count}x ({item.countSharePct}%)
+                                </span>
+                                <span className="text-slate-500">Tempo Parado:</span>
+                                <span className="text-orange-700 font-bold text-right tabular-nums">
+                                  {formatMinutesShort(item.totalMinutes)} ({item.timeSharePct}%)
+                                </span>
+                                <span className="text-slate-500">% Acumulado:</span>
+                                <span className="text-slate-900 font-bold text-right tabular-nums">{item.cumPct}%</span>
+                                <span className="text-slate-500">Máq. Principal:</span>
+                                <span className="text-slate-700 font-semibold text-right">{item.topMachine}</span>
+                              </div>
+                              <p className="text-[9px] font-semibold text-blue-600 pt-1 border-t border-slate-100">
+                                Clique na barra para ver lançamentos
+                              </p>
+                            </div>
+                          );
+                        }}
+                      />
+                      <Bar
+                        yAxisId="left"
+                        dataKey="value"
+                        name={paretoMetric === 'count' ? 'Ocorrências' : 'Tempo Parado (min)'}
+                        radius={[4, 4, 0, 0]}
+                        barSize={20}
+                        className="cursor-pointer"
+                        onClick={(barData: any) => {
+                          if (barData?.group) {
+                            setDrilldownReason(barData.group);
+                          }
+                        }}
+                      >
+                        {paretoChartRows.map((entry, i) => (
+                          <Cell
+                            key={i}
+                            fill={
+                              entry.isVitalFew
+                                ? paretoMetric === 'count'
+                                  ? i === 0
+                                    ? '#1d4ed8'
+                                    : '#2563eb'
+                                  : i === 0
+                                    ? '#dc2626'
+                                    : '#ea580c'
+                                : '#cbd5e1'
+                            }
+                          />
                         ))}
                       </Bar>
-                      <Line yAxisId="right" type="monotone" dataKey="cumPct" name="% Acumulado" stroke="#2563eb" strokeWidth={2} dot={{ r: 3 }} />
+                      <Line
+                        yAxisId="right"
+                        type="monotone"
+                        dataKey="cumPct"
+                        name="% Acumulado"
+                        stroke={paretoMetric === 'count' ? '#ea580c' : '#2563eb'}
+                        strokeWidth={2}
+                        dot={{ r: 3 }}
+                      />
                     </ComposedChart>
                   </ResponsiveContainer>
                 ) : (
                   <div className="h-full flex items-center justify-center text-xs font-semibold text-slate-400">
-                    Nenhuma parada de manutenção registrada no período
+                    Nenhuma parada registrada no período para este filtro
                   </div>
                 )}
               </div>

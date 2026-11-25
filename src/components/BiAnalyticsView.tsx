@@ -11,6 +11,7 @@ import {
   Tooltip as RechartsTooltip, Legend, LineChart, Line, ComposedChart, Area, LabelList
 } from 'recharts';
 import { Employee } from '../types';
+import { StoppageParetoCard } from './StoppageParetoCard';
 
 interface BiAnalyticsViewProps {
   productionData: any[];
@@ -556,8 +557,16 @@ export const BiAnalyticsView: React.FC<BiAnalyticsViewProps> = ({
     });
   }, [monthlyMetrics]);
 
-  // Operator Consistency database
+  // Operator Consistency database (grouped by accent/case/whitespace-normalized operator name)
   const operatorMetrics = useMemo(() => {
+    const normalizeOpKey = (name: string) =>
+      String(name || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLowerCase();
+
     const acc: Record<string, Record<string, {
       operator: string;
       month: string;
@@ -568,6 +577,7 @@ export const BiAnalyticsView: React.FC<BiAnalyticsViewProps> = ({
       borra: number;
       logsCount: number;
     }>> = {};
+    const displayNames: Record<string, string> = {};
 
     const minMonth = periodA <= periodB ? periodA : periodB;
     const maxMonth = periodA >= periodB ? periodA : periodB;
@@ -580,12 +590,18 @@ export const BiAnalyticsView: React.FC<BiAnalyticsViewProps> = ({
       } else {
         if (m < minMonth || m > maxMonth) return;
       }
-      if (!acc[e.operator]) {
-        acc[e.operator] = {};
+      const cleanName = String(e.operator).replace(/\s+/g, ' ').trim();
+      const opKey = normalizeOpKey(cleanName);
+      if (!opKey) return;
+      if (!displayNames[opKey]) {
+        displayNames[opKey] = cleanName;
       }
-      if (!acc[e.operator][m]) {
-        acc[e.operator][m] = {
-          operator: e.operator,
+      if (!acc[opKey]) {
+        acc[opKey] = {};
+      }
+      if (!acc[opKey][m]) {
+        acc[opKey][m] = {
+          operator: displayNames[opKey],
           month: m,
           netProd: 0,
           waste: 0,
@@ -596,7 +612,7 @@ export const BiAnalyticsView: React.FC<BiAnalyticsViewProps> = ({
         };
       }
 
-      acc[e.operator][m].netProd += (e.netWeight || 0);
+      acc[opKey][m].netProd += (e.netWeight || 0);
       const entryDate = e.date || '';
       const isFromNov2026 = entryDate >= '2026-11-01';
       
@@ -619,16 +635,16 @@ export const BiAnalyticsView: React.FC<BiAnalyticsViewProps> = ({
         : ((Number(e.ecoBP) || 0) + (Number(e.ecoBM) || 0));
 
       const entryBorra = Number(e.borraTotal) || 0;
-      acc[e.operator][m].waste += (evaluatedEcoA + entryEcoB + entryBorra);
-      acc[e.operator][m].ecoA += evaluatedEcoA;
-      acc[e.operator][m].ecoB += entryEcoB;
-      acc[e.operator][m].borra += entryBorra;
-      acc[e.operator][m].logsCount += 1;
+      acc[opKey][m].waste += (evaluatedEcoA + entryEcoB + entryBorra);
+      acc[opKey][m].ecoA += evaluatedEcoA;
+      acc[opKey][m].ecoB += entryEcoB;
+      acc[opKey][m].borra += entryBorra;
+      acc[opKey][m].logsCount += 1;
     });
 
     const list: any[] = [];
-    Object.keys(acc).forEach(op => {
-      const monthRecords = acc[op];
+    Object.keys(acc).forEach(opKey => {
+      const monthRecords = acc[opKey];
       const sortedMonths = Object.keys(monthRecords).sort();
       
       let totalProd = 0;
@@ -681,7 +697,7 @@ export const BiAnalyticsView: React.FC<BiAnalyticsViewProps> = ({
       const hasMonthProd = !!monthItem && (monthProd > 0 || monthWaste > 0);
 
       list.push({
-        operator: op,
+        operator: displayNames[opKey],
         history,
         totalProd,
         totalWaste,
@@ -1625,6 +1641,14 @@ export const BiAnalyticsView: React.FC<BiAnalyticsViewProps> = ({
                 </div>
               </div>
             </div>
+
+            {/* Direct Pareto Chart Card (Frequency / Time, Todas / Manutenção, Machine Selector) */}
+            <StoppageParetoCard
+              mode="extrusion"
+              productionEntries={processedDataFiltered}
+              periodA={periodA}
+              periodB={periodB}
+            />
           </motion.div>
         )}
 

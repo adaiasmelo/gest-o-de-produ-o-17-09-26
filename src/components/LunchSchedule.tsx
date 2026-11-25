@@ -6,7 +6,9 @@ import {
 } from 'lucide-react';
 import { Employee } from '../types';
 import {
-  fetchAllFromSupabase,
+  fetchTableSmartCachedFromSupabase,
+  updateSupabaseTableCacheRow,
+  removeSupabaseTableCacheRow,
   mapRawRow,
   saveLunchScheduleToSupabase,
   saveLunchSchedulesBatchToSupabase,
@@ -100,7 +102,13 @@ export function LunchSchedule({
     let mounted = true;
     const loadSchedules = async () => {
       try {
-        const rows = await fetchAllFromSupabase('lunch_schedules', 'id', true);
+        const rows = await fetchTableSmartCachedFromSupabase('lunch_schedules', {
+          orderBy: 'id',
+          ascending: true,
+          hasUpdatedAt: false,
+          selectColumns: 'id, raw_data',
+          ttlMs: 300000
+        });
         if (!mounted) return;
         const data = rows.map(r => mapRawRow<LunchAllocation>(r));
         setAllocations(data);
@@ -120,10 +128,12 @@ export function LunchSchedule({
       const oldRow = payload?.old;
 
       if (ev === 'DELETE' && oldRow?.id) {
+        removeSupabaseTableCacheRow('lunch_schedules', String(oldRow.id));
         setAllocations(prev => prev.filter(item => item.id !== oldRow.id));
         return;
       }
       if ((ev === 'INSERT' || ev === 'UPDATE') && newRow?.id) {
+        updateSupabaseTableCacheRow('lunch_schedules', { id: newRow.id, raw_data: newRow.raw_data ?? newRow });
         const item = { ...mapRawRow<LunchAllocation>(newRow), id: newRow.id };
         setAllocations(prev => {
           const exists = prev.some(x => x.id === item.id);

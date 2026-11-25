@@ -10,6 +10,7 @@ import {
   Tooltip as RechartsTooltip, Legend, Line, ComposedChart
 } from 'recharts';
 import { RibbonCuttingEntry, Employee } from '../types';
+import { StoppageParetoCard } from './StoppageParetoCard';
 
 interface RibbonBiAnalyticsViewProps {
   ribbonEntries: RibbonCuttingEntry[];
@@ -1293,6 +1294,14 @@ export const RibbonBiAnalyticsView: React.FC<RibbonBiAnalyticsViewProps> = ({
                 </div>
               </div>
             </div>
+
+            {/* Direct Pareto Chart Card — Corte de Fita Machines Only */}
+            <StoppageParetoCard
+              mode="ribbon"
+              ribbonEntries={ribbonEntries}
+              periodA={periodA}
+              periodB={periodB}
+            />
 
             {/* List of Reasons Ranking */}
             <div className="bg-white border border-slate-100 rounded-3xl p-6 shadow-sm space-y-4">

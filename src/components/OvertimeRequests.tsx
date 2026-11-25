@@ -10,7 +10,9 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import {
   generateSupabaseId,
-  fetchAllFromSupabase,
+  fetchTableSmartCachedFromSupabase,
+  updateSupabaseTableCacheRow,
+  removeSupabaseTableCacheRow,
   mapRawRow,
   saveOvertimeRequestToSupabase,
   deleteOvertimeRequestFromSupabase,
@@ -169,7 +171,13 @@ export const OvertimeRequests: React.FC<OvertimeRequestsProps> = ({
     let mounted = true;
     const loadRequests = async () => {
       try {
-        const rows = await fetchAllFromSupabase('overtime_requests', 'date', false);
+        const rows = await fetchTableSmartCachedFromSupabase('overtime_requests', {
+          orderBy: 'date',
+          ascending: false,
+          hasUpdatedAt: false,
+          selectColumns: 'id, raw_data',
+          ttlMs: 300000
+        });
         if (!mounted) return;
         const list = rows
           .map((row) => mapRawRow<any>(row))
@@ -198,10 +206,12 @@ export const OvertimeRequests: React.FC<OvertimeRequestsProps> = ({
       const oldRow = payload?.old;
 
       if (ev === 'DELETE' && oldRow?.id) {
+        removeSupabaseTableCacheRow('overtime_requests', String(oldRow.id));
         setRequests(prev => prev.filter(item => item.id !== oldRow.id));
         return;
       }
       if ((ev === 'INSERT' || ev === 'UPDATE') && newRow?.id) {
+        updateSupabaseTableCacheRow('overtime_requests', { id: newRow.id, raw_data: newRow.raw_data ?? newRow });
         const mapped = mapRawRow<any>(newRow) as OvertimeRequest | null;
         if (!mapped || (mapped as any).isDeleted) {
           setRequests(prev => prev.filter(item => item.id !== newRow.id));

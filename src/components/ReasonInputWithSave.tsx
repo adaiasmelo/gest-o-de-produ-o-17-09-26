@@ -3,8 +3,7 @@ import { Sparkles, ChevronDown, Check, X, Trash2, Plus } from 'lucide-react';
 import {
   fetchReasonsByCategoryFromSupabase,
   saveReasonToSupabase,
-  deleteReasonFromSupabase,
-  subscribeSupabaseTableChanges
+  deleteReasonFromSupabase
 } from '../lib/supabase';
 
 export interface ReasonInputWithSaveProps {
@@ -178,17 +177,9 @@ export const ReasonInputWithSave: React.FC<ReasonInputWithSaveProps> = ({
     };
 
     loadReasons();
-    const unsub = subscribeSupabaseTableChanges(
-      `reasons_library_${category}_${Math.random().toString(36).slice(2, 7)}`,
-      ['reasons_library'],
-      () => {
-        loadReasons();
-      }
-    );
 
     return () => {
       mounted = false;
-      if (unsub) unsub();
     };
   }, [category]);
 

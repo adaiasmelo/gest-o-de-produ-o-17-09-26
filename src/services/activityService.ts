@@ -1,10 +1,4 @@
-import {
-  fetchCollectionSmartFromSupabase,
-  upsertCollectionItemSmartToSupabase,
-  saveKvCollectionToSupabase,
-  subscribeSupabaseTableChanges
-} from '../lib/supabase';
-import { UserActivityLog, UserActivityType, ActiveSession } from '../types';
+import { UserActivityLog, UserActivityType } from '../types';
 
 const ACTIVITY_CACHE_KEY = 'manupackaging_user_activity_logs_cache';
 const MAX_LOCAL_CACHE = 80;
@@ -20,7 +14,6 @@ let lastNavigation: LastNavigationTracker = {
   subScreen: '',
   timestamp: 0
 };
-let lastPresenceTouchMs = 0;
 
 export const loadActivityLogsFromCache = (): UserActivityLog[] => {
   try {
@@ -58,8 +51,8 @@ export interface RecordActivityParams {
 }
 
 /**
- * Registra o histórico persistente de navegação de telas e ações executadas
- * pelos usuários no Supabase, atualizando também a presença em tempo real.
+ * Registra histórico de navegação de telas e ações 100% localmente no dispositivo
+ * (zero escrita ou broadcast Realtime na tabela `settings` do Supabase).
  */
 export const recordUserActivity = async ({
   user,
@@ -119,46 +112,15 @@ export const recordUserActivity = async ({
     window.dispatchEvent(new CustomEvent('user_activity_recorded', { detail: newLog }));
   }
 
-  // 1. Grava no Supabase no histórico de atividades (máximo 80 registros recentes)
-  try {
-    await upsertCollectionItemSmartToSupabase('user_activity_logs', newLog, 80);
-  } catch (err) {
-    console.warn('Erro ao salvar log de atividade no Supabase:', err);
-  }
-
-  // 2. Atualiza a sessão ativa no máximo 1x a cada 60s para screen_view (ou sempre para ações/auth)
-  if (type !== 'screen_view' || nowMs - lastPresenceTouchMs >= 60000) {
-    lastPresenceTouchMs = nowMs;
-    try {
-      const sessionId = user.id || user.registration;
-      const sessionItem: ActiveSession = {
-        id: sessionId,
-        name: user.name,
-        registration: user.registration,
-        role: user.role,
-        currentScreen: screen,
-        currentSubScreen: subScreen || '',
-        lastAction: action + (details ? ` (${details})` : ''),
-        lastActionTime: timestamp,
-        lastSeen: timestamp,
-        loginTime: timestamp,
-        device
-      };
-      await upsertCollectionItemSmartToSupabase('active_sessions', sessionItem, 100);
-    } catch (err) {
-      console.warn('Erro ao atualizar tela na sessão ativa (Supabase):', err);
-    }
-  }
-
   return newLog;
 };
 
 /**
- * Escuta em tempo real o histórico de todas as telas e atividades via Supabase
+ * Escuta histórico local de atividades (zero tráfego de rede / Realtime no Supabase).
  */
 export const subscribeUserActivities = (
   onData: (logs: UserActivityLog[]) => void,
-  onError?: (error: any) => void
+  _onError?: (error: any) => void
 ) => {
   const cached = loadActivityLogsFromCache();
   if (cached.length > 0) {
@@ -166,41 +128,6 @@ export const subscribeUserActivities = (
   }
 
   let isActive = true;
-
-  let lastRemoteFetchMs = 0;
-
-  const fetchLatest = async (force = false) => {
-    const now = Date.now();
-    if (!force && now - lastRemoteFetchMs < 20000) return;
-    lastRemoteFetchMs = now;
-    try {
-      const logs = await fetchCollectionSmartFromSupabase<UserActivityLog>('user_activity_logs');
-      if (!isActive) return;
-      if (logs.length > 0) {
-        logs.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
-        saveActivityLogsToCache(logs);
-        onData(logs);
-      }
-    } catch (err) {
-      if (onError) onError(err);
-    }
-  };
-
-  fetchLatest(true);
-
-  const unsubRealtime = subscribeSupabaseTableChanges('activity_logs_realtime', ['settings'], (tbl, payload) => {
-    if (tbl !== 'settings') return;
-    const changedId = payload?.new?.id || payload?.old?.id;
-    if (changedId !== 'kv_user_activity_logs') return;
-    const items = payload?.new?.data?.items;
-    if (Array.isArray(items)) {
-      const sorted = [...items].sort((a: UserActivityLog, b: UserActivityLog) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
-      saveActivityLogsToCache(sorted);
-      if (isActive) onData(sorted);
-    } else {
-      fetchLatest(false);
-    }
-  });
 
   const handleLocalEvent = (e: Event) => {
     const custom = e as CustomEvent<UserActivityLog>;
@@ -214,7 +141,6 @@ export const subscribeUserActivities = (
 
   return () => {
     isActive = false;
-    if (unsubRealtime) unsubRealtime();
     if (typeof window !== 'undefined') {
       window.removeEventListener('user_activity_recorded', handleLocalEvent);
     }
@@ -222,10 +148,9 @@ export const subscribeUserActivities = (
 };
 
 /**
- * Exclusão em lote do histórico de atividades no Supabase
+ * Limpa histórico local de atividades (zero escrita no Supabase).
  */
 export const clearUserActivities = async (logsToDelete: UserActivityLog[]) => {
   if (logsToDelete.length === 0) return;
-  await saveKvCollectionToSupabase('user_activity_logs', []);
   saveActivityLogsToCache([]);
 };

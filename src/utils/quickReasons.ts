@@ -1,8 +1,7 @@
 import { useState, useEffect } from 'react';
 import {
   fetchReasonsByCategoryFromSupabase,
-  saveReasonToSupabase,
-  subscribeSupabaseTableChanges
+  saveReasonToSupabase
 } from '../lib/supabase';
 
 // Presets padrão industriais de motivos rápidos de perda
@@ -185,13 +184,9 @@ export const useQuickReasons = (category: string, kind: 'loss' | 'downtime') => 
     };
 
     loadRemote();
-    const unsub = subscribeSupabaseTableChanges(`quick_reasons_${supabaseCategory}`, ['reasons_library'], () => {
-      loadRemote();
-    });
 
     return () => {
       isMounted = false;
-      if (unsub) unsub();
     };
   }, [category, kind, storageKey]);
 

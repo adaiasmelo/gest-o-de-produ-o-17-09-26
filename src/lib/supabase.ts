@@ -1,4 +1,112 @@
 import { createClient, SupabaseClient, RealtimeChannel } from '@supabase/supabase-js';
+import {
+  fetchAllFromFirestore,
+  fetchSettingsFromFirestore,
+  fetchReasonsByCategoryFromFirestore,
+  saveDocToFirestore,
+  deleteDocFromFirestore,
+  deleteDocsBatchFromFirestore,
+  upsertBatchToFirestore,
+} from './firebase';
+
+// =========================================================================
+// CIRCUIT BREAKER DO SUPABASE + FAILOVER AUTOMÁTICO PARA FIREBASE FIRESTORE
+// Quando o Supabase está suspenso (Erro 402 / cota) ou inacessível, o sistema
+// comuta automaticamente as leituras para o Firebase Firestore e espelha todas
+// as gravações em ambos os bancos (mantendo a fila offline para o Supabase).
+// =========================================================================
+const SUPABASE_FAILOVER_COOLDOWN_MS = 5 * 60 * 1000; // 5 minutos entre novas sondagens
+let supabaseUnavailableUntil = 0;
+let supabaseUnavailableReason = '';
+
+export function isSupabaseBlockedError(err: any): boolean {
+  if (!err) return false;
+  const status = Number(err?.status || err?.statusCode || 0);
+  if (status === 402 || status === 403 || status === 429 || status >= 500) return true;
+  const msg = String(err?.message || err?.error_description || err?.details || err || '').toLowerCase();
+  return (
+    msg.includes('402') ||
+    msg.includes('quota') ||
+    msg.includes('exceed') ||
+    msg.includes('payment') ||
+    msg.includes('restricted') ||
+    msg.includes('suspend') ||
+    msg.includes('billing') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('networkerror') ||
+    msg.includes('load failed') ||
+    msg.includes('service unavailable') ||
+    msg.includes('timeout')
+  );
+}
+
+export function isFirebaseFailoverActive(): boolean {
+  return Date.now() < supabaseUnavailableUntil;
+}
+
+export function getSupabaseFailoverStatus(): { active: boolean; reason: string; retryAt: number } {
+  const active = isFirebaseFailoverActive();
+  return {
+    active,
+    reason: active ? supabaseUnavailableReason : '',
+    retryAt: active ? supabaseUnavailableUntil : 0,
+  };
+}
+
+export function markSupabaseUnavailable(reason = 'Supabase temporariamente indisponível (usando Firebase)'): void {
+  const wasActive = isFirebaseFailoverActive();
+  supabaseUnavailableUntil = Date.now() + SUPABASE_FAILOVER_COOLDOWN_MS;
+  supabaseUnavailableReason = reason;
+  if (!wasActive && typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('supabase_status_changed', {
+        detail: { failoverActive: true, reason },
+      })
+    );
+  }
+}
+
+export function markSupabaseAvailable(): void {
+  const wasActive = isFirebaseFailoverActive();
+  supabaseUnavailableUntil = 0;
+  supabaseUnavailableReason = '';
+  if (wasActive && typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('supabase_status_changed', {
+        detail: { failoverActive: false, reason: '' },
+      })
+    );
+  }
+}
+
+export function resetSupabaseCircuitBreaker(): void {
+  supabaseUnavailableUntil = 0;
+  supabaseUnavailableReason = '';
+}
+
+const FIRESTORE_MIRROR_SKIP_TABLES = new Set(['audit_trail']);
+
+function mirrorBatchUpsertToFirestore(table: string, rows: any[]): Promise<boolean> {
+  if (!table || !Array.isArray(rows) || rows.length === 0 || FIRESTORE_MIRROR_SKIP_TABLES.has(table)) {
+    return Promise.resolve(false);
+  }
+  return upsertBatchToFirestore(table, rows)
+    .then((res) => res.written > 0)
+    .catch((err) => {
+      console.warn(`[Firebase Mirror] Falha ao espelhar lote em ${table}:`, err?.message || err);
+      return false;
+    });
+}
+
+function mirrorBatchDeleteToFirestore(table: string, ids: string[]): Promise<boolean> {
+  if (!table || !Array.isArray(ids) || ids.length === 0 || FIRESTORE_MIRROR_SKIP_TABLES.has(table)) {
+    return Promise.resolve(false);
+  }
+  return deleteDocsBatchFromFirestore(table, ids).catch((err) => {
+    console.warn(`[Firebase Mirror] Falha ao espelhar exclusão em lote em ${table}:`, err?.message || err);
+    return false;
+  });
+}
 
 // Obtenção flexível das chaves: Suporta variáveis Vite (.env) ou configuração dinâmica salva pelo usuário no navegador
 export function getStoredSupabaseConfig() {
@@ -187,21 +295,192 @@ export function mapSupabaseRowToProductionEntry(row: any) {
   };
 }
 
-export async function saveProductionEntryToSupabase(entry: any): Promise<boolean> {
-  const client = getSupabaseClient();
-  if (!client) return false;
+// =========================================================================
+// FILA OFFLINE AUTOMÁTICA (OUTBOX) PARA RESILIÊNCIA CONTRA QUEDAS / ERRO 402
+// =========================================================================
+const SB_OFFLINE_OUTBOX_KEY = 'sb_offline_outbox_v1';
+const OUTBOX_SKIP_TABLES = new Set(['audit_trail']);
+
+export interface OfflineOutboxItem {
+  key: string;
+  table: string;
+  action: 'upsert' | 'delete';
+  row?: any;
+  id?: string;
+  enqueuedAt: string;
+}
+
+function readOfflineOutbox(): OfflineOutboxItem[] {
+  if (typeof window === 'undefined' || !window.localStorage) return [];
+  try {
+    const raw = localStorage.getItem(SB_OFFLINE_OUTBOX_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeOfflineOutbox(items: OfflineOutboxItem[]): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    if (items.length === 0) {
+      localStorage.removeItem(SB_OFFLINE_OUTBOX_KEY);
+    } else {
+      localStorage.setItem(SB_OFFLINE_OUTBOX_KEY, JSON.stringify(items));
+    }
+    window.dispatchEvent(new CustomEvent('supabase_outbox_changed', { detail: { count: items.length } }));
+  } catch (err) {
+    console.warn('[Supabase Outbox] Falha ao gravar fila offline:', err);
+  }
+}
+
+export function getOfflineOutboxCount(): number {
+  return readOfflineOutbox().length;
+}
+
+export function getOfflineOutboxSummary(): { total: number; byTable: Record<string, number> } {
+  const items = readOfflineOutbox();
+  const byTable: Record<string, number> = {};
+  for (const item of items) {
+    byTable[item.table] = (byTable[item.table] || 0) + 1;
+  }
+  return { total: items.length, byTable };
+}
+
+export function hasPendingOutboxForTable(table: string, rowId?: string): boolean {
+  const items = readOfflineOutbox();
+  if (items.length === 0) return false;
+  if (rowId) {
+    const targetKey = `${table}:${rowId}`;
+    return items.some((i) => i.key === targetKey);
+  }
+  return items.some((i) => i.table === table);
+}
+
+export function enqueueOfflineOutboxOp(op: {
+  table: string;
+  action: 'upsert' | 'delete';
+  row?: any;
+  id?: string;
+}): void {
+  if (!op.table || OUTBOX_SKIP_TABLES.has(op.table)) return;
+  const rowId = op.action === 'delete' ? String(op.id || '') : String(op.row?.id || '');
+  if (!rowId) return;
+  const key = `${op.table}:${rowId}`;
+  const current = readOfflineOutbox().filter((item) => item.key !== key);
+  current.push({
+    key,
+    table: op.table,
+    action: op.action,
+    row: op.action === 'upsert' ? op.row : undefined,
+    id: rowId,
+    enqueuedAt: new Date().toISOString(),
+  });
+  writeOfflineOutbox(current);
+}
+
+export function removeOfflineOutboxOp(table: string, rowId: string): void {
+  if (!table || !rowId) return;
+  const current = readOfflineOutbox();
+  if (current.length === 0) return;
+  const targetKey = `${table}:${rowId}`;
+  const next = current.filter((item) => item.key !== targetKey);
+  if (next.length !== current.length) {
+    writeOfflineOutbox(next);
+  }
+}
+
+let activeOutboxFlushPromise: Promise<{ synced: number; remaining: number; blocked: boolean }> | null = null;
+
+export async function flushOfflineOutboxToSupabase(): Promise<{
+  synced: number;
+  remaining: number;
+  blocked: boolean;
+}> {
+  if (activeOutboxFlushPromise) return activeOutboxFlushPromise;
+
+  activeOutboxFlushPromise = (async () => {
+    const queue = readOfflineOutbox();
+    if (queue.length === 0) {
+      return { synced: 0, remaining: 0, blocked: false };
+    }
+
+    const client = getSupabaseClient();
+    if (!client) {
+      return { synced: 0, remaining: queue.length, blocked: true };
+    }
+
+    let synced = 0;
+    let remaining = [...queue];
+
+    for (const item of queue) {
+      try {
+        if (item.action === 'upsert' && item.row) {
+          const { error } = await client.from(item.table).upsert(item.row, { onConflict: 'id' });
+          if (error) {
+            if (isSupabaseBlockedError(error)) markSupabaseUnavailable(error.message);
+            console.warn(`[Supabase Outbox] Envio pausado em ${item.table} (${error.message})`);
+            return { synced, remaining: remaining.length, blocked: true };
+          }
+        } else if (item.action === 'delete' && item.id) {
+          const { error } = await client.from(item.table).delete().eq('id', item.id);
+          if (error) {
+            if (isSupabaseBlockedError(error)) markSupabaseUnavailable(error.message);
+            console.warn(`[Supabase Outbox] Exclusão pausada em ${item.table} (${error.message})`);
+            return { synced, remaining: remaining.length, blocked: true };
+          }
+        }
+        synced++;
+        remaining = remaining.filter((r) => r.key !== item.key);
+        writeOfflineOutbox(remaining);
+      } catch (err: any) {
+        if (isSupabaseBlockedError(err)) markSupabaseUnavailable(err?.message);
+        console.warn(`[Supabase Outbox] Falha de rede ao reenviar ${item.table}:`, err?.message);
+        return { synced, remaining: remaining.length, blocked: true };
+      }
+    }
+
+    markSupabaseAvailable();
+    return { synced, remaining: remaining.length, blocked: false };
+  })();
 
   try {
-    const row = mapProductionEntryToSupabaseRow(entry);
+    return await activeOutboxFlushPromise;
+  } finally {
+    activeOutboxFlushPromise = null;
+  }
+}
+
+export async function saveProductionEntryToSupabase(entry: any): Promise<boolean> {
+  const row = mapProductionEntryToSupabaseRow(entry);
+  // Espelha imediatamente no Firebase Firestore para disponibilidade contínua
+  const fbPromise = saveDocToFirestore('production_entries', row).catch(() => false);
+
+  const client = getSupabaseClient();
+  if (!client || isFirebaseFailoverActive()) {
+    enqueueOfflineOutboxOp({ table: 'production_entries', action: 'upsert', row });
+    return await fbPromise;
+  }
+
+  try {
     const { error } = await client.from('production_entries').upsert(row, { onConflict: 'id' });
     if (error) {
-      console.warn('Erro ao salvar no Supabase (production_entries):', error);
-      return false;
+      if (isSupabaseBlockedError(error)) markSupabaseUnavailable(error.message);
+      console.warn('Erro ao salvar no Supabase (production_entries), espelhado no Firebase e enfileirado offline:', error);
+      enqueueOfflineOutboxOp({ table: 'production_entries', action: 'upsert', row });
+      return await fbPromise;
     }
+    markSupabaseAvailable();
+    removeOfflineOutboxOp('production_entries', String(row.id));
+    await fbPromise;
     return true;
-  } catch (err) {
-    console.warn('Exceção ao gravar no Supabase:', err);
-    return false;
+  } catch (err: any) {
+    if (isSupabaseBlockedError(err)) markSupabaseUnavailable(err?.message);
+    console.warn('Exceção ao gravar no Supabase, espelhado no Firebase e enfileirado offline:', err);
+    enqueueOfflineOutboxOp({ table: 'production_entries', action: 'upsert', row });
+    return await fbPromise;
   }
 }
 
@@ -210,22 +489,37 @@ export async function deleteProductionEntryFromSupabase(id: string): Promise<boo
 }
 
 export async function deleteProductionEntriesFromSupabase(ids: string[]): Promise<boolean> {
-  const client = getSupabaseClient();
-  if (!client || !ids || ids.length === 0) return false;
+  if (!ids || ids.length === 0) return false;
+  const fbPromise = deleteDocsBatchFromFirestore('production_entries', ids).catch(() => false);
 
+  const client = getSupabaseClient();
+  if (!client || isFirebaseFailoverActive()) {
+    ids.forEach((id) => enqueueOfflineOutboxOp({ table: 'production_entries', action: 'delete', id: String(id) }));
+    return await fbPromise;
+  }
+
+  let allOk = true;
   try {
     const chunkSize = 100;
     for (let i = 0; i < ids.length; i += chunkSize) {
       const chunk = ids.slice(i, i + chunkSize);
       const { error } = await client.from('production_entries').delete().in('id', chunk);
       if (error) {
-        console.warn('Erro ao deletar lote no Supabase:', error);
+        allOk = false;
+        if (isSupabaseBlockedError(error)) markSupabaseUnavailable(error.message);
+        console.warn('Erro ao deletar lote no Supabase, espelhado no Firebase e enfileirado offline:', error);
+        chunk.forEach((id) => enqueueOfflineOutboxOp({ table: 'production_entries', action: 'delete', id: String(id) }));
+      } else {
+        chunk.forEach((id) => removeOfflineOutboxOp('production_entries', String(id)));
       }
     }
-    return true;
-  } catch (err) {
-    console.warn('Exceção ao deletar lote no Supabase:', err);
-    return false;
+    const fbOk = await fbPromise;
+    return allOk || fbOk;
+  } catch (err: any) {
+    if (isSupabaseBlockedError(err)) markSupabaseUnavailable(err?.message);
+    console.warn('Exceção ao deletar lote no Supabase, espelhado no Firebase e enfileirado offline:', err);
+    ids.forEach((id) => enqueueOfflineOutboxOp({ table: 'production_entries', action: 'delete', id: String(id) }));
+    return await fbPromise;
   }
 }
 
@@ -233,14 +527,22 @@ export async function fetchAllProductionFromSupabase(options?: {
   sinceUpdatedAt?: string | null;
   recentDays?: number | null;
 }): Promise<any[]> {
+  const fallbackFromFirebase = async () => {
+    const fbRows = await fetchAllFromFirestore('production_entries');
+    return fbRows.map(mapSupabaseRowToProductionEntry).filter(Boolean);
+  };
+
   const client = getSupabaseClient();
-  if (!client) return [];
+  if (!client || isFirebaseFailoverActive()) {
+    return fallbackFromFirebase();
+  }
 
   try {
     const pageSize = 1000;
     let from = 0;
     let allRows: any[] = [];
     let hasMore = true;
+    let hadError = false;
 
     let cutoffDateStr: string | null = null;
     if (options?.recentDays && options.recentDays > 0) {
@@ -252,7 +554,7 @@ export async function fetchAllProductionFromSupabase(options?: {
     while (hasMore) {
       let query = client
         .from('production_entries')
-        .select('id, updated_at, raw_data')
+        .select('id, date, updated_at, raw_data')
         .order('date', { ascending: false })
         .range(from, from + pageSize - 1);
 
@@ -266,7 +568,9 @@ export async function fetchAllProductionFromSupabase(options?: {
       const { data, error } = await query;
 
       if (error) {
-        console.warn('Erro ao buscar lançamentos no Supabase:', error);
+        hadError = true;
+        if (isSupabaseBlockedError(error)) markSupabaseUnavailable(error.message);
+        console.warn('Erro ao buscar lançamentos no Supabase (ativando fallback Firebase):', error);
         break;
       }
 
@@ -282,10 +586,385 @@ export async function fetchAllProductionFromSupabase(options?: {
       }
     }
 
+    if (hadError && allRows.length === 0) {
+      return fallbackFromFirebase();
+    }
+    if (!hadError) markSupabaseAvailable();
     return allRows.map(mapSupabaseRowToProductionEntry).filter(Boolean);
-  } catch (err) {
-    console.warn('Exceção ao buscar do Supabase com paginação:', err);
-    return [];
+  } catch (err: any) {
+    if (isSupabaseBlockedError(err)) markSupabaseUnavailable(err?.message);
+    console.warn('Exceção ao buscar do Supabase com paginação (ativando fallback Firebase):', err);
+    return fallbackFromFirebase();
+  }
+}
+
+export async function fetchAllRibbonFromSupabase(options?: {
+  sinceUpdatedAt?: string | null;
+}): Promise<any[]> {
+  const fallbackFromFirebase = async () => {
+    const fbRows = await fetchAllFromFirestore('ribbon_cutting_entries');
+    return fbRows.map((row: any) => ({ ...mapRawRow(row), id: row.id })).filter(Boolean);
+  };
+
+  const client = getSupabaseClient();
+  if (!client || isFirebaseFailoverActive()) {
+    return fallbackFromFirebase();
+  }
+
+  try {
+    const pageSize = 1000;
+    let from = 0;
+    let allRows: any[] = [];
+    let hasMore = true;
+    let hadError = false;
+
+    while (hasMore) {
+      let query = client
+        .from('ribbon_cutting_entries')
+        .select('id, date, updated_at, raw_data')
+        .order('date', { ascending: false })
+        .range(from, from + pageSize - 1);
+
+      if (options?.sinceUpdatedAt) {
+        query = query.gte('updated_at', options.sinceUpdatedAt);
+      }
+
+      const { data, error } = await query;
+
+      if (error) {
+        hadError = true;
+        if (isSupabaseBlockedError(error)) markSupabaseUnavailable(error.message);
+        console.warn('Erro ao buscar corte de fita no Supabase (ativando fallback Firebase):', error);
+        break;
+      }
+
+      if (data && data.length > 0) {
+        allRows = allRows.concat(data);
+        if (data.length < pageSize) {
+          hasMore = false;
+        } else {
+          from += pageSize;
+        }
+      } else {
+        hasMore = false;
+      }
+    }
+
+    if (hadError && allRows.length === 0) {
+      return fallbackFromFirebase();
+    }
+    if (!hadError) markSupabaseAvailable();
+    return allRows.map((row: any) => ({ ...mapRawRow(row), id: row.id })).filter(Boolean);
+  } catch (err: any) {
+    if (isSupabaseBlockedError(err)) markSupabaseUnavailable(err?.message);
+    console.warn('Exceção ao buscar corte de fita do Supabase (ativando fallback Firebase):', err);
+    return fallbackFromFirebase();
+  }
+}
+
+// =========================================================================
+// COMPRESSÃO AUTOMÁTICA DE IMAGENS BASE64 ANTES DE GRAVAR NO SUPABASE
+// Impede que imagens grandes (MBs) inflam o banco e o consumo de saída (Egress)
+// =========================================================================
+export async function compressBase64ImageForStorage(
+  base64Str: string,
+  maxWidth = 800,
+  maxHeight = 600,
+  quality = 0.58
+): Promise<string> {
+  if (!base64Str || typeof base64Str !== 'string' || !base64Str.startsWith('data:image/')) {
+    return base64Str;
+  }
+  // Já está bem enxuta (< ~65 KB em Base64)
+  if (base64Str.length < 85000) {
+    return base64Str;
+  }
+  if (typeof window === 'undefined' || typeof Image === 'undefined') {
+    return base64Str;
+  }
+
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        let w = img.width || maxWidth;
+        let h = img.height || maxHeight;
+        if (w > maxWidth) {
+          h = Math.round((h * maxWidth) / w);
+          w = maxWidth;
+        }
+        if (h > maxHeight) {
+          w = Math.round((w * maxHeight) / h);
+          h = maxHeight;
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, w);
+        canvas.height = Math.max(1, h);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(base64Str);
+          return;
+        }
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const compressed = canvas.toDataURL('image/jpeg', quality);
+        resolve(compressed.length < base64Str.length ? compressed : base64Str);
+      } catch {
+        resolve(base64Str);
+      }
+    };
+    img.onerror = () => resolve(base64Str);
+    img.src = base64Str;
+  });
+}
+
+// =========================================================================
+// CACHE INTELIGENTE EM LOCALSTORAGE COM VALIDAÇÃO DE METADADOS (~50 BYTES)
+// Evita re-downloads completos de tabelas e configurações a cada F5/login/TV
+// =========================================================================
+const SB_TABLE_CACHE_PREFIX = 'sb_tbl_cache_v1_';
+const SB_SETTINGS_CACHE_PREFIX = 'sb_set_cache_v1_';
+const SB_REASONS_CACHE_PREFIX = 'sb_reasons_cache_v1_';
+const reasonsMemoryCache = new Map<string, { ts: number; items: Array<{ id: string; reason: string; category: string }> }>();
+
+interface CachedTableEnvelope {
+  cachedAt: number;
+  count: number;
+  maxUpdatedAt: string | null;
+  rows: any[];
+}
+
+function readTableCache(table: string): CachedTableEnvelope | null {
+  if (typeof window === 'undefined' || !window.localStorage) return null;
+  try {
+    const raw = localStorage.getItem(`${SB_TABLE_CACHE_PREFIX}${table}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && Array.isArray(parsed.rows)) {
+      return parsed as CachedTableEnvelope;
+    }
+  } catch {}
+  return null;
+}
+
+function writeTableCache(table: string, envelope: CachedTableEnvelope): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    localStorage.setItem(`${SB_TABLE_CACHE_PREFIX}${table}`, JSON.stringify(envelope));
+  } catch {
+    // Se exceder quota do localStorage, limpa caches antigos de tabelas menos críticas
+    try {
+      localStorage.removeItem(`${SB_TABLE_CACHE_PREFIX}${table}`);
+    } catch {}
+  }
+}
+
+export function invalidateSupabaseTableCache(table: string): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    localStorage.removeItem(`${SB_TABLE_CACHE_PREFIX}${table}`);
+  } catch {}
+}
+
+export function updateSupabaseTableCacheRow(table: string, row: any): void {
+  if (!row || !row.id) return;
+  const cached = readTableCache(table);
+  if (!cached) return;
+  const exists = cached.rows.some((r) => r && r.id === row.id);
+  const nextRows = exists
+    ? cached.rows.map((r) => (r && r.id === row.id ? row : r))
+    : [row, ...cached.rows];
+  const rowUpd = typeof row.updated_at === 'string' ? row.updated_at : null;
+  const maxUpdatedAt =
+    rowUpd && (!cached.maxUpdatedAt || rowUpd > cached.maxUpdatedAt) ? rowUpd : cached.maxUpdatedAt;
+  writeTableCache(table, {
+    cachedAt: Date.now(),
+    count: nextRows.length,
+    maxUpdatedAt,
+    rows: nextRows,
+  });
+}
+
+export function removeSupabaseTableCacheRow(table: string, id: string): void {
+  if (!id) return;
+  const cached = readTableCache(table);
+  if (!cached) return;
+  const nextRows = cached.rows.filter((r) => r && r.id !== id);
+  writeTableCache(table, {
+    cachedAt: Date.now(),
+    count: nextRows.length,
+    maxUpdatedAt: cached.maxUpdatedAt,
+    rows: nextRows,
+  });
+}
+
+export function readSupabaseTableCacheRows(table: string): any[] {
+  return readTableCache(table)?.rows || [];
+}
+
+export async function fetchTableSmartCachedFromSupabase(
+  table: string,
+  options?: {
+    orderBy?: string;
+    ascending?: boolean;
+    selectColumns?: string;
+    hasUpdatedAt?: boolean;
+    ttlMs?: number;
+    forceRefresh?: boolean;
+  }
+): Promise<any[]> {
+  const client = getSupabaseClient();
+  const orderBy = options?.orderBy || 'id';
+  const ascending = options?.ascending ?? true;
+  const hasUpdatedAt = options?.hasUpdatedAt ?? true;
+  const selectColumns = options?.selectColumns || (hasUpdatedAt ? 'id, updated_at, raw_data' : 'id, raw_data');
+  const ttlMs = options?.ttlMs ?? 300000; // 5 min padrão para tabelas sem updated_at
+  const cached = readTableCache(table);
+
+  const loadFromFirebaseFallback = async (): Promise<any[]> => {
+    const fbRows = await fetchAllFromFirestore(table);
+    if (fbRows.length > 0) {
+      let maxUpdatedAt: string | null = null;
+      if (hasUpdatedAt) {
+        for (const r of fbRows) {
+          if (r?.updated_at && (!maxUpdatedAt || String(r.updated_at) > maxUpdatedAt)) {
+            maxUpdatedAt = String(r.updated_at);
+          }
+        }
+      }
+
+      // Se o navegador já possui cache local do Supabase mais recente do que o espelho no Firebase
+      // (e não foi solicitado forceRefresh explícito), preserva os registros mais novos do cache local.
+      if (
+        !options?.forceRefresh &&
+        cached &&
+        cached.rows.length > 0 &&
+        hasUpdatedAt &&
+        cached.maxUpdatedAt &&
+        maxUpdatedAt &&
+        String(cached.maxUpdatedAt) > String(maxUpdatedAt)
+      ) {
+        return cached.rows;
+      }
+
+      writeTableCache(table, {
+        cachedAt: Date.now(),
+        count: fbRows.length,
+        maxUpdatedAt,
+        rows: fbRows,
+      });
+      return fbRows;
+    }
+    // CRÍTICO: Nunca sobrescreve cache local com [] durante indisponibilidade!
+    return cached?.rows || [];
+  };
+
+  // Proteção offline: se há gravações pendentes na fila local para esta tabela e temos cache, preserva o cache local
+  if (cached && cached.rows.length > 0 && !options?.forceRefresh && hasPendingOutboxForTable(table)) {
+    return cached.rows;
+  }
+
+  if (!client || isFirebaseFailoverActive()) {
+    return loadFromFirebaseFallback();
+  }
+
+  try {
+    if (cached && cached.rows.length > 0 && !options?.forceRefresh) {
+      if (hasUpdatedAt) {
+        // Consulta ultraleve (~60 bytes): verifica apenas quantidade de registros e último updated_at
+        const { data: metaRows, count: remoteCount, error: metaErr } = await client
+          .from(table)
+          .select('updated_at', { count: 'exact' })
+          .order('updated_at', { ascending: false })
+          .limit(1);
+
+        if (metaErr) {
+          if (isSupabaseBlockedError(metaErr)) markSupabaseUnavailable(metaErr.message);
+          return loadFromFirebaseFallback();
+        }
+
+        if (typeof remoteCount === 'number') {
+          markSupabaseAvailable();
+          const remoteMaxUpd = metaRows && metaRows[0]?.updated_at ? String(metaRows[0].updated_at) : null;
+
+          // 100% inalterado -> 0 bytes de linhas baixadas!
+          if (remoteCount === cached.count && remoteMaxUpd === cached.maxUpdatedAt) {
+            return cached.rows;
+          }
+
+          // Apenas inserções/atualizações (sem exclusões) -> baixa SOMENTE o delta alterado!
+          if (cached.maxUpdatedAt && remoteCount >= cached.count && remoteMaxUpd && remoteMaxUpd >= cached.maxUpdatedAt) {
+            const { data: deltaRows, error: deltaErr } = await client
+              .from(table)
+              .select(selectColumns)
+              .gte('updated_at', cached.maxUpdatedAt);
+
+            if (!deltaErr && Array.isArray(deltaRows)) {
+              const map = new Map<string, any>();
+              cached.rows.forEach((r) => {
+                if (r && r.id) map.set(r.id, r);
+              });
+              deltaRows.forEach((r: any) => {
+                if (r && r.id) map.set(r.id, r);
+              });
+              const merged = Array.from(map.values());
+              if (merged.length === remoteCount) {
+                writeTableCache(table, {
+                  cachedAt: Date.now(),
+                  count: remoteCount,
+                  maxUpdatedAt: remoteMaxUpd,
+                  rows: merged,
+                });
+                return merged;
+              }
+            }
+          }
+        }
+      } else {
+        // Tabelas sem coluna updated_at: verifica contagem (head-only ~40 bytes) + TTL
+        const ageMs = Date.now() - cached.cachedAt;
+        if (ageMs < ttlMs) {
+          const { count: remoteCount, error: countErr } = await client
+            .from(table)
+            .select('id', { count: 'exact', head: true });
+          if (countErr) {
+            if (isSupabaseBlockedError(countErr)) markSupabaseUnavailable(countErr.message);
+            return loadFromFirebaseFallback();
+          }
+          if (typeof remoteCount === 'number' && remoteCount === cached.count) {
+            markSupabaseAvailable();
+            return cached.rows;
+          }
+        }
+      }
+    }
+
+    // Download enxuto com detecção explícita de erro (nunca apaga cache quando Supabase falha!)
+    const { rows, failed } = await fetchAllFromSupabaseInternal(table, orderBy, ascending, selectColumns);
+    if (failed) {
+      return loadFromFirebaseFallback();
+    }
+
+    let maxUpdatedAt: string | null = null;
+    if (hasUpdatedAt) {
+      for (const r of rows) {
+        if (r?.updated_at && (!maxUpdatedAt || String(r.updated_at) > maxUpdatedAt)) {
+          maxUpdatedAt = String(r.updated_at);
+        }
+      }
+    }
+    writeTableCache(table, {
+      cachedAt: Date.now(),
+      count: rows.length,
+      maxUpdatedAt,
+      rows,
+    });
+    return rows;
+  } catch (err: any) {
+    if (isSupabaseBlockedError(err)) markSupabaseUnavailable(err?.message);
+    console.warn(`[Supabase] Fallback Firebase/cache em ${table}:`, err?.message);
+    return loadFromFirebaseFallback();
   }
 }
 
@@ -335,45 +1014,91 @@ export function generateSupabaseId(prefix = 'doc'): string {
 }
 
 export async function upsertToSupabase(table: string, row: any): Promise<boolean> {
+  if (!row) return false;
+  // Sempre atualiza cache local imediatamente para sobreviver a recarregamentos durante períodos offline
+  if (table !== 'settings' && row.id) {
+    updateSupabaseTableCacheRow(table, row);
+  } else if (table === 'settings' && row.id && row.data !== undefined) {
+    updateSettingsLocalCache(String(row.id), row.data, row.updated_at);
+  }
+
+  // Espelha no Firebase Firestore para operação contínua mesmo com Supabase bloqueado
+  const shouldMirror = !FIRESTORE_MIRROR_SKIP_TABLES.has(table) && !!row.id;
+  const fbPromise = shouldMirror
+    ? saveDocToFirestore(table, row).catch(() => false)
+    : Promise.resolve(false);
+
   const client = getSupabaseClient();
-  if (!client || !row) return false;
+  if (!client || isFirebaseFailoverActive()) {
+    enqueueOfflineOutboxOp({ table, action: 'upsert', row });
+    return await fbPromise;
+  }
   try {
     const { error } = await client.from(table).upsert(row, { onConflict: 'id' });
     if (error) {
-      console.warn(`[Supabase] Erro ao gravar em ${table}:`, error.message);
-      return false;
+      if (isSupabaseBlockedError(error)) markSupabaseUnavailable(error.message);
+      console.warn(`[Supabase] Erro ao gravar em ${table} (espelhado no Firebase e salvo na fila offline):`, error.message);
+      enqueueOfflineOutboxOp({ table, action: 'upsert', row });
+      return await fbPromise;
     }
+    markSupabaseAvailable();
+    if (row.id) removeOfflineOutboxOp(table, String(row.id));
+    await fbPromise;
     return true;
   } catch (err: any) {
-    console.warn(`[Supabase] Exceção ao gravar em ${table}:`, err?.message);
-    return false;
+    if (isSupabaseBlockedError(err)) markSupabaseUnavailable(err?.message);
+    console.warn(`[Supabase] Exceção ao gravar em ${table} (espelhado no Firebase e salvo na fila offline):`, err?.message);
+    enqueueOfflineOutboxOp({ table, action: 'upsert', row });
+    return await fbPromise;
   }
 }
 
 export async function deleteFromSupabase(table: string, id: string): Promise<boolean> {
+  if (!id) return false;
+  if (table !== 'settings') {
+    removeSupabaseTableCacheRow(table, id);
+  }
+
+  const shouldMirror = !FIRESTORE_MIRROR_SKIP_TABLES.has(table);
+  const fbPromise = shouldMirror
+    ? deleteDocFromFirestore(table, id).catch(() => false)
+    : Promise.resolve(false);
+
   const client = getSupabaseClient();
-  if (!client || !id) return false;
+  if (!client || isFirebaseFailoverActive()) {
+    enqueueOfflineOutboxOp({ table, action: 'delete', id: String(id) });
+    return await fbPromise;
+  }
   try {
     const { error } = await client.from(table).delete().eq('id', id);
     if (error) {
-      console.warn(`[Supabase] Erro ao excluir de ${table}:`, error.message);
-      return false;
+      if (isSupabaseBlockedError(error)) markSupabaseUnavailable(error.message);
+      console.warn(`[Supabase] Erro ao excluir de ${table} (espelhado no Firebase e salvo na fila offline):`, error.message);
+      enqueueOfflineOutboxOp({ table, action: 'delete', id: String(id) });
+      return await fbPromise;
     }
+    markSupabaseAvailable();
+    removeOfflineOutboxOp(table, String(id));
+    await fbPromise;
     return true;
   } catch (err: any) {
-    console.warn(`[Supabase] Exceção ao excluir de ${table}:`, err?.message);
-    return false;
+    if (isSupabaseBlockedError(err)) markSupabaseUnavailable(err?.message);
+    console.warn(`[Supabase] Exceção ao excluir de ${table} (espelhado no Firebase e salvo na fila offline):`, err?.message);
+    enqueueOfflineOutboxOp({ table, action: 'delete', id: String(id) });
+    return await fbPromise;
   }
 }
 
-export async function fetchAllFromSupabase(
+async function fetchAllFromSupabaseInternal(
   table: string,
   orderBy: string = 'id',
   ascending: boolean = true,
   selectColumns: string = '*'
-): Promise<any[]> {
+): Promise<{ rows: any[]; failed: boolean }> {
   const client = getSupabaseClient();
-  if (!client) return [];
+  if (!client || isFirebaseFailoverActive()) {
+    return { rows: [], failed: true };
+  }
   try {
     const pageSize = 1000;
     let from = 0;
@@ -388,8 +1113,9 @@ export async function fetchAllFromSupabase(
         .range(from, from + pageSize - 1);
 
       if (error) {
+        if (isSupabaseBlockedError(error)) markSupabaseUnavailable(error.message);
         console.warn(`[Supabase] Erro ao buscar de ${table}:`, error.message);
-        break;
+        return { rows: allRows, failed: true };
       }
 
       if (data && data.length > 0) {
@@ -404,49 +1130,178 @@ export async function fetchAllFromSupabase(
       }
     }
 
-    return allRows;
+    markSupabaseAvailable();
+    return { rows: allRows, failed: false };
   } catch (err: any) {
+    if (isSupabaseBlockedError(err)) markSupabaseUnavailable(err?.message);
     console.warn(`[Supabase] Exceção ao buscar de ${table}:`, err?.message);
-    return [];
+    return { rows: [], failed: true };
   }
 }
 
+export async function fetchAllFromSupabase(
+  table: string,
+  orderBy: string = 'id',
+  ascending: boolean = true,
+  selectColumns: string = '*'
+): Promise<any[]> {
+  const { rows, failed } = await fetchAllFromSupabaseInternal(table, orderBy, ascending, selectColumns);
+  if (failed && rows.length === 0) {
+    return fetchAllFromFirestore(table);
+  }
+  return rows;
+}
+
 // =========================================================================
-// SETTINGS KEY-VALUE STORE (TABELA `settings` DO SUPABASE)
+// SETTINGS KEY-VALUE STORE (TABELA `settings` DO SUPABASE + FALLBACK FIREBASE)
 // =========================================================================
 
 export async function fetchSettingsKeyFromSupabase<T = any>(key: string): Promise<T | null> {
+  const fallbackFromFirebase = async (): Promise<T | null> => {
+    const fbData = await fetchSettingsFromFirestore<T>(key);
+    if (fbData !== null && fbData !== undefined) {
+      updateSettingsLocalCache(key, fbData);
+    }
+    return fbData;
+  };
+
   const client = getSupabaseClient();
-  if (!client) return null;
+  if (!client || isFirebaseFailoverActive()) {
+    return fallbackFromFirebase();
+  }
   try {
     const { data, error } = await client
       .from('settings')
-      .select('data')
+      .select('data, updated_at')
       .eq('id', key)
       .maybeSingle();
 
     if (error) {
-      console.warn(`[Supabase] Erro ao ler settings/${key}:`, error.message);
-      return null;
+      if (isSupabaseBlockedError(error)) markSupabaseUnavailable(error.message);
+      console.warn(`[Supabase] Erro ao ler settings/${key} (ativando fallback Firebase):`, error.message);
+      return fallbackFromFirebase();
     }
-    return (data?.data as T) ?? null;
+    markSupabaseAvailable();
+    if (data?.data !== undefined && typeof window !== 'undefined' && window.localStorage) {
+      try {
+        localStorage.setItem(
+          `${SB_SETTINGS_CACHE_PREFIX}${key}`,
+          JSON.stringify({ updatedAt: data.updated_at || null, data: data.data })
+        );
+      } catch {}
+    }
+    if (data?.data !== undefined) {
+      return data.data as T;
+    }
+    return fallbackFromFirebase();
   } catch (err: any) {
-    console.warn(`[Supabase] Exceção ao ler settings/${key}:`, err?.message);
-    return null;
+    if (isSupabaseBlockedError(err)) markSupabaseUnavailable(err?.message);
+    console.warn(`[Supabase] Exceção ao ler settings/${key} (ativando fallback Firebase):`, err?.message);
+    return fallbackFromFirebase();
   }
 }
 
+export async function fetchSettingsKeyCachedFromSupabase<T = any>(key: string): Promise<T | null> {
+  let cached: { updatedAt: string | null; data: T } | null = null;
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      const raw = localStorage.getItem(`${SB_SETTINGS_CACHE_PREFIX}${key}`);
+      if (raw) cached = JSON.parse(raw);
+    } catch {}
+  }
+
+  // Se há alteração offline pendente nesta chave de settings, mantém versão local até o envio à nuvem
+  if (cached && hasPendingOutboxForTable('settings', key)) {
+    return cached.data;
+  }
+
+  const client = getSupabaseClient();
+  if (!client || isFirebaseFailoverActive()) {
+    const fbData = await fetchSettingsFromFirestore<T>(key);
+    if (fbData !== null && fbData !== undefined) {
+      updateSettingsLocalCache(key, fbData);
+      return fbData;
+    }
+    return cached?.data ?? null;
+  }
+
+  try {
+    if (cached && cached.updatedAt) {
+      // Consulta de ~40 bytes: só baixa o JSON (com logos/capa/metas) se updated_at mudou!
+      const { data: meta, error: metaErr } = await client
+        .from('settings')
+        .select('updated_at')
+        .eq('id', key)
+        .maybeSingle();
+
+      if (metaErr) {
+        if (isSupabaseBlockedError(metaErr)) markSupabaseUnavailable(metaErr.message);
+        const fbData = await fetchSettingsFromFirestore<T>(key);
+        if (fbData !== null && fbData !== undefined) {
+          updateSettingsLocalCache(key, fbData);
+          return fbData;
+        }
+        return cached.data;
+      }
+
+      if (meta && meta.updated_at === cached.updatedAt) {
+        markSupabaseAvailable();
+        return cached.data;
+      }
+    }
+
+    const fresh = await fetchSettingsKeyFromSupabase<T>(key);
+    return fresh ?? cached?.data ?? null;
+  } catch (err: any) {
+    if (isSupabaseBlockedError(err)) markSupabaseUnavailable(err?.message);
+    const fbData = await fetchSettingsFromFirestore<T>(key);
+    return fbData ?? cached?.data ?? null;
+  }
+}
+
+export function updateSettingsLocalCache(key: string, data: any, updatedAt?: string): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    localStorage.setItem(
+      `${SB_SETTINGS_CACHE_PREFIX}${key}`,
+      JSON.stringify({ updatedAt: updatedAt || new Date().toISOString(), data })
+    );
+  } catch {}
+}
+
 export async function saveSettingsToSupabase(key: string, data: any): Promise<boolean> {
-  return upsertToSupabase('settings', {
+  let sanitizedData = data;
+  // Proteção contra imagens Base64 gigantes salvas em settings (global / training_template)
+  if (sanitizedData && typeof sanitizedData === 'object') {
+    sanitizedData = { ...sanitizedData };
+    if (typeof sanitizedData.systemLogo === 'string' && sanitizedData.systemLogo.startsWith('data:image/')) {
+      sanitizedData.systemLogo = await compressBase64ImageForStorage(sanitizedData.systemLogo, 360, 360, 0.65);
+    }
+    if (typeof sanitizedData.systemCoverImage === 'string' && sanitizedData.systemCoverImage.startsWith('data:image/')) {
+      sanitizedData.systemCoverImage = await compressBase64ImageForStorage(sanitizedData.systemCoverImage, 720, 480, 0.55);
+    }
+    if (typeof sanitizedData.chartPdfLogo === 'string' && sanitizedData.chartPdfLogo.startsWith('data:image/')) {
+      sanitizedData.chartPdfLogo = await compressBase64ImageForStorage(sanitizedData.chartPdfLogo, 420, 180, 0.65);
+    }
+    if (typeof sanitizedData.logoBase64 === 'string' && sanitizedData.logoBase64.startsWith('data:image/')) {
+      sanitizedData.logoBase64 = await compressBase64ImageForStorage(sanitizedData.logoBase64, 400, 200, 0.65);
+    }
+  }
+  const nowIso = new Date().toISOString();
+  const ok = await upsertToSupabase('settings', {
     id: key,
     key,
-    data,
-    updated_at: new Date().toISOString()
+    data: sanitizedData,
+    updated_at: nowIso
   });
+  if (ok) {
+    updateSettingsLocalCache(key, sanitizedData, nowIso);
+  }
+  return ok;
 }
 
 export async function mergeSettingsInSupabase(key: string, partialData: Record<string, any>): Promise<boolean> {
-  const existing = (await fetchSettingsKeyFromSupabase<Record<string, any>>(key)) || {};
+  const existing = (await fetchSettingsKeyCachedFromSupabase<Record<string, any>>(key)) || {};
   const merged = { ...existing, ...partialData };
   return saveSettingsToSupabase(key, merged);
 }
@@ -454,7 +1309,7 @@ export async function mergeSettingsInSupabase(key: string, partialData: Record<s
 // KV-collection helpers stored inside settings (`kv_<collectionName>`)
 export async function fetchKvCollectionFromSupabase<T = any>(collectionName: string): Promise<T[]> {
   const kvKey = `kv_${collectionName}`;
-  const docData = await fetchSettingsKeyFromSupabase<{ items?: T[] }>(kvKey);
+  const docData = await fetchSettingsKeyCachedFromSupabase<{ items?: T[] }>(kvKey);
   if (docData && Array.isArray(docData.items)) {
     return docData.items;
   }
@@ -539,29 +1394,55 @@ export async function deleteCollaboratorFromSupabase(id: string): Promise<boolea
 }
 
 export async function updateCollaboratorInSupabase(id: string, partial: Record<string, any>): Promise<boolean> {
+  if (!id) return false;
+  const cachedRow = readTableCache('collaborators')?.rows.find((r) => String(r?.id) === String(id));
+  let existingRaw: Record<string, any> = cachedRow ? mapRawRow<Record<string, any>>(cachedRow) : { id };
+
   const client = getSupabaseClient();
-  if (!client || !id) return false;
-  try {
-    const { data } = await client.from('collaborators').select('*').eq('id', id).maybeSingle();
-    const existingRaw = mapRawRow<Record<string, any>>(data) || { id };
-    return saveCollaboratorToSupabase({ ...existingRaw, ...partial, id, updatedAt: new Date().toISOString() });
-  } catch (err: any) {
-    console.warn('[Supabase] Erro ao atualizar colaborador:', err?.message);
-    return false;
+  if (client && !isFirebaseFailoverActive()) {
+    try {
+      const { data, error } = await client.from('collaborators').select('id, raw_data').eq('id', id).maybeSingle();
+      if (!error && data) {
+        existingRaw = mapRawRow<Record<string, any>>(data) || existingRaw;
+      } else if (error && isSupabaseBlockedError(error)) {
+        markSupabaseUnavailable(error.message);
+      }
+    } catch (err: any) {
+      if (isSupabaseBlockedError(err)) markSupabaseUnavailable(err?.message);
+    }
   }
+  return saveCollaboratorToSupabase({ ...existingRaw, ...partial, id, updatedAt: new Date().toISOString() });
 }
 
 export async function deleteCollaboratorsBatchFromSupabase(ids: string[]): Promise<boolean> {
+  if (!ids || ids.length === 0) return false;
+  ids.forEach((id) => removeSupabaseTableCacheRow('collaborators', String(id)));
+  const fbPromise = mirrorBatchDeleteToFirestore('collaborators', ids);
   const client = getSupabaseClient();
-  if (!client || !ids || ids.length === 0) return false;
+  if (!client || isFirebaseFailoverActive()) {
+    ids.forEach((id) => enqueueOfflineOutboxOp({ table: 'collaborators', action: 'delete', id: String(id) }));
+    return await fbPromise;
+  }
+  let allOk = true;
   try {
     for (let i = 0; i < ids.length; i += 100) {
-      await client.from('collaborators').delete().in('id', ids.slice(i, i + 100));
+      const chunk = ids.slice(i, i + 100);
+      const { error } = await client.from('collaborators').delete().in('id', chunk);
+      if (error) {
+        allOk = false;
+        if (isSupabaseBlockedError(error)) markSupabaseUnavailable(error.message);
+        chunk.forEach((id) => enqueueOfflineOutboxOp({ table: 'collaborators', action: 'delete', id: String(id) }));
+      } else {
+        chunk.forEach((id) => removeOfflineOutboxOp('collaborators', String(id)));
+      }
     }
-    return true;
+    const fbOk = await fbPromise;
+    return allOk || fbOk;
   } catch (err: any) {
+    if (isSupabaseBlockedError(err)) markSupabaseUnavailable(err?.message);
     console.warn('[Supabase] Erro ao excluir colaboradores em lote:', err?.message);
-    return false;
+    ids.forEach((id) => enqueueOfflineOutboxOp({ table: 'collaborators', action: 'delete', id: String(id) }));
+    return await fbPromise;
   }
 }
 
@@ -582,16 +1463,24 @@ export async function saveEmployeeToSupabase(emp: any): Promise<boolean> {
 }
 
 export async function updateEmployeeInSupabase(id: string, partial: Record<string, any>): Promise<boolean> {
+  if (!id) return false;
+  const cachedRow = readTableCache('employees')?.rows.find((r) => String(r?.id) === String(id));
+  let existingRaw: Record<string, any> = cachedRow ? mapRawRow<Record<string, any>>(cachedRow) : { id };
+
   const client = getSupabaseClient();
-  if (!client || !id) return false;
-  try {
-    const { data } = await client.from('employees').select('*').eq('id', id).maybeSingle();
-    const existingRaw = mapRawRow<Record<string, any>>(data) || { id };
-    return saveEmployeeToSupabase({ ...existingRaw, ...partial, id, updatedAt: new Date().toISOString() });
-  } catch (err: any) {
-    console.warn('[Supabase] Erro ao atualizar funcionário:', err?.message);
-    return false;
+  if (client && !isFirebaseFailoverActive()) {
+    try {
+      const { data, error } = await client.from('employees').select('id, raw_data').eq('id', id).maybeSingle();
+      if (!error && data) {
+        existingRaw = mapRawRow<Record<string, any>>(data) || existingRaw;
+      } else if (error && isSupabaseBlockedError(error)) {
+        markSupabaseUnavailable(error.message);
+      }
+    } catch (err: any) {
+      if (isSupabaseBlockedError(err)) markSupabaseUnavailable(err?.message);
+    }
   }
+  return saveEmployeeToSupabase({ ...existingRaw, ...partial, id, updatedAt: new Date().toISOString() });
 }
 
 export async function deleteEmployeeFromSupabase(id: string): Promise<boolean> {
@@ -629,16 +1518,24 @@ export async function saveVacationToSupabase(vac: any): Promise<boolean> {
 }
 
 export async function updateVacationInSupabase(id: string, partial: Record<string, any>): Promise<boolean> {
+  if (!id) return false;
+  const cachedRow = readTableCache('vacations')?.rows.find((r) => String(r?.id) === String(id));
+  let existingRaw: Record<string, any> = cachedRow ? mapRawRow<Record<string, any>>(cachedRow) : { id };
+
   const client = getSupabaseClient();
-  if (!client || !id) return false;
-  try {
-    const { data } = await client.from('vacations').select('*').eq('id', id).maybeSingle();
-    const existingRaw = mapRawRow<Record<string, any>>(data) || { id };
-    return saveVacationToSupabase({ ...existingRaw, ...partial, id, updatedAt: new Date().toISOString() });
-  } catch (err: any) {
-    console.warn('[Supabase] Erro ao atualizar férias:', err?.message);
-    return false;
+  if (client && !isFirebaseFailoverActive()) {
+    try {
+      const { data, error } = await client.from('vacations').select('id, raw_data').eq('id', id).maybeSingle();
+      if (!error && data) {
+        existingRaw = mapRawRow<Record<string, any>>(data) || existingRaw;
+      } else if (error && isSupabaseBlockedError(error)) {
+        markSupabaseUnavailable(error.message);
+      }
+    } catch (err: any) {
+      if (isSupabaseBlockedError(err)) markSupabaseUnavailable(err?.message);
+    }
   }
+  return saveVacationToSupabase({ ...existingRaw, ...partial, id, updatedAt: new Date().toISOString() });
 }
 
 export async function deleteVacationFromSupabase(id: string): Promise<boolean> {
@@ -646,40 +1543,76 @@ export async function deleteVacationFromSupabase(id: string): Promise<boolean> {
 }
 
 export async function deleteVacationsBatchFromSupabase(ids: string[]): Promise<boolean> {
+  if (!ids || ids.length === 0) return true;
+  ids.forEach((id) => removeSupabaseTableCacheRow('vacations', String(id)));
+  const fbPromise = mirrorBatchDeleteToFirestore('vacations', ids);
   const client = getSupabaseClient();
-  if (!client || !ids || ids.length === 0) return true;
+  if (!client || isFirebaseFailoverActive()) {
+    ids.forEach((id) => enqueueOfflineOutboxOp({ table: 'vacations', action: 'delete', id: String(id) }));
+    return await fbPromise;
+  }
+  let allOk = true;
   try {
     for (let i = 0; i < ids.length; i += 100) {
-      await client.from('vacations').delete().in('id', ids.slice(i, i + 100));
+      const chunk = ids.slice(i, i + 100);
+      const { error } = await client.from('vacations').delete().in('id', chunk);
+      if (error) {
+        allOk = false;
+        if (isSupabaseBlockedError(error)) markSupabaseUnavailable(error.message);
+        chunk.forEach((id) => enqueueOfflineOutboxOp({ table: 'vacations', action: 'delete', id: String(id) }));
+      } else {
+        chunk.forEach((id) => removeOfflineOutboxOp('vacations', String(id)));
+      }
     }
-    return true;
+    const fbOk = await fbPromise;
+    return allOk || fbOk;
   } catch (err: any) {
+    if (isSupabaseBlockedError(err)) markSupabaseUnavailable(err?.message);
     console.warn('[Supabase] Erro ao excluir férias em lote:', err?.message);
-    return false;
+    ids.forEach((id) => enqueueOfflineOutboxOp({ table: 'vacations', action: 'delete', id: String(id) }));
+    return await fbPromise;
   }
 }
 
 export async function saveVacationsBatchToSupabase(vacs: any[]): Promise<boolean> {
+  if (!vacs || vacs.length === 0) return true;
+  const rows = vacs.map((vac) => ({
+    id: String(vac.id),
+    employee_id: String(vac.employeeId || vac.registration || ''),
+    employee_name: String(vac.employeeName || vac.name || ''),
+    start_date: String(vac.startDate || ''),
+    end_date: String(vac.endDate || ''),
+    status: String(vac.status || 'Programado'),
+    raw_data: vac,
+    updated_at: vac.updatedAt || new Date().toISOString()
+  }));
+  rows.forEach((row) => updateSupabaseTableCacheRow('vacations', row));
+  const fbPromise = mirrorBatchUpsertToFirestore('vacations', rows);
   const client = getSupabaseClient();
-  if (!client || !vacs || vacs.length === 0) return true;
+  if (!client || isFirebaseFailoverActive()) {
+    rows.forEach((row) => enqueueOfflineOutboxOp({ table: 'vacations', action: 'upsert', row }));
+    return await fbPromise;
+  }
+  let allOk = true;
   try {
-    const rows = vacs.map((vac) => ({
-      id: String(vac.id),
-      employee_id: String(vac.employeeId || vac.registration || ''),
-      employee_name: String(vac.employeeName || vac.name || ''),
-      start_date: String(vac.startDate || ''),
-      end_date: String(vac.endDate || ''),
-      status: String(vac.status || 'Programado'),
-      raw_data: vac,
-      updated_at: vac.updatedAt || new Date().toISOString()
-    }));
     for (let i = 0; i < rows.length; i += 100) {
-      await client.from('vacations').upsert(rows.slice(i, i + 100), { onConflict: 'id' });
+      const chunk = rows.slice(i, i + 100);
+      const { error } = await client.from('vacations').upsert(chunk, { onConflict: 'id' });
+      if (error) {
+        allOk = false;
+        if (isSupabaseBlockedError(error)) markSupabaseUnavailable(error.message);
+        chunk.forEach((row) => enqueueOfflineOutboxOp({ table: 'vacations', action: 'upsert', row }));
+      } else {
+        chunk.forEach((row) => removeOfflineOutboxOp('vacations', String(row.id)));
+      }
     }
-    return true;
+    const fbOk = await fbPromise;
+    return allOk || fbOk;
   } catch (err: any) {
+    if (isSupabaseBlockedError(err)) markSupabaseUnavailable(err?.message);
     console.warn('[Supabase] Erro ao salvar férias em lote:', err?.message);
-    return false;
+    rows.forEach((row) => enqueueOfflineOutboxOp({ table: 'vacations', action: 'upsert', row }));
+    return await fbPromise;
   }
 }
 
@@ -714,28 +1647,45 @@ export async function saveRibbonEntryToSupabase(r: any): Promise<boolean> {
 }
 
 export async function saveRibbonEntriesBatchToSupabase(entries: any[]): Promise<boolean> {
+  if (!entries || entries.length === 0) return true;
+  const rows = entries.map((r) => ({
+    id: String(r.id),
+    date: String(r.date || ''),
+    shift: String(r.shift || ''),
+    machine: String(r.machine || ''),
+    operator: String(r.operator || ''),
+    net_weight: Number(r.netWeight) || 0,
+    scrap: Number(r.scrap) || 0,
+    stops: Array.isArray(r.stops) ? r.stops : [],
+    raw_data: r,
+    updated_at: r.updatedAt || new Date().toISOString()
+  }));
+  const fbPromise = mirrorBatchUpsertToFirestore('ribbon_cutting_entries', rows);
   const client = getSupabaseClient();
-  if (!client || !entries || entries.length === 0) return true;
+  if (!client || isFirebaseFailoverActive()) {
+    rows.forEach((row) => enqueueOfflineOutboxOp({ table: 'ribbon_cutting_entries', action: 'upsert', row }));
+    return await fbPromise;
+  }
+  let allOk = true;
   try {
-    const rows = entries.map((r) => ({
-      id: String(r.id),
-      date: String(r.date || ''),
-      shift: String(r.shift || ''),
-      machine: String(r.machine || ''),
-      operator: String(r.operator || ''),
-      net_weight: Number(r.netWeight) || 0,
-      scrap: Number(r.scrap) || 0,
-      stops: Array.isArray(r.stops) ? r.stops : [],
-      raw_data: r,
-      updated_at: r.updatedAt || new Date().toISOString()
-    }));
     for (let i = 0; i < rows.length; i += 100) {
-      await client.from('ribbon_cutting_entries').upsert(rows.slice(i, i + 100), { onConflict: 'id' });
+      const chunk = rows.slice(i, i + 100);
+      const { error } = await client.from('ribbon_cutting_entries').upsert(chunk, { onConflict: 'id' });
+      if (error) {
+        allOk = false;
+        if (isSupabaseBlockedError(error)) markSupabaseUnavailable(error.message);
+        chunk.forEach((row) => enqueueOfflineOutboxOp({ table: 'ribbon_cutting_entries', action: 'upsert', row }));
+      } else {
+        chunk.forEach((row) => removeOfflineOutboxOp('ribbon_cutting_entries', String(row.id)));
+      }
     }
-    return true;
+    const fbOk = await fbPromise;
+    return allOk || fbOk;
   } catch (err: any) {
+    if (isSupabaseBlockedError(err)) markSupabaseUnavailable(err?.message);
     console.warn('[Supabase] Erro ao salvar corte de fita em lote:', err?.message);
-    return false;
+    rows.forEach((row) => enqueueOfflineOutboxOp({ table: 'ribbon_cutting_entries', action: 'upsert', row }));
+    return await fbPromise;
   }
 }
 
@@ -744,16 +1694,33 @@ export async function deleteRibbonEntryFromSupabase(id: string): Promise<boolean
 }
 
 export async function deleteRibbonEntriesBatchFromSupabase(ids: string[]): Promise<boolean> {
+  if (!ids || ids.length === 0) return true;
+  const fbPromise = mirrorBatchDeleteToFirestore('ribbon_cutting_entries', ids);
   const client = getSupabaseClient();
-  if (!client || !ids || ids.length === 0) return true;
+  if (!client || isFirebaseFailoverActive()) {
+    ids.forEach((id) => enqueueOfflineOutboxOp({ table: 'ribbon_cutting_entries', action: 'delete', id: String(id) }));
+    return await fbPromise;
+  }
+  let allOk = true;
   try {
     for (let i = 0; i < ids.length; i += 100) {
-      await client.from('ribbon_cutting_entries').delete().in('id', ids.slice(i, i + 100));
+      const chunk = ids.slice(i, i + 100);
+      const { error } = await client.from('ribbon_cutting_entries').delete().in('id', chunk);
+      if (error) {
+        allOk = false;
+        if (isSupabaseBlockedError(error)) markSupabaseUnavailable(error.message);
+        chunk.forEach((id) => enqueueOfflineOutboxOp({ table: 'ribbon_cutting_entries', action: 'delete', id: String(id) }));
+      } else {
+        chunk.forEach((id) => removeOfflineOutboxOp('ribbon_cutting_entries', String(id)));
+      }
     }
-    return true;
+    const fbOk = await fbPromise;
+    return allOk || fbOk;
   } catch (err: any) {
+    if (isSupabaseBlockedError(err)) markSupabaseUnavailable(err?.message);
     console.warn('[Supabase] Erro ao excluir corte de fita em lote:', err?.message);
-    return false;
+    ids.forEach((id) => enqueueOfflineOutboxOp({ table: 'ribbon_cutting_entries', action: 'delete', id: String(id) }));
+    return await fbPromise;
   }
 }
 
@@ -778,7 +1745,12 @@ export function mapSupabaseRowToSystemUser(row: any): any {
 }
 
 export async function fetchSystemUsersFromSupabase(): Promise<any[]> {
-  const rows = await fetchAllFromSupabase('system_users', 'name', true);
+  const rows = await fetchTableSmartCachedFromSupabase('system_users', {
+    orderBy: 'name',
+    ascending: true,
+    selectColumns: 'id, email, name, role, permissions, updated_at',
+    hasUpdatedAt: true,
+  });
   return rows.map(mapSupabaseRowToSystemUser).filter(Boolean);
 }
 
@@ -814,22 +1786,56 @@ export async function deleteSystemUserFromSupabase(id: string): Promise<boolean>
   return deleteFromSupabase('system_users', id);
 }
 
-// Maintenance Requests (`maintenance_requests` table)
-export async function fetchMaintenanceIssuesFromSupabase(): Promise<any[]> {
-  const rows = await fetchAllFromSupabase('maintenance_requests', 'created_at', false);
+// Maintenance Requests (`maintenance_requests` table / legacy `maintenance_issues` Firestore)
+function normalizeMaintenanceTimestamp(val: any): string {
+  if (!val) return new Date().toISOString();
+  if (typeof val === 'string') return val;
+  if (typeof val?.toDate === 'function') {
+    try { return val.toDate().toISOString(); } catch { return new Date().toISOString(); }
+  }
+  if (typeof val?.seconds === 'number') {
+    try { return new Date(val.seconds * 1000).toISOString(); } catch { return new Date().toISOString(); }
+  }
+  if (typeof val?._seconds === 'number') {
+    try { return new Date(val._seconds * 1000).toISOString(); } catch { return new Date().toISOString(); }
+  }
+  return String(val);
+}
+
+export async function fetchMaintenanceIssuesFromSupabase(forceRefresh = false): Promise<any[]> {
+  const rows = await fetchTableSmartCachedFromSupabase('maintenance_requests', {
+    orderBy: 'created_at',
+    ascending: false,
+    selectColumns: 'id, machine, description, priority, status, requester, created_at, updated_at, raw_data',
+    hasUpdatedAt: true,
+    forceRefresh,
+  });
   return rows.map((row: any) => {
-    if (row.raw_data && typeof row.raw_data === 'object' && Object.keys(row.raw_data).length > 0) {
-      return { ...row.raw_data, id: row.id };
-    }
+    const base =
+      row.raw_data && typeof row.raw_data === 'object' && Object.keys(row.raw_data).length > 0
+        ? { ...row.raw_data }
+        : { ...row };
+    const rawStatus = String(base.status || row.status || 'Pendente').trim();
+    const normalizedStatus =
+      rawStatus === 'Concluído' ? 'Resolvido'
+      : rawStatus === 'Em Execução' ? 'Em Andamento'
+      : rawStatus || 'Pendente';
+    const rawPriority = String(base.priority || row.priority || 'Média').trim();
+    const normalizedPriority =
+      rawPriority === 'Urgente' ? 'Crítica'
+      : (rawPriority || 'Média');
     return {
-      id: row.id,
-      machine: row.machine || 'Geral / Nenhuma',
-      cause: row.description || '',
-      priority: row.priority || 'Média',
-      status: row.status || 'Pendente',
-      reporter: row.requester || 'Operador',
-      sector: 'Geral',
-      createdAt: row.created_at || new Date().toISOString()
+      ...base,
+      id: String(row.id || base.id),
+      title: String(base.title || ''),
+      machine: String(base.machine || row.machine || 'Geral / Nenhuma'),
+      cause: String(base.cause || base.description || row.description || ''),
+      priority: normalizedPriority,
+      status: normalizedStatus,
+      reporter: String(base.reporter || base.requester || row.requester || 'Operador'),
+      sector: String(base.sector || 'Geral'),
+      createdAt: normalizeMaintenanceTimestamp(base.createdAt || base.created_at || row.created_at || row.updated_at),
+      updatedAt: normalizeMaintenanceTimestamp(base.updatedAt || base.updated_at || row.updated_at || base.createdAt),
     };
   });
 }
@@ -850,17 +1856,24 @@ export async function saveMaintenanceIssueToSupabase(issue: any): Promise<boolea
 }
 
 export async function updateMaintenanceIssueInSupabase(id: string, partial: Record<string, any>): Promise<boolean> {
+  if (!id) return false;
+  const cachedRow = readTableCache('maintenance_requests')?.rows.find((r) => String(r?.id) === String(id));
+  let existingRaw: Record<string, any> = cachedRow ? mapRawRow<Record<string, any>>(cachedRow) : {};
+
   const client = getSupabaseClient();
-  if (!client || !id) return false;
-  try {
-    const { data } = await client.from('maintenance_requests').select('*').eq('id', id).maybeSingle();
-    const existingRaw = (data?.raw_data && typeof data.raw_data === 'object') ? data.raw_data : {};
-    const merged = { ...existingRaw, ...partial, id };
-    return saveMaintenanceIssueToSupabase(merged);
-  } catch (err: any) {
-    console.warn('[Supabase] Erro ao atualizar maintenance_requests:', err?.message);
-    return false;
+  if (client && !isFirebaseFailoverActive()) {
+    try {
+      const { data, error } = await client.from('maintenance_requests').select('id, raw_data').eq('id', id).maybeSingle();
+      if (!error && data?.raw_data && typeof data.raw_data === 'object') {
+        existingRaw = data.raw_data;
+      } else if (error && isSupabaseBlockedError(error)) {
+        markSupabaseUnavailable(error.message);
+      }
+    } catch (err: any) {
+      if (isSupabaseBlockedError(err)) markSupabaseUnavailable(err?.message);
+    }
   }
+  return saveMaintenanceIssueToSupabase({ ...existingRaw, ...partial, id });
 }
 
 export async function deleteMaintenanceIssueFromSupabase(id: string): Promise<boolean> {
@@ -869,21 +1882,34 @@ export async function deleteMaintenanceIssueFromSupabase(id: string): Promise<bo
 
 // Company Notices (`company_notices`)
 export async function saveCompanyNoticeToSupabase(notice: any): Promise<boolean> {
-  return upsertToSupabase('company_notices', {
-    id: String(notice.id),
-    title: String(notice.title || ''),
-    content: String(notice.content || notice.message || ''),
-    author: String(notice.author || ''),
-    priority: String(notice.priority || 'normal'),
-    date: String(notice.date || notice.createdAt || ''),
-    is_active: notice.isActive !== undefined ? !!notice.isActive : true,
-    raw_data: notice,
-    updated_at: new Date().toISOString()
-  });
+  const sanitizedNotice = { ...notice };
+  // Comprime automaticamente qualquer foto Base64 grande antes de enviar ao banco (~98% de economia)
+  if (typeof sanitizedNotice.imageUrl === 'string' && sanitizedNotice.imageUrl.startsWith('data:image/')) {
+    sanitizedNotice.imageUrl = await compressBase64ImageForStorage(sanitizedNotice.imageUrl, 800, 600, 0.58);
+  }
+  const nowIso = new Date().toISOString();
+  const row = {
+    id: String(sanitizedNotice.id),
+    title: String(sanitizedNotice.title || ''),
+    content: String(sanitizedNotice.content || sanitizedNotice.message || ''),
+    author: String(sanitizedNotice.author || ''),
+    priority: String(sanitizedNotice.priority || 'normal'),
+    date: String(sanitizedNotice.date || sanitizedNotice.createdAt || ''),
+    is_active: sanitizedNotice.isActive !== undefined ? !!sanitizedNotice.isActive : true,
+    raw_data: sanitizedNotice,
+    updated_at: nowIso
+  };
+  const ok = await upsertToSupabase('company_notices', row);
+  if (ok) {
+    updateSupabaseTableCacheRow('company_notices', { id: row.id, updated_at: nowIso, raw_data: sanitizedNotice });
+  }
+  return ok;
 }
 
 export async function deleteCompanyNoticeFromSupabase(id: string): Promise<boolean> {
-  return deleteFromSupabase('company_notices', id);
+  const ok = await deleteFromSupabase('company_notices', id);
+  if (ok) removeSupabaseTableCacheRow('company_notices', id);
+  return ok;
 }
 
 // Operator Penalties (`operator_penalties`) - NO updated_at column in schema
@@ -984,33 +2010,64 @@ export async function saveLunchScheduleToSupabase(alloc: any): Promise<boolean> 
 }
 
 export async function saveLunchSchedulesBatchToSupabase(upserts: any[], deleteIds: string[]): Promise<boolean> {
+  const rows = upserts.map(alloc => ({
+    id: String(alloc.id),
+    date: String(alloc.dayOfWeek || alloc.date || ''),
+    shift: String(alloc.shift || ''),
+    sector: String(alloc.sector || ''),
+    schedule: Array.isArray(alloc.employeeIds) ? alloc.employeeIds : (Array.isArray(alloc.schedule) ? alloc.schedule : []),
+    raw_data: alloc
+  }));
+  deleteIds.forEach((id) => removeSupabaseTableCacheRow('lunch_schedules', String(id)));
+  rows.forEach((row) => updateSupabaseTableCacheRow('lunch_schedules', row));
+
+  const fbDeletePromise = mirrorBatchDeleteToFirestore('lunch_schedules', deleteIds);
+  const fbUpsertPromise = mirrorBatchUpsertToFirestore('lunch_schedules', rows);
+
   const client = getSupabaseClient();
-  if (!client) return false;
+  if (!client || isFirebaseFailoverActive()) {
+    deleteIds.forEach((id) => enqueueOfflineOutboxOp({ table: 'lunch_schedules', action: 'delete', id: String(id) }));
+    rows.forEach((row) => enqueueOfflineOutboxOp({ table: 'lunch_schedules', action: 'upsert', row }));
+    const [dOk, uOk] = await Promise.all([fbDeletePromise, fbUpsertPromise]);
+    return dOk || uOk;
+  }
+  let allOk = true;
   try {
     if (deleteIds.length > 0) {
       for (let i = 0; i < deleteIds.length; i += 100) {
         const chunk = deleteIds.slice(i, i + 100);
-        await client.from('lunch_schedules').delete().in('id', chunk);
+        const { error } = await client.from('lunch_schedules').delete().in('id', chunk);
+        if (error) {
+          allOk = false;
+          if (isSupabaseBlockedError(error)) markSupabaseUnavailable(error.message);
+          chunk.forEach((id) => enqueueOfflineOutboxOp({ table: 'lunch_schedules', action: 'delete', id: String(id) }));
+        } else {
+          chunk.forEach((id) => removeOfflineOutboxOp('lunch_schedules', String(id)));
+        }
       }
     }
-    if (upserts.length > 0) {
-      const rows = upserts.map(alloc => ({
-        id: String(alloc.id),
-        date: String(alloc.dayOfWeek || alloc.date || ''),
-        shift: String(alloc.shift || ''),
-        sector: String(alloc.sector || ''),
-        schedule: Array.isArray(alloc.employeeIds) ? alloc.employeeIds : (Array.isArray(alloc.schedule) ? alloc.schedule : []),
-        raw_data: alloc
-      }));
+    if (rows.length > 0) {
       for (let i = 0; i < rows.length; i += 100) {
         const chunk = rows.slice(i, i + 100);
-        await client.from('lunch_schedules').upsert(chunk, { onConflict: 'id' });
+        const { error } = await client.from('lunch_schedules').upsert(chunk, { onConflict: 'id' });
+        if (error) {
+          allOk = false;
+          if (isSupabaseBlockedError(error)) markSupabaseUnavailable(error.message);
+          chunk.forEach((row) => enqueueOfflineOutboxOp({ table: 'lunch_schedules', action: 'upsert', row }));
+        } else {
+          chunk.forEach((row) => removeOfflineOutboxOp('lunch_schedules', String(row.id)));
+        }
       }
     }
-    return true;
+    const [dOk, uOk] = await Promise.all([fbDeletePromise, fbUpsertPromise]);
+    return allOk || dOk || uOk;
   } catch (err: any) {
+    if (isSupabaseBlockedError(err)) markSupabaseUnavailable(err?.message);
     console.warn('[Supabase] Erro em lote lunch_schedules:', err?.message);
-    return false;
+    deleteIds.forEach((id) => enqueueOfflineOutboxOp({ table: 'lunch_schedules', action: 'delete', id: String(id) }));
+    rows.forEach((row) => enqueueOfflineOutboxOp({ table: 'lunch_schedules', action: 'upsert', row }));
+    const [dOk, uOk] = await Promise.all([fbDeletePromise, fbUpsertPromise]);
+    return dOk || uOk;
   }
 }
 
@@ -1057,28 +2114,80 @@ export async function deleteOvertimeRequestFromSupabase(id: string): Promise<boo
 }
 
 // Reasons Library (`reasons_library` - holds reasons_library, overtime_reasons, quick_loss_reasons, quick_downtime_reasons)
-export async function fetchReasonsByCategoryFromSupabase(category: string): Promise<Array<{ id: string; reason: string; category: string }>> {
+export async function fetchReasonsByCategoryFromSupabase(
+  category: string,
+  forceRefresh = false
+): Promise<Array<{ id: string; reason: string; category: string }>> {
+  if (!category) return [];
+  const TTL_MS = 15 * 60 * 1000; // 15 min cache para evitar consultas repetidas ao abrir modais
+  const now = Date.now();
+
+  if (!forceRefresh) {
+    const mem = reasonsMemoryCache.get(category);
+    if (mem && now - mem.ts < TTL_MS) {
+      return mem.items;
+    }
+    if (typeof window !== 'undefined' && window.localStorage) {
+      try {
+        const raw = localStorage.getItem(`${SB_REASONS_CACHE_PREFIX}${category}`);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && Array.isArray(parsed.items) && now - Number(parsed.ts || 0) < TTL_MS) {
+            reasonsMemoryCache.set(category, { ts: parsed.ts, items: parsed.items });
+            return parsed.items;
+          }
+        }
+      } catch {}
+    }
+  }
+
+  const loadFromFirebase = async () => {
+    const fbItems = await fetchReasonsByCategoryFromFirestore(category);
+    if (fbItems.length > 0) {
+      reasonsMemoryCache.set(category, { ts: now, items: fbItems });
+      if (typeof window !== 'undefined' && window.localStorage) {
+        try {
+          localStorage.setItem(`${SB_REASONS_CACHE_PREFIX}${category}`, JSON.stringify({ ts: now, items: fbItems }));
+        } catch {}
+      }
+    }
+    return fbItems;
+  };
+
   const client = getSupabaseClient();
-  if (!client || !category) return [];
+  if (!client || isFirebaseFailoverActive()) {
+    return loadFromFirebase();
+  }
   try {
     const { data, error } = await client
       .from('reasons_library')
-      .select('*')
+      .select('id, reason, category')
       .eq('category', category)
       .order('created_at', { ascending: false });
 
     if (error) {
-      console.warn(`[Supabase] Erro ao buscar reasons_library (${category}):`, error.message);
-      return [];
+      if (isSupabaseBlockedError(error)) markSupabaseUnavailable(error.message);
+      console.warn(`[Supabase] Erro ao buscar reasons_library (${category}), usando Firebase:`, error.message);
+      return loadFromFirebase();
     }
-    return (data || []).map((r: any) => ({
+    markSupabaseAvailable();
+    const items = (data || []).map((r: any) => ({
       id: r.id,
       reason: String(r.reason || '').trim(),
       category: String(r.category || category)
     })).filter((r: any) => r.reason.length > 0);
+
+    reasonsMemoryCache.set(category, { ts: now, items });
+    if (typeof window !== 'undefined' && window.localStorage) {
+      try {
+        localStorage.setItem(`${SB_REASONS_CACHE_PREFIX}${category}`, JSON.stringify({ ts: now, items }));
+      } catch {}
+    }
+    return items;
   } catch (err: any) {
-    console.warn(`[Supabase] Exceção ao buscar reasons_library (${category}):`, err?.message);
-    return [];
+    if (isSupabaseBlockedError(err)) markSupabaseUnavailable(err?.message);
+    console.warn(`[Supabase] Exceção ao buscar reasons_library (${category}), usando Firebase:`, err?.message);
+    return loadFromFirebase();
   }
 }
 
@@ -1092,23 +2201,33 @@ export async function saveReasonToSupabase(category: string, reasonText: string,
     reason: trimmed,
     sector
   });
+  if (ok) {
+    reasonsMemoryCache.delete(category);
+    if (typeof window !== 'undefined' && window.localStorage) {
+      try { localStorage.removeItem(`${SB_REASONS_CACHE_PREFIX}${category}`); } catch {}
+    }
+  }
   return ok ? slug : null;
 }
 
 export async function deleteReasonFromSupabase(id: string): Promise<boolean> {
-  return deleteFromSupabase('reasons_library', id);
+  const ok = await deleteFromSupabase('reasons_library', id);
+  if (ok) {
+    reasonsMemoryCache.clear();
+  }
+  return ok;
 }
 
 // Audit Trail (`audit_trail`)
-export async function fetchAuditLogsFromSupabase(maxEntries = 150): Promise<any[]> {
+export async function fetchAuditLogsFromSupabase(maxEntries = 100): Promise<any[]> {
   const client = getSupabaseClient();
   if (!client) return [];
   try {
     const { data, error } = await client
       .from('audit_trail')
-      .select('*')
+      .select('id, timestamp, action, module, target_title, target_id, user_name, user_id, user_role, new_state')
       .order('timestamp', { ascending: false })
-      .limit(maxEntries);
+      .limit(Math.min(maxEntries, 100));
 
     if (error) {
       console.warn('[Supabase] Erro ao ler audit_trail:', error.message);
@@ -1128,9 +2247,9 @@ export async function fetchAuditLogsFromSupabase(maxEntries = 150): Promise<any[
         module: row.module,
         targetId: row.target_id,
         targetTitle: row.target_title,
-        diff: row.old_state?.diff || [],
-        reason: row.old_state?.reason,
-        metadata: row.old_state?.metadata
+        diff: [],
+        reason: undefined,
+        metadata: undefined
       };
     });
   } catch (err: any) {
@@ -1150,31 +2269,42 @@ export async function saveAuditLogToSupabase(entry: any): Promise<boolean> {
     user_id: String(entry.userId || 'system'),
     user_role: String(entry.userRole || 'Operador'),
     timestamp: entry.timestamp || new Date().toISOString(),
-    old_state: { diff: entry.diff || [], reason: entry.reason || null, metadata: entry.metadata || null },
+    old_state: null,
     new_state: entry
   });
 }
 
-// Generic helper for optional collections (tries dedicated table if created, falls back cleanly to `settings` KV store)
+// Generic helper for optional collections (tries dedicated table if created, falls back cleanly to `settings` KV store + Firebase)
 export async function fetchCollectionSmartFromSupabase<T = any>(tableName: string): Promise<T[]> {
+  const loadFromKvOrFirestoreCollection = async (): Promise<T[]> => {
+    const kvItems = await fetchKvCollectionFromSupabase<T>(tableName);
+    if (kvItems.length > 0) return kvItems;
+    const fbDirect = await fetchAllFromFirestore(tableName);
+    return fbDirect.map((row: any) => mapRawRow<T>(row));
+  };
+
   if (KV_ONLY_COLLECTIONS.has(tableName) || missingOptionalTables.has(tableName)) {
-    return fetchKvCollectionFromSupabase<T>(tableName);
+    return loadFromKvOrFirestoreCollection();
   }
   const client = getSupabaseClient();
-  if (!client) return [];
+  if (!client || isFirebaseFailoverActive()) {
+    return loadFromKvOrFirestoreCollection();
+  }
   try {
     const { data, error } = await client.from(tableName).select('*');
     if (error) {
       if (isTableNotFoundError(error)) {
         missingOptionalTables.add(tableName);
-        return fetchKvCollectionFromSupabase<T>(tableName);
+      } else if (isSupabaseBlockedError(error)) {
+        markSupabaseUnavailable(error.message);
       }
-      console.warn(`[Supabase] Erro ao listar ${tableName}:`, error.message);
-      return [];
+      return loadFromKvOrFirestoreCollection();
     }
+    markSupabaseAvailable();
     return (data || []).map((row: any) => mapRawRow<T>(row));
-  } catch {
-    return fetchKvCollectionFromSupabase<T>(tableName);
+  } catch (err: any) {
+    if (isSupabaseBlockedError(err)) markSupabaseUnavailable(err?.message);
+    return loadFromKvOrFirestoreCollection();
   }
 }
 
@@ -1189,13 +2319,20 @@ export async function upsertCollectionItemSmartToSupabase<T extends { id: string
       ? Math.min(maxItems, 150)
       : maxItems;
 
+  // Espelha documento individual no Firebase Firestore (exceto logs voláteis se não necessário)
+  if (!FIRESTORE_MIRROR_SKIP_TABLES.has(tableName)) {
+    saveDocToFirestore(tableName, { id: item.id, raw_data: item }).catch(() => {});
+  }
+
   if (!KV_ONLY_COLLECTIONS.has(tableName) && !missingOptionalTables.has(tableName)) {
     const client = getSupabaseClient();
-    if (client) {
+    if (client && !isFirebaseFailoverActive()) {
       const { error } = await client.from(tableName).upsert({ id: item.id, raw_data: item }, { onConflict: 'id' });
       if (!error) return true;
       if (isTableNotFoundError(error)) {
         missingOptionalTables.add(tableName);
+      } else if (isSupabaseBlockedError(error)) {
+        markSupabaseUnavailable(error.message);
       }
     }
   }
@@ -1205,13 +2342,19 @@ export async function upsertCollectionItemSmartToSupabase<T extends { id: string
 }
 
 export async function deleteCollectionItemSmartFromSupabase(tableName: string, id: string): Promise<boolean> {
+  if (!FIRESTORE_MIRROR_SKIP_TABLES.has(tableName)) {
+    deleteDocFromFirestore(tableName, id).catch(() => {});
+  }
+
   if (!KV_ONLY_COLLECTIONS.has(tableName) && !missingOptionalTables.has(tableName)) {
     const client = getSupabaseClient();
-    if (client) {
+    if (client && !isFirebaseFailoverActive()) {
       const { error } = await client.from(tableName).delete().eq('id', id);
       if (!error) return true;
       if (isTableNotFoundError(error)) {
         missingOptionalTables.add(tableName);
+      } else if (isSupabaseBlockedError(error)) {
+        markSupabaseUnavailable(error.message);
       }
     }
   }
@@ -1220,11 +2363,12 @@ export async function deleteCollectionItemSmartFromSupabase(tableName: string, i
   return saveKvCollectionToSupabase(tableName, next);
 }
 
-// Unified Realtime Channel Subscription for any set of Supabase tables
+// Unified Realtime Channel Subscription for any set of Supabase tables (with optional row-level filters)
 export function subscribeSupabaseTableChanges(
   channelName: string,
   tables: string[],
-  onChange: (table: string, payload: any) => void
+  onChange: (table: string, payload: any) => void,
+  tableFilters?: Record<string, string>
 ): (() => void) | null {
   const client = getSupabaseClient();
   if (!client || tables.length === 0) return null;
@@ -1232,11 +2376,11 @@ export function subscribeSupabaseTableChanges(
   try {
     let channel: RealtimeChannel = client.channel(channelName);
     tables.forEach((tbl) => {
-      channel = channel.on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: tbl },
-        (payload) => onChange(tbl, payload)
-      );
+      const cfg: any = { event: '*', schema: 'public', table: tbl };
+      if (tableFilters && tableFilters[tbl]) {
+        cfg.filter = tableFilters[tbl];
+      }
+      channel = channel.on('postgres_changes', cfg, (payload) => onChange(tbl, payload));
     });
     channel.subscribe();
 
@@ -1251,20 +2395,59 @@ export function subscribeSupabaseTableChanges(
 
 export async function seedInitialDataToSupabase(data: {
   productionEntries?: any[];
+  ribbonEntries?: any[];
   employees?: any[];
+  collaborators?: any[];
   logs?: any[];
+  stockEntries?: any[];
+  vacations?: any[];
+  operatorPenalties?: any[];
+  companyNotices?: any[];
+  trainingRecords?: any[];
+  operatorTrainingSheets?: any[];
+  shifts?: any[];
+  customSectors?: any[];
   operators?: string[];
   roles?: string[];
   goals?: Record<string, number>;
+  ribbonGoals?: Record<string, number>;
+  eremaGoals?: Record<string, number>;
+  extrusionWasteLimits?: Record<string, number>;
+  extrusionWasteLimit?: number;
 }): Promise<boolean> {
   const client = getSupabaseClient();
   if (!client) return false;
   try {
-    if (Array.isArray(data.productionEntries) && data.productionEntries.length > 0) {
-      const rows = data.productionEntries.map(mapProductionEntryToSupabaseRow);
+    const upsertChunks = async (table: string, rows: any[]): Promise<boolean> => {
       for (let i = 0; i < rows.length; i += 100) {
-        await client.from('production_entries').upsert(rows.slice(i, i + 100), { onConflict: 'id' });
+        const { error } = await client.from(table).upsert(rows.slice(i, i + 100), { onConflict: 'id' });
+        if (error) {
+          console.warn(`[Supabase] Erro ao sincronizar lote em ${table}:`, error.message);
+          return false;
+        }
       }
+      return true;
+    };
+
+    if (Array.isArray(data.productionEntries) && data.productionEntries.length > 0) {
+      const ok = await upsertChunks('production_entries', data.productionEntries.map(mapProductionEntryToSupabaseRow));
+      if (!ok) return false;
+    }
+    if (Array.isArray(data.ribbonEntries) && data.ribbonEntries.length > 0) {
+      const rows = data.ribbonEntries.map((r) => ({
+        id: String(r.id),
+        date: String(r.date || ''),
+        shift: String(r.shift || ''),
+        machine: String(r.machine || ''),
+        operator: String(r.operator || ''),
+        net_weight: Number(r.netWeight) || 0,
+        scrap: Number(r.scrap) || 0,
+        stops: Array.isArray(r.stops) ? r.stops : [],
+        raw_data: r,
+        updated_at: r.updatedAt || new Date().toISOString()
+      }));
+      const ok = await upsertChunks('ribbon_cutting_entries', rows);
+      if (!ok) return false;
     }
     if (Array.isArray(data.employees) && data.employees.length > 0) {
       const rows = data.employees.map((emp) => ({
@@ -1279,9 +2462,26 @@ export async function seedInitialDataToSupabase(data: {
         raw_data: emp,
         updated_at: emp.updatedAt || new Date().toISOString()
       }));
-      for (let i = 0; i < rows.length; i += 100) {
-        await client.from('employees').upsert(rows.slice(i, i + 100), { onConflict: 'id' });
-      }
+      const ok = await upsertChunks('employees', rows);
+      if (!ok) return false;
+    }
+    if (Array.isArray(data.collaborators) && data.collaborators.length > 0) {
+      const rows = data.collaborators.map((c) => ({
+        id: String(c.id),
+        name: String(c.name || ''),
+        registration: String(c.registration || ''),
+        role: String(c.role || 'Auxiliar de Produção'),
+        sector: String(c.sector || 'Extrusão'),
+        shift: String(c.shift || ''),
+        machine: String(c.machine || ''),
+        status: String(c.status || 'Ativo'),
+        is_silenced: !!c.isSilenced,
+        silence_reason: String(c.silenceReason || ''),
+        raw_data: c,
+        updated_at: c.updatedAt || new Date().toISOString()
+      }));
+      const ok = await upsertChunks('collaborators', rows);
+      if (!ok) return false;
     }
     if (Array.isArray(data.logs) && data.logs.length > 0) {
       const rows = data.logs.map((log) => ({
@@ -1294,17 +2494,125 @@ export async function seedInitialDataToSupabase(data: {
         raw_data: log,
         updated_at: String(log.date || new Date().toISOString())
       }));
-      for (let i = 0; i < rows.length; i += 100) {
-        await client.from('personnel_logs').upsert(rows.slice(i, i + 100), { onConflict: 'id' });
+      const ok = await upsertChunks('personnel_logs', rows);
+      if (!ok) return false;
+    }
+    if (Array.isArray(data.stockEntries) && data.stockEntries.length > 0) {
+      const rows = data.stockEntries.map((entry) => ({
+        id: String(entry.id),
+        material: String(entry.material || 'Estoque Diário'),
+        quantity: Number(entry.quantity) || 0,
+        unit: String(entry.unit || 'kg'),
+        date: String(entry.date || entry.id || ''),
+        user_id: String(entry.userId || ''),
+        raw_data: entry
+      }));
+      const ok = await upsertChunks('stock_entries', rows);
+      if (!ok) return false;
+    }
+    if (Array.isArray(data.vacations) && data.vacations.length > 0) {
+      const rows = data.vacations.map((vac) => ({
+        id: String(vac.id),
+        employee_id: String(vac.employeeId || vac.registration || ''),
+        employee_name: String(vac.employeeName || vac.name || ''),
+        start_date: String(vac.startDate || ''),
+        end_date: String(vac.endDate || ''),
+        status: String(vac.status || 'Programado'),
+        raw_data: vac,
+        updated_at: vac.updatedAt || new Date().toISOString()
+      }));
+      const ok = await upsertChunks('vacations', rows);
+      if (!ok) return false;
+    }
+    if (Array.isArray(data.operatorPenalties) && data.operatorPenalties.length > 0) {
+      const rows = data.operatorPenalties.map((pen) => ({
+        id: String(pen.id),
+        operator_name: String(pen.operatorName || ''),
+        reason: String(pen.reason || ''),
+        severity: String(pen.severity || 'Leve'),
+        date: String(pen.date || ''),
+        notes: String(pen.notes || ''),
+        raw_data: pen
+      }));
+      const ok = await upsertChunks('operator_penalties', rows);
+      if (!ok) return false;
+    }
+    if (Array.isArray(data.trainingRecords) && data.trainingRecords.length > 0) {
+      const rows = data.trainingRecords.map((rec) => ({
+        id: String(rec.id),
+        operator_name: String(rec.operator || ''),
+        module_id: String(rec.moduleId || ''),
+        status: String(rec.status || 'Pendente'),
+        score: Number(rec.score) || 0,
+        instructor: String(rec.instructor || ''),
+        participants: Array.isArray(rec.participants) ? rec.participants : [],
+        raw_data: rec,
+        updated_at: rec.updatedAt || new Date().toISOString()
+      }));
+      const ok = await upsertChunks('training_records', rows);
+      if (!ok) return false;
+    }
+    if (Array.isArray(data.operatorTrainingSheets) && data.operatorTrainingSheets.length > 0) {
+      const rows = data.operatorTrainingSheets.map((sheet) => ({
+        id: String(sheet.id),
+        operator_name: String(sheet.operatorName || ''),
+        sector: String(sheet.sector || 'Extrusão'),
+        machine: String(sheet.machine || ''),
+        modules: Array.isArray(sheet.modules) ? sheet.modules : [],
+        last_updated: String(sheet.lastUpdated || ''),
+        raw_data: sheet,
+        updated_at: sheet.updatedAt || new Date().toISOString()
+      }));
+      const ok = await upsertChunks('operator_training_sheets', rows);
+      if (!ok) return false;
+    }
+    if (Array.isArray(data.shifts) && data.shifts.length > 0) {
+      const rows = data.shifts.map((s) => ({
+        id: String(s.id),
+        date: String(s.date || s.name || ''),
+        shift: String(s.shift || s.name || ''),
+        sector: String(s.sector || 'Extrusão'),
+        operator: String(s.operator || ''),
+        machine: String(s.machine || ''),
+        net_weight: Number(s.netWeight) || 0,
+        scrap: Number(s.scrap) || 0,
+        raw_data: s,
+        updated_at: s.updatedAt || new Date().toISOString()
+      }));
+      const ok = await upsertChunks('shifts', rows);
+      if (!ok) return false;
+    }
+    if (Array.isArray(data.customSectors) && data.customSectors.length > 0) {
+      const rows = data.customSectors.map((sector) => ({
+        id: String(sector.id),
+        name: String(sector.name || ''),
+        machines: Array.isArray(sector.machines) ? sector.machines : [],
+        roles: Array.isArray(sector.roles) ? sector.roles : [],
+        raw_data: sector
+      }));
+      const ok = await upsertChunks('custom_sectors', rows);
+      if (!ok) return false;
+    }
+    if (Array.isArray(data.companyNotices) && data.companyNotices.length > 0) {
+      for (const notice of data.companyNotices) {
+        const ok = await saveCompanyNoticeToSupabase(notice);
+        if (!ok) return false;
       }
     }
-    await mergeSettingsInSupabase('global', {
+
+    const settingsPayload: Record<string, any> = {
       operators: data.operators,
       availableRoles: data.roles,
       goals: data.goals,
       lastSynced: new Date().toISOString()
-    });
-    return true;
+    };
+    if (data.ribbonGoals) settingsPayload.ribbonGoals = data.ribbonGoals;
+    if (data.eremaGoals) settingsPayload.eremaGoals = data.eremaGoals;
+    if (data.extrusionWasteLimits) settingsPayload.extrusionWasteLimits = data.extrusionWasteLimits;
+    if (data.extrusionWasteLimit !== undefined) settingsPayload.extrusionWasteLimit = data.extrusionWasteLimit;
+
+    const settingsOk = await mergeSettingsInSupabase('global', settingsPayload);
+    return settingsOk;
   } catch (err: any) {
     console.warn('[Supabase] Erro ao semear dados iniciais:', err?.message);
     return false;

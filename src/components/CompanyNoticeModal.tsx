@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { X, Plus, Trash2, Edit2, Image as ImageIcon, Upload, Camera, ShieldAlert, Users, AlertCircle, Check, Sparkles } from 'lucide-react';
 import { CompanyNotice } from '../types';
+import { compressBase64ImageForStorage } from '../lib/supabase';
 
 interface CompanyNoticeModalProps {
   isOpen: boolean;
@@ -118,9 +119,10 @@ export const CompanyNoticeModal: React.FC<CompanyNoticeModalProps> = ({
     }
 
     const reader = new FileReader();
-    reader.onload = (event) => {
+    reader.onload = async (event) => {
       const base64 = event.target?.result as string;
-      setFormData((prev) => ({ ...prev, imageUrl: base64 }));
+      const compressed = await compressBase64ImageForStorage(base64, 800, 600, 0.58);
+      setFormData((prev) => ({ ...prev, imageUrl: compressed }));
     };
     reader.readAsDataURL(file);
   };

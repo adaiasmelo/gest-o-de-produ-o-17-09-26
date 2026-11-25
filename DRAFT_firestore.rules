@@ -1,0 +1,731 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default-Deny Catch-All)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // PHASE 3: REUSABLE HARDENED PRIMITIVES
+    // =========================================================================
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwner(ownerUid) {
+      return isVerifiedUser() && ownerUid == request.auth.uid;
+    }
+
+    function isStr(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isOptStr(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptNum(data, field) {
+      return !(field in data) || (data[field] is number);
+    }
+
+    function isOptBool(data, field) {
+      return !(field in data) || (data[field] is bool);
+    }
+
+    function isOptMap(data, field) {
+      return !(field in data) || (data[field] is map);
+    }
+
+    function isOptBoundedList(data, field, maxItems) {
+      return !(field in data) || (data[field] is list && data[field].size() <= maxItems);
+    }
+
+    function isValidBaseEnvelope(data, docId) {
+      return isValidId(docId)
+        && data.id == docId
+        && data.ownerUid is string
+        && data.ownerUid == request.auth.uid
+        && isStr(data.updated_at, 64)
+        && data.serverUpdatedAt == request.time;
+    }
+
+    function isOwnerUnchanged() {
+      return incoming().ownerUid == existing().ownerUid
+        && incoming().id == existing().id;
+    }
+
+    // =========================================================================
+    // ENTITY VALIDATION BLUEPRINTS (PILLAR 2: ANTI-UPDATE-GAP)
+    // =========================================================================
+
+    function isValidProductionEntry(data, docId) {
+      return isValidBaseEnvelope(data, docId)
+        && data.keys().hasAll([
+          'id', 'ownerUid', 'updated_at', 'serverUpdatedAt',
+          'date', 'machine', 'shift', 'operator', 'net_weight', 'raw_data'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'updated_at', 'serverUpdatedAt',
+          'date', 'machine', 'shift', 'operator', 'assistant', 'product',
+          'thickness', 'width', 'net_weight', 'gross_weight', 'rolls_count',
+          'scrap_process', 'scrap_mechanical', 'scrap_purge', 'scrap_trim', 'total_scrap',
+          'scrap_reasons', 'stops', 'notes', 'speed', 'rpm',
+          'melt_pressure', 'melt_temperature', 'is_no_work_day', 'is_maintenance_entry',
+          'user_id', 'raw_data'
+        ])
+        && isStr(data.date, 32)
+        && isStr(data.machine, 80)
+        && isStr(data.shift, 64)
+        && isStr(data.operator, 120)
+        && data.net_weight is number
+        && data.raw_data is map
+        && isOptStr(data, 'assistant', 120)
+        && isOptStr(data, 'product', 160)
+        && isOptNum(data, 'thickness')
+        && isOptNum(data, 'width')
+        && isOptNum(data, 'gross_weight')
+        && isOptNum(data, 'rolls_count')
+        && isOptNum(data, 'scrap_process')
+        && isOptNum(data, 'scrap_mechanical')
+        && isOptNum(data, 'scrap_purge')
+        && isOptNum(data, 'scrap_trim')
+        && isOptNum(data, 'total_scrap')
+        && isOptBoundedList(data, 'scrap_reasons', 100)
+        && isOptBoundedList(data, 'stops', 100)
+        && isOptStr(data, 'notes', 4000)
+        && isOptNum(data, 'speed')
+        && isOptNum(data, 'rpm')
+        && isOptNum(data, 'melt_pressure')
+        && isOptNum(data, 'melt_temperature')
+        && isOptBool(data, 'is_no_work_day')
+        && isOptBool(data, 'is_maintenance_entry')
+        && isOptStr(data, 'user_id', 128);
+    }
+
+    function isValidRibbonEntry(data, docId) {
+      return isValidBaseEnvelope(data, docId)
+        && data.keys().hasAll(['id', 'ownerUid', 'updated_at', 'serverUpdatedAt', 'date', 'raw_data'])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'updated_at', 'serverUpdatedAt',
+          'date', 'shift', 'machine', 'operator', 'net_weight', 'scrap', 'stops', 'raw_data'
+        ])
+        && isStr(data.date, 32)
+        && data.raw_data is map
+        && isOptStr(data, 'shift', 64)
+        && isOptStr(data, 'machine', 80)
+        && isOptStr(data, 'operator', 120)
+        && isOptNum(data, 'net_weight')
+        && isOptNum(data, 'scrap')
+        && isOptBoundedList(data, 'stops', 100);
+    }
+
+    function isValidEmployee(data, docId) {
+      return isValidBaseEnvelope(data, docId)
+        && data.keys().hasAll(['id', 'ownerUid', 'updated_at', 'serverUpdatedAt', 'name', 'raw_data'])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'updated_at', 'serverUpdatedAt',
+          'name', 'role', 'sector', 'machine', 'shift', 'status', 'collaborator_id', 'raw_data'
+        ])
+        && isStr(data.name, 160)
+        && data.raw_data is map
+        && isOptStr(data, 'role', 120)
+        && isOptStr(data, 'sector', 120)
+        && isOptStr(data, 'machine', 120)
+        && isOptStr(data, 'shift', 80)
+        && isOptStr(data, 'status', 64)
+        && isOptStr(data, 'collaborator_id', 128);
+    }
+
+    function isValidCollaborator(data, docId) {
+      return isValidBaseEnvelope(data, docId)
+        && data.keys().hasAll(['id', 'ownerUid', 'updated_at', 'serverUpdatedAt', 'name', 'raw_data'])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'updated_at', 'serverUpdatedAt',
+          'name', 'registration', 'role', 'sector', 'shift', 'machine',
+          'status', 'is_silenced', 'silence_reason', 'raw_data'
+        ])
+        && isStr(data.name, 160)
+        && data.raw_data is map
+        && isOptStr(data, 'registration', 64)
+        && isOptStr(data, 'role', 120)
+        && isOptStr(data, 'sector', 120)
+        && isOptStr(data, 'shift', 80)
+        && isOptStr(data, 'machine', 120)
+        && isOptStr(data, 'status', 64)
+        && isOptBool(data, 'is_silenced')
+        && isOptStr(data, 'silence_reason', 500);
+    }
+
+    function isValidShift(data, docId) {
+      return isValidBaseEnvelope(data, docId)
+        && data.keys().hasAll(['id', 'ownerUid', 'updated_at', 'serverUpdatedAt', 'raw_data'])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'updated_at', 'serverUpdatedAt',
+          'date', 'shift', 'sector', 'operator', 'machine', 'net_weight', 'scrap', 'raw_data'
+        ])
+        && data.raw_data is map
+        && isOptStr(data, 'date', 64)
+        && isOptStr(data, 'shift', 80)
+        && isOptStr(data, 'sector', 120)
+        && isOptStr(data, 'operator', 120)
+        && isOptStr(data, 'machine', 120)
+        && isOptNum(data, 'net_weight')
+        && isOptNum(data, 'scrap');
+    }
+
+    function isValidVacation(data, docId) {
+      return isValidBaseEnvelope(data, docId)
+        && data.keys().hasAll(['id', 'ownerUid', 'updated_at', 'serverUpdatedAt', 'raw_data'])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'updated_at', 'serverUpdatedAt',
+          'employee_id', 'employee_name', 'start_date', 'end_date', 'status', 'raw_data'
+        ])
+        && data.raw_data is map
+        && isOptStr(data, 'employee_id', 128)
+        && isOptStr(data, 'employee_name', 160)
+        && isOptStr(data, 'start_date', 32)
+        && isOptStr(data, 'end_date', 32)
+        && isOptStr(data, 'status', 64);
+    }
+
+    function isValidPersonnelLog(data, docId) {
+      return isValidBaseEnvelope(data, docId)
+        && data.keys().hasAll(['id', 'ownerUid', 'updated_at', 'serverUpdatedAt', 'date', 'raw_data'])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'updated_at', 'serverUpdatedAt',
+          'date', 'shift', 'sector', 'notes', 'entries', 'raw_data'
+        ])
+        && isStr(data.date, 64)
+        && data.raw_data is map
+        && isOptStr(data, 'shift', 80)
+        && isOptStr(data, 'sector', 120)
+        && isOptStr(data, 'notes', 4000)
+        && isOptBoundedList(data, 'entries', 200);
+    }
+
+    function isValidSettings(data, docId) {
+      return isValidBaseEnvelope(data, docId)
+        && data.keys().hasAll(['id', 'key', 'ownerUid', 'updated_at', 'serverUpdatedAt', 'data'])
+        && data.keys().hasOnly(['id', 'key', 'ownerUid', 'updated_at', 'serverUpdatedAt', 'data'])
+        && isStr(data.key, 128)
+        && data.data is map;
+    }
+
+    function isValidSystemUser(data, docId) {
+      return isValidBaseEnvelope(data, docId)
+        && data.keys().hasAll(['id', 'ownerUid', 'updated_at', 'serverUpdatedAt', 'name', 'role'])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'updated_at', 'serverUpdatedAt',
+          'email', 'name', 'role', 'permissions', 'is_active', 'raw_data'
+        ])
+        && isStr(data.name, 160)
+        && isStr(data.role, 80)
+        && isOptStr(data, 'email', 200)
+        && isOptMap(data, 'permissions')
+        && isOptBool(data, 'is_active')
+        && isOptMap(data, 'raw_data');
+    }
+
+    function isValidMaintenanceRequest(data, docId) {
+      return isValidBaseEnvelope(data, docId)
+        && data.keys().hasAll(['id', 'ownerUid', 'updated_at', 'serverUpdatedAt', 'machine', 'status', 'raw_data'])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'updated_at', 'serverUpdatedAt',
+          'machine', 'description', 'priority', 'status', 'requester', 'created_at', 'raw_data'
+        ])
+        && isStr(data.machine, 160)
+        && isStr(data.status, 64)
+        && data.raw_data is map
+        && isOptStr(data, 'description', 4000)
+        && isOptStr(data, 'priority', 64)
+        && isOptStr(data, 'requester', 160)
+        && isOptStr(data, 'created_at', 64);
+    }
+
+    function isValidCompanyNotice(data, docId) {
+      return isValidBaseEnvelope(data, docId)
+        && data.keys().hasAll(['id', 'ownerUid', 'updated_at', 'serverUpdatedAt', 'title', 'raw_data'])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'updated_at', 'serverUpdatedAt',
+          'title', 'content', 'author', 'priority', 'date', 'is_active', 'raw_data'
+        ])
+        && isStr(data.title, 300)
+        && data.raw_data is map
+        && isOptStr(data, 'content', 8000)
+        && isOptStr(data, 'author', 160)
+        && isOptStr(data, 'priority', 64)
+        && isOptStr(data, 'date', 64)
+        && isOptBool(data, 'is_active');
+    }
+
+    function isValidOperatorPenalty(data, docId) {
+      return isValidBaseEnvelope(data, docId)
+        && data.keys().hasAll(['id', 'ownerUid', 'updated_at', 'serverUpdatedAt', 'raw_data'])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'updated_at', 'serverUpdatedAt',
+          'operator_name', 'reason', 'severity', 'date', 'notes', 'raw_data'
+        ])
+        && data.raw_data is map
+        && isOptStr(data, 'operator_name', 160)
+        && isOptStr(data, 'reason', 2000)
+        && isOptStr(data, 'severity', 64)
+        && isOptStr(data, 'date', 64)
+        && isOptStr(data, 'notes', 4000);
+    }
+
+    function isValidStockEntry(data, docId) {
+      return isValidBaseEnvelope(data, docId)
+        && data.keys().hasAll(['id', 'ownerUid', 'updated_at', 'serverUpdatedAt', 'raw_data'])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'updated_at', 'serverUpdatedAt',
+          'material', 'quantity', 'unit', 'date', 'user_id', 'raw_data'
+        ])
+        && data.raw_data is map
+        && isOptStr(data, 'material', 160)
+        && isOptNum(data, 'quantity')
+        && isOptStr(data, 'unit', 32)
+        && isOptStr(data, 'date', 64)
+        && isOptStr(data, 'user_id', 128);
+    }
+
+    function isValidTrainingRecord(data, docId) {
+      return isValidBaseEnvelope(data, docId)
+        && data.keys().hasAll(['id', 'ownerUid', 'updated_at', 'serverUpdatedAt', 'raw_data'])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'updated_at', 'serverUpdatedAt',
+          'operator_name', 'module_id', 'status', 'score', 'instructor', 'participants', 'raw_data'
+        ])
+        && data.raw_data is map
+        && isOptStr(data, 'operator_name', 160)
+        && isOptStr(data, 'module_id', 128)
+        && isOptStr(data, 'status', 64)
+        && isOptNum(data, 'score')
+        && isOptStr(data, 'instructor', 160)
+        && isOptBoundedList(data, 'participants', 300);
+    }
+
+    function isValidOperatorTrainingSheet(data, docId) {
+      return isValidBaseEnvelope(data, docId)
+        && data.keys().hasAll(['id', 'ownerUid', 'updated_at', 'serverUpdatedAt', 'raw_data'])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'updated_at', 'serverUpdatedAt',
+          'operator_name', 'sector', 'machine', 'modules', 'last_updated', 'raw_data'
+        ])
+        && data.raw_data is map
+        && isOptStr(data, 'operator_name', 160)
+        && isOptStr(data, 'sector', 120)
+        && isOptStr(data, 'machine', 120)
+        && isOptBoundedList(data, 'modules', 200)
+        && isOptStr(data, 'last_updated', 64);
+    }
+
+    function isValidCustomSector(data, docId) {
+      return isValidBaseEnvelope(data, docId)
+        && data.keys().hasAll(['id', 'ownerUid', 'updated_at', 'serverUpdatedAt', 'name', 'raw_data'])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'updated_at', 'serverUpdatedAt',
+          'name', 'machines', 'roles', 'raw_data'
+        ])
+        && isStr(data.name, 160)
+        && data.raw_data is map
+        && isOptBoundedList(data, 'machines', 100)
+        && isOptBoundedList(data, 'roles', 100);
+    }
+
+    function isValidLunchSchedule(data, docId) {
+      return isValidBaseEnvelope(data, docId)
+        && data.keys().hasAll(['id', 'ownerUid', 'updated_at', 'serverUpdatedAt', 'raw_data'])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'updated_at', 'serverUpdatedAt',
+          'date', 'shift', 'sector', 'schedule', 'raw_data'
+        ])
+        && data.raw_data is map
+        && isOptStr(data, 'date', 64)
+        && isOptStr(data, 'shift', 80)
+        && isOptStr(data, 'sector', 120)
+        && isOptBoundedList(data, 'schedule', 100);
+    }
+
+    function isValidOvertimeEntry(data, docId) {
+      return isValidBaseEnvelope(data, docId)
+        && data.keys().hasAll(['id', 'ownerUid', 'updated_at', 'serverUpdatedAt', 'raw_data'])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'updated_at', 'serverUpdatedAt',
+          'date', 'collaborator_name', 'hours', 'reason', 'sector', 'shift', 'raw_data'
+        ])
+        && data.raw_data is map
+        && isOptStr(data, 'date', 64)
+        && isOptStr(data, 'collaborator_name', 160)
+        && isOptNum(data, 'hours')
+        && isOptStr(data, 'reason', 1000)
+        && isOptStr(data, 'sector', 120)
+        && isOptStr(data, 'shift', 80);
+    }
+
+    function isValidOvertimeRequest(data, docId) {
+      return isValidBaseEnvelope(data, docId)
+        && data.keys().hasAll(['id', 'ownerUid', 'updated_at', 'serverUpdatedAt', 'raw_data'])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'updated_at', 'serverUpdatedAt',
+          'date', 'requested_by', 'status', 'details', 'raw_data'
+        ])
+        && data.raw_data is map
+        && isOptStr(data, 'date', 64)
+        && isOptStr(data, 'requested_by', 160)
+        && isOptStr(data, 'status', 64)
+        && isOptMap(data, 'details');
+    }
+
+    function isValidReasonItem(data, docId) {
+      return isValidBaseEnvelope(data, docId)
+        && data.keys().hasAll(['id', 'ownerUid', 'updated_at', 'serverUpdatedAt', 'category', 'reason'])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'updated_at', 'serverUpdatedAt',
+          'category', 'reason', 'sector', 'created_at', 'raw_data'
+        ])
+        && isStr(data.category, 80)
+        && isStr(data.reason, 500)
+        && isOptStr(data, 'sector', 120)
+        && isOptStr(data, 'created_at', 64)
+        && isOptMap(data, 'raw_data');
+    }
+
+    function isValidAuditTrail(data, docId) {
+      return isValidBaseEnvelope(data, docId)
+        && data.keys().hasAll([
+          'id', 'ownerUid', 'updated_at', 'serverUpdatedAt', 'action', 'module', 'timestamp'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'updated_at', 'serverUpdatedAt',
+          'action', 'module', 'target_title', 'target_id', 'user_name',
+          'user_id', 'user_role', 'timestamp', 'old_state', 'new_state', 'raw_data'
+        ])
+        && isStr(data.action, 64)
+        && isStr(data.module, 120)
+        && isStr(data.timestamp, 64)
+        && isOptStr(data, 'target_title', 300)
+        && isOptStr(data, 'target_id', 128)
+        && isOptStr(data, 'user_name', 160)
+        && isOptStr(data, 'user_id', 128)
+        && isOptStr(data, 'user_role', 80)
+        && (!('old_state' in data) || data.old_state == null || data.old_state is map)
+        && (!('new_state' in data) || data.new_state == null || data.new_state is map)
+        && isOptMap(data, 'raw_data');
+    }
+
+    // =========================================================================
+    // PHASE 4: COLLECTION RULES (ALL 21 COLLECTIONS + TRUSTED ADMINS)
+    // =========================================================================
+
+    match /admins/{adminUid} {
+      allow get: if isVerifiedUser() && isValidId(adminUid) && request.auth.uid == adminUid;
+      allow list, create, update, delete: if false;
+    }
+
+    match /production_entries/{docId} {
+      allow get: if isVerifiedUser() && isValidId(docId) && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidProductionEntry(incoming(), docId);
+      allow update: if isVerifiedUser() && isValidProductionEntry(incoming(), docId) && isOwnerUnchanged() && (
+        isAdmin() ||
+        (isOwner(existing().ownerUid) && incoming().diff(existing()).affectedKeys().hasOnly([
+          'date', 'machine', 'shift', 'operator', 'assistant', 'product',
+          'thickness', 'width', 'net_weight', 'gross_weight', 'rolls_count',
+          'scrap_process', 'scrap_mechanical', 'scrap_purge', 'scrap_trim', 'total_scrap',
+          'scrap_reasons', 'stops', 'notes', 'speed', 'rpm',
+          'melt_pressure', 'melt_temperature', 'is_no_work_day', 'is_maintenance_entry',
+          'user_id', 'updated_at', 'serverUpdatedAt', 'raw_data'
+        ]))
+      );
+      allow delete: if isVerifiedUser() && isValidId(docId) && (isOwner(existing().ownerUid) || isAdmin());
+    }
+
+    match /ribbon_cutting_entries/{docId} {
+      allow get: if isVerifiedUser() && isValidId(docId) && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidRibbonEntry(incoming(), docId);
+      allow update: if isVerifiedUser() && isValidRibbonEntry(incoming(), docId) && isOwnerUnchanged() && (
+        isAdmin() ||
+        (isOwner(existing().ownerUid) && incoming().diff(existing()).affectedKeys().hasOnly([
+          'date', 'shift', 'machine', 'operator', 'net_weight', 'scrap', 'stops', 'updated_at', 'serverUpdatedAt', 'raw_data'
+        ]))
+      );
+      allow delete: if isVerifiedUser() && isValidId(docId) && (isOwner(existing().ownerUid) || isAdmin());
+    }
+
+    match /employees/{docId} {
+      allow get: if isVerifiedUser() && isValidId(docId) && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidEmployee(incoming(), docId);
+      allow update: if isVerifiedUser() && isValidEmployee(incoming(), docId) && isOwnerUnchanged() && (
+        isAdmin() ||
+        (isOwner(existing().ownerUid) && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'role', 'sector', 'machine', 'shift', 'status', 'collaborator_id', 'updated_at', 'serverUpdatedAt', 'raw_data'
+        ]))
+      );
+      allow delete: if isVerifiedUser() && isValidId(docId) && (isOwner(existing().ownerUid) || isAdmin());
+    }
+
+    match /collaborators/{docId} {
+      allow get: if isVerifiedUser() && isValidId(docId) && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidCollaborator(incoming(), docId);
+      allow update: if isVerifiedUser() && isValidCollaborator(incoming(), docId) && isOwnerUnchanged() && (
+        isAdmin() ||
+        (isOwner(existing().ownerUid) && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'registration', 'role', 'sector', 'shift', 'machine',
+          'status', 'is_silenced', 'silence_reason', 'updated_at', 'serverUpdatedAt', 'raw_data'
+        ]))
+      );
+      allow delete: if isVerifiedUser() && isValidId(docId) && (isOwner(existing().ownerUid) || isAdmin());
+    }
+
+    match /shifts/{docId} {
+      allow get: if isVerifiedUser() && isValidId(docId) && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidShift(incoming(), docId);
+      allow update: if isVerifiedUser() && isValidShift(incoming(), docId) && isOwnerUnchanged() && (
+        isAdmin() ||
+        (isOwner(existing().ownerUid) && incoming().diff(existing()).affectedKeys().hasOnly([
+          'date', 'shift', 'sector', 'operator', 'machine', 'net_weight', 'scrap', 'updated_at', 'serverUpdatedAt', 'raw_data'
+        ]))
+      );
+      allow delete: if isVerifiedUser() && isValidId(docId) && (isOwner(existing().ownerUid) || isAdmin());
+    }
+
+    match /vacations/{docId} {
+      allow get: if isVerifiedUser() && isValidId(docId) && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidVacation(incoming(), docId);
+      allow update: if isVerifiedUser() && isValidVacation(incoming(), docId) && isOwnerUnchanged() && (
+        isAdmin() ||
+        (isOwner(existing().ownerUid) && incoming().diff(existing()).affectedKeys().hasOnly([
+          'employee_id', 'employee_name', 'start_date', 'end_date', 'status', 'updated_at', 'serverUpdatedAt', 'raw_data'
+        ]))
+      );
+      allow delete: if isVerifiedUser() && isValidId(docId) && (isOwner(existing().ownerUid) || isAdmin());
+    }
+
+    match /personnel_logs/{docId} {
+      allow get: if isVerifiedUser() && isValidId(docId) && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidPersonnelLog(incoming(), docId);
+      allow update: if isVerifiedUser() && isValidPersonnelLog(incoming(), docId) && isOwnerUnchanged() && (
+        isAdmin() ||
+        (isOwner(existing().ownerUid) && incoming().diff(existing()).affectedKeys().hasOnly([
+          'date', 'shift', 'sector', 'notes', 'entries', 'updated_at', 'serverUpdatedAt', 'raw_data'
+        ]))
+      );
+      allow delete: if isVerifiedUser() && isValidId(docId) && (isOwner(existing().ownerUid) || isAdmin());
+    }
+
+    match /settings/{docId} {
+      allow get: if isVerifiedUser() && isValidId(docId) && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidSettings(incoming(), docId);
+      allow update: if isVerifiedUser() && isValidSettings(incoming(), docId) && isOwnerUnchanged() && (
+        isAdmin() ||
+        (isOwner(existing().ownerUid) && incoming().diff(existing()).affectedKeys().hasOnly([
+          'key', 'data', 'updated_at', 'serverUpdatedAt'
+        ]))
+      );
+      allow delete: if isVerifiedUser() && isValidId(docId) && (isOwner(existing().ownerUid) || isAdmin());
+    }
+
+    match /system_users/{docId} {
+      allow get: if isVerifiedUser() && isValidId(docId) && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidSystemUser(incoming(), docId);
+      allow update: if isVerifiedUser() && isValidSystemUser(incoming(), docId) && isOwnerUnchanged() && (
+        isAdmin() ||
+        (isOwner(existing().ownerUid) && incoming().diff(existing()).affectedKeys().hasOnly([
+          'email', 'name', 'role', 'permissions', 'is_active', 'updated_at', 'serverUpdatedAt', 'raw_data'
+        ]))
+      );
+      allow delete: if isVerifiedUser() && isValidId(docId) && (isOwner(existing().ownerUid) || isAdmin());
+    }
+
+    match /maintenance_requests/{docId} {
+      allow get: if isVerifiedUser() && isValidId(docId) && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidMaintenanceRequest(incoming(), docId);
+      allow update: if isVerifiedUser() && isValidMaintenanceRequest(incoming(), docId) && isOwnerUnchanged() && (
+        isAdmin() ||
+        (isOwner(existing().ownerUid)
+          && !(existing().status in ['Concluído', 'Cancelado'])
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'machine', 'description', 'priority', 'status', 'requester', 'created_at', 'updated_at', 'serverUpdatedAt', 'raw_data'
+          ]))
+      );
+      allow delete: if isVerifiedUser() && isValidId(docId) && (isOwner(existing().ownerUid) || isAdmin());
+    }
+
+    match /company_notices/{docId} {
+      allow get: if isVerifiedUser() && isValidId(docId) && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidCompanyNotice(incoming(), docId);
+      allow update: if isVerifiedUser() && isValidCompanyNotice(incoming(), docId) && isOwnerUnchanged() && (
+        isAdmin() ||
+        (isOwner(existing().ownerUid) && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'content', 'author', 'priority', 'date', 'is_active', 'updated_at', 'serverUpdatedAt', 'raw_data'
+        ]))
+      );
+      allow delete: if isVerifiedUser() && isValidId(docId) && (isOwner(existing().ownerUid) || isAdmin());
+    }
+
+    match /operator_penalties/{docId} {
+      allow get: if isVerifiedUser() && isValidId(docId) && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidOperatorPenalty(incoming(), docId);
+      allow update: if isVerifiedUser() && isValidOperatorPenalty(incoming(), docId) && isOwnerUnchanged() && (
+        isAdmin() ||
+        (isOwner(existing().ownerUid) && incoming().diff(existing()).affectedKeys().hasOnly([
+          'operator_name', 'reason', 'severity', 'date', 'notes', 'updated_at', 'serverUpdatedAt', 'raw_data'
+        ]))
+      );
+      allow delete: if isVerifiedUser() && isValidId(docId) && (isOwner(existing().ownerUid) || isAdmin());
+    }
+
+    match /stock_entries/{docId} {
+      allow get: if isVerifiedUser() && isValidId(docId) && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidStockEntry(incoming(), docId);
+      allow update: if isVerifiedUser() && isValidStockEntry(incoming(), docId) && isOwnerUnchanged() && (
+        isAdmin() ||
+        (isOwner(existing().ownerUid) && incoming().diff(existing()).affectedKeys().hasOnly([
+          'material', 'quantity', 'unit', 'date', 'user_id', 'updated_at', 'serverUpdatedAt', 'raw_data'
+        ]))
+      );
+      allow delete: if isVerifiedUser() && isValidId(docId) && (isOwner(existing().ownerUid) || isAdmin());
+    }
+
+    match /training_records/{docId} {
+      allow get: if isVerifiedUser() && isValidId(docId) && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidTrainingRecord(incoming(), docId);
+      allow update: if isVerifiedUser() && isValidTrainingRecord(incoming(), docId) && isOwnerUnchanged() && (
+        isAdmin() ||
+        (isOwner(existing().ownerUid) && incoming().diff(existing()).affectedKeys().hasOnly([
+          'operator_name', 'module_id', 'status', 'score', 'instructor', 'participants', 'updated_at', 'serverUpdatedAt', 'raw_data'
+        ]))
+      );
+      allow delete: if isVerifiedUser() && isValidId(docId) && (isOwner(existing().ownerUid) || isAdmin());
+    }
+
+    match /operator_training_sheets/{docId} {
+      allow get: if isVerifiedUser() && isValidId(docId) && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidOperatorTrainingSheet(incoming(), docId);
+      allow update: if isVerifiedUser() && isValidOperatorTrainingSheet(incoming(), docId) && isOwnerUnchanged() && (
+        isAdmin() ||
+        (isOwner(existing().ownerUid) && incoming().diff(existing()).affectedKeys().hasOnly([
+          'operator_name', 'sector', 'machine', 'modules', 'last_updated', 'updated_at', 'serverUpdatedAt', 'raw_data'
+        ]))
+      );
+      allow delete: if isVerifiedUser() && isValidId(docId) && (isOwner(existing().ownerUid) || isAdmin());
+    }
+
+    match /custom_sectors/{docId} {
+      allow get: if isVerifiedUser() && isValidId(docId) && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidCustomSector(incoming(), docId);
+      allow update: if isVerifiedUser() && isValidCustomSector(incoming(), docId) && isOwnerUnchanged() && (
+        isAdmin() ||
+        (isOwner(existing().ownerUid) && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'machines', 'roles', 'updated_at', 'serverUpdatedAt', 'raw_data'
+        ]))
+      );
+      allow delete: if isVerifiedUser() && isValidId(docId) && (isOwner(existing().ownerUid) || isAdmin());
+    }
+
+    match /lunch_schedules/{docId} {
+      allow get: if isVerifiedUser() && isValidId(docId) && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidLunchSchedule(incoming(), docId);
+      allow update: if isVerifiedUser() && isValidLunchSchedule(incoming(), docId) && isOwnerUnchanged() && (
+        isAdmin() ||
+        (isOwner(existing().ownerUid) && incoming().diff(existing()).affectedKeys().hasOnly([
+          'date', 'shift', 'sector', 'schedule', 'updated_at', 'serverUpdatedAt', 'raw_data'
+        ]))
+      );
+      allow delete: if isVerifiedUser() && isValidId(docId) && (isOwner(existing().ownerUid) || isAdmin());
+    }
+
+    match /overtime_entries/{docId} {
+      allow get: if isVerifiedUser() && isValidId(docId) && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidOvertimeEntry(incoming(), docId);
+      allow update: if isVerifiedUser() && isValidOvertimeEntry(incoming(), docId) && isOwnerUnchanged() && (
+        isAdmin() ||
+        (isOwner(existing().ownerUid) && incoming().diff(existing()).affectedKeys().hasOnly([
+          'date', 'collaborator_name', 'hours', 'reason', 'sector', 'shift', 'updated_at', 'serverUpdatedAt', 'raw_data'
+        ]))
+      );
+      allow delete: if isVerifiedUser() && isValidId(docId) && (isOwner(existing().ownerUid) || isAdmin());
+    }
+
+    match /overtime_requests/{docId} {
+      allow get: if isVerifiedUser() && isValidId(docId) && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidOvertimeRequest(incoming(), docId);
+      allow update: if isVerifiedUser() && isValidOvertimeRequest(incoming(), docId) && isOwnerUnchanged() && (
+        isAdmin() ||
+        (isOwner(existing().ownerUid)
+          && !(existing().status in ['Aprovado', 'Reprovado'])
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'date', 'requested_by', 'status', 'details', 'updated_at', 'serverUpdatedAt', 'raw_data'
+          ]))
+      );
+      allow delete: if isVerifiedUser() && isValidId(docId) && (isOwner(existing().ownerUid) || isAdmin());
+    }
+
+    match /reasons_library/{docId} {
+      allow get: if isVerifiedUser() && isValidId(docId) && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidReasonItem(incoming(), docId);
+      allow update: if isVerifiedUser() && isValidReasonItem(incoming(), docId) && isOwnerUnchanged() && (
+        isAdmin() ||
+        (isOwner(existing().ownerUid) && incoming().diff(existing()).affectedKeys().hasOnly([
+          'category', 'reason', 'sector', 'created_at', 'updated_at', 'serverUpdatedAt', 'raw_data'
+        ]))
+      );
+      allow delete: if isVerifiedUser() && isValidId(docId) && (isOwner(existing().ownerUid) || isAdmin());
+    }
+
+    match /audit_trail/{docId} {
+      allow get: if isVerifiedUser() && isValidId(docId) && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() && resource.data.ownerUid == request.auth.uid;
+      allow create: if isVerifiedUser() && isValidAuditTrail(incoming(), docId);
+      allow update, delete: if isAdmin() && isValidId(docId);
+    }
+  }
+}

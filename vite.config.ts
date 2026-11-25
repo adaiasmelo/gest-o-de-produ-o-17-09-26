@@ -116,7 +116,10 @@ export default defineConfig({
             handler: 'NetworkOnly',
           },
           {
-            urlPattern: ({ url }) => url.hostname.includes('supabase.co'),
+            urlPattern: ({ url }) =>
+              url.hostname.includes('supabase.co') ||
+              url.hostname.includes('firestore.googleapis.com') ||
+              url.hostname.includes('firebase'),
             handler: 'NetworkOnly',
           },
           {
@@ -141,7 +144,27 @@ export default defineConfig({
     dedupe: ['react', 'react-dom'],
   },
   optimizeDeps: {
-    include: ['react', 'react-dom', 'motion/react', 'recharts', 'lucide-react'],
+    holdUntilCrawlEnd: true,
+    include: [
+      'react',
+      'react-dom',
+      'react-dom/client',
+      'react/jsx-runtime',
+      'react/jsx-dev-runtime',
+      'firebase/app',
+      'firebase/auth',
+      'firebase/firestore',
+      '@supabase/supabase-js',
+      'motion/react',
+      'recharts',
+      'lucide-react',
+      'jspdf',
+      'jspdf-autotable',
+      'html2canvas',
+      'xlsx',
+      'canvas-confetti',
+      'react-quill-new',
+    ],
   },
   build: {
     chunkSizeWarningLimit: 1200,

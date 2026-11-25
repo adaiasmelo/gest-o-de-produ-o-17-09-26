@@ -13,8 +13,7 @@ import { Employee, RibbonCuttingEntry } from '../types';
 import {
   fetchCollectionSmartFromSupabase,
   saveKvCollectionToSupabase,
-  deleteCollectionItemSmartFromSupabase,
-  subscribeSupabaseTableChanges
+  deleteCollectionItemSmartFromSupabase
 } from '../lib/supabase';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -166,6 +165,44 @@ const formatPercent = (val: number | null | undefined) => {
   return `${num.toFixed(2).replace('.', ',')}%`;
 };
 
+const normalizePersonName = (name?: string | null): string => {
+  if (!name) return '';
+  return String(name)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+};
+
+const normalizeRegistration = (reg?: string | null): string => {
+  if (!reg) return '';
+  const cleaned = String(reg).trim().toUpperCase().replace(/^0+(?=\d)/, '');
+  if (!cleaned || ['-', '—', 'N/A', 'S/M', 'SEM MATRICULA', '0'].includes(cleaned)) return '';
+  return cleaned;
+};
+
+const isPlaceholderEmployeeName = (normalizedName: string): boolean => {
+  if (!normalizedName) return true;
+  return (
+    normalizedName.includes('vaga disponivel') ||
+    normalizedName.includes('em contratacao') ||
+    normalizedName.includes('vaga aberta') ||
+    normalizedName.includes('vaga excluida') ||
+    normalizedName.includes('sem operador') ||
+    normalizedName === '-' ||
+    normalizedName === '---'
+  );
+};
+
+interface ConsolidatedEmployee extends Employee {
+  mergedIds: string[];
+  mergedRegistrations: string[];
+  mergedNames: string[];
+  mergedMachines: string[];
+  mergedShifts: string[];
+}
+
 export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
   employees = [],
   productionData = [],
@@ -291,28 +328,9 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
     };
 
     loadBonusData();
-    const unsub = subscribeSupabaseTableChanges('bonus_manager_rt', ['settings'], (_tbl, payload) => {
-      const changedId = payload?.new?.id || payload?.old?.id;
-      if (changedId === 'kv_bonus_incidents') {
-        if (Array.isArray(payload?.new?.data?.items)) {
-          setIncidents(payload.new.data.items);
-          try { localStorage.setItem('manupackaging_bonus_incidents', JSON.stringify(payload.new.data.items)); } catch {}
-        } else {
-          loadBonusData();
-        }
-      } else if (changedId === 'kv_machine_goal_configs') {
-        if (Array.isArray(payload?.new?.data?.items)) {
-          setMachineGoals(payload.new.data.items);
-          try { localStorage.setItem('manupackaging_bonus_machine_goals', JSON.stringify(payload.new.data.items)); } catch {}
-        } else {
-          loadBonusData();
-        }
-      }
-    });
 
     return () => {
       mounted = false;
-      if (unsub) unsub();
     };
   }, []);
 
@@ -483,7 +501,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
     return map;
   }, [processedDataFiltered, selectedCycle]);
 
-  // Operator Consistency database
+  // Operator Consistency database (grouped by accent/case/whitespace-normalized operator name)
   const operatorMetrics = useMemo(() => {
     const acc: Record<string, Record<string, {
       operator: string;
@@ -495,17 +513,24 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
       borra: number;
       logsCount: number;
     }>> = {};
+    const displayNames: Record<string, string> = {};
 
     processedDataFiltered.forEach(e => {
       if (!e.operator || (e.machine || '').toLowerCase().includes('erema')) return;
       const m = e.date.substring(0, 7);
       if (m !== selectedCycle) return;
-      if (!acc[e.operator]) {
-        acc[e.operator] = {};
+      const cleanName = String(e.operator).replace(/\s+/g, ' ').trim();
+      const opKey = normalizePersonName(cleanName);
+      if (!opKey) return;
+      if (!displayNames[opKey]) {
+        displayNames[opKey] = cleanName;
       }
-      if (!acc[e.operator][m]) {
-        acc[e.operator][m] = {
-          operator: e.operator,
+      if (!acc[opKey]) {
+        acc[opKey] = {};
+      }
+      if (!acc[opKey][m]) {
+        acc[opKey][m] = {
+          operator: displayNames[opKey],
           month: m,
           netProd: 0,
           waste: 0,
@@ -516,7 +541,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
         };
       }
 
-      acc[e.operator][m].netProd += (e.netWeight || 0);
+      acc[opKey][m].netProd += (e.netWeight || 0);
       const entryDate = e.date || '';
       const isFromNov2026 = entryDate >= '2026-11-01';
 
@@ -542,16 +567,16 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
       const entryEcoB = entryDiscountEcoBP; // apenas ECOBP de produção sujeito a desconto
       const entryBorra = Number(e.borraTotal) || 0;
       
-      acc[e.operator][m].waste += (evaluatedEntryEcoA + entryEcoB + entryBorra);
-      acc[e.operator][m].ecoA += evaluatedEntryEcoA;
-      acc[e.operator][m].ecoB += entryEcoB;
-      acc[e.operator][m].borra += entryBorra;
-      acc[e.operator][m].logsCount += 1;
+      acc[opKey][m].waste += (evaluatedEntryEcoA + entryEcoB + entryBorra);
+      acc[opKey][m].ecoA += evaluatedEntryEcoA;
+      acc[opKey][m].ecoB += entryEcoB;
+      acc[opKey][m].borra += entryBorra;
+      acc[opKey][m].logsCount += 1;
     });
 
     const list: any[] = [];
-    Object.keys(acc).forEach(op => {
-      const monthRecords = acc[op];
+    Object.keys(acc).forEach(opKey => {
+      const monthRecords = acc[opKey];
       const sortedMonths = Object.keys(monthRecords).sort();
       
       let totalProd = 0;
@@ -594,7 +619,8 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
       const volatility = count > 0 ? Math.sqrt(sumDiffSq / count) : 0;
 
       list.push({
-        operator: op,
+        operator: displayNames[opKey],
+        operatorKey: opKey,
         history,
         totalProd,
         totalWaste,
@@ -633,8 +659,8 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
       return { level: 1, roleName: 'Operador 1', bonusRef: metaMensalBonus };
     }
     const listEmps = employees || [];
-    const targetName = String(opName).trim().toLowerCase();
-    const emp = listEmps.find(e => e && e.name && String(e.name).trim().toLowerCase() === targetName);
+    const targetName = normalizePersonName(opName);
+    const emp = listEmps.find(e => e && e.name && normalizePersonName(e.name) === targetName);
     if (!emp) {
       return { level: 1, roleName: 'Operador 1', bonusRef: metaMensalBonus };
     }
@@ -651,14 +677,17 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
     return { level, roleName: roleDisplay, bonusRef: metaMensalBonus };
   };
 
-  // Helper to match an employee with their operator metrics strictly
-  const findOperatorPerformance = (empName?: string, reg?: string) => {
+  // Helper to match an employee with their operator metrics strictly (accent/case/whitespace insensitive)
+  const findOperatorPerformance = (empName?: string, reg?: string, extraNames?: string[]) => {
     if (!empName) return null;
-    const normEmp = empName.trim().toLowerCase();
+    const candidateNames = new Set(
+      [empName, ...(extraNames || [])].map(normalizePersonName).filter(Boolean)
+    );
+    if (candidateNames.size === 0) return null;
 
     const found = operatorMetrics.find(o => {
-      const normOp = o.operator.trim().toLowerCase();
-      return normOp === normEmp;
+      const normOp = o.operatorKey || normalizePersonName(o.operator);
+      return candidateNames.has(normOp);
     });
 
     if (!found) return null;
@@ -696,9 +725,158 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
     return machineGoals.filter(g => g.cyclePeriod === selectedCycle);
   }, [machineGoals, selectedCycle]);
 
-  // Active production employees
-  const activeEmployees = useMemo(() => {
-    return employees.filter(e => e.status === 'Ativo');
+  // Active production employees (deduplicated across registration, collaboratorId, and accent-insensitive name)
+  const activeEmployees = useMemo<ConsolidatedEmployee[]>(() => {
+    const scoreEmployee = (e: Employee): number => {
+      let score = 0;
+      if (normalizeRegistration(e.registration)) score += 10;
+      if (e.collaboratorId && String(e.collaboratorId).trim()) score += 5;
+      if (e.machine && e.machine.trim() && e.machine.trim() !== '-' && e.machine.trim() !== '—') score += 4;
+      if (e.shift && e.shift.trim() && e.shift.trim() !== '-' && e.shift.trim() !== '—') score += 4;
+      if (e.sector && e.sector.trim()) score += 3;
+      if (e.role && e.role.trim()) score += 2;
+      return score;
+    };
+
+    const validCandidates = (employees || [])
+      .filter(e => {
+        if (!e || e.status !== 'Ativo' || e.isSilenced) return false;
+        const normName = normalizePersonName(e.name);
+        if (isPlaceholderEmployeeName(normName)) return false;
+        return true;
+      })
+      .sort((a, b) => {
+        const scoreDiff = scoreEmployee(b) - scoreEmployee(a);
+        if (scoreDiff !== 0) return scoreDiff;
+        return String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''));
+      });
+
+    type Group = {
+      primary: Employee;
+      regKeys: Set<string>;
+      collabKeys: Set<string>;
+      nameKeys: Set<string>;
+      mergedIds: Set<string>;
+      mergedRegistrations: Set<string>;
+      mergedNames: Set<string>;
+      mergedMachines: Set<string>;
+      mergedShifts: Set<string>;
+    };
+
+    const groups: Group[] = [];
+
+    const mergeRecordIntoGroup = (target: Group, emp: Employee) => {
+      if (emp.id) target.mergedIds.add(emp.id);
+      const regKey = normalizeRegistration(emp.registration);
+      if (regKey) {
+        target.regKeys.add(regKey);
+        target.mergedRegistrations.add(String(emp.registration).trim());
+      }
+      const collabKey = String(emp.collaboratorId || '').trim().toLowerCase();
+      if (collabKey) target.collabKeys.add(collabKey);
+
+      const cleanName = String(emp.name || '').replace(/\s+/g, ' ').trim();
+      const nameKey = normalizePersonName(cleanName);
+      if (nameKey) {
+        target.nameKeys.add(nameKey);
+        target.mergedNames.add(cleanName);
+      }
+
+      if (emp.machine && emp.machine.trim() && emp.machine.trim() !== '-' && emp.machine.trim() !== '—') {
+        target.mergedMachines.add(emp.machine.trim());
+      }
+      if (emp.shift && emp.shift.trim() && emp.shift.trim() !== '-' && emp.shift.trim() !== '—') {
+        target.mergedShifts.add(emp.shift.trim());
+      }
+
+      // Fill missing fields on primary without overwriting complete values
+      if (!normalizeRegistration(target.primary.registration) && regKey) {
+        target.primary = { ...target.primary, registration: String(emp.registration).trim() };
+      }
+      if (!target.primary.collaboratorId && emp.collaboratorId) {
+        target.primary = { ...target.primary, collaboratorId: emp.collaboratorId };
+      }
+      if ((!target.primary.machine || target.primary.machine === '—') && emp.machine) {
+        target.primary = { ...target.primary, machine: emp.machine };
+      }
+      if ((!target.primary.shift || target.primary.shift === '—') && emp.shift) {
+        target.primary = { ...target.primary, shift: emp.shift };
+      }
+      if (!target.primary.sector && emp.sector) {
+        target.primary = { ...target.primary, sector: emp.sector };
+      }
+      if (!target.primary.role && emp.role) {
+        target.primary = { ...target.primary, role: emp.role };
+      }
+    };
+
+    for (const emp of validCandidates) {
+      const regKey = normalizeRegistration(emp.registration);
+      const collabKey = String(emp.collaboratorId || '').trim().toLowerCase();
+      const nameKey = normalizePersonName(emp.name);
+
+      const matchingIndices: number[] = [];
+      for (let i = 0; i < groups.length; i++) {
+        const g = groups[i];
+        const matches =
+          (emp.id && g.mergedIds.has(emp.id)) ||
+          (regKey && g.regKeys.has(regKey)) ||
+          (collabKey && g.collabKeys.has(collabKey)) ||
+          (nameKey && g.nameKeys.has(nameKey));
+        if (matches) matchingIndices.push(i);
+      }
+
+      if (matchingIndices.length === 0) {
+        const cleanPrimary: Employee = {
+          ...emp,
+          name: String(emp.name || '').replace(/\s+/g, ' ').trim(),
+          registration: String(emp.registration || '').trim()
+        };
+        const newGroup: Group = {
+          primary: cleanPrimary,
+          regKeys: new Set(),
+          collabKeys: new Set(),
+          nameKeys: new Set(),
+          mergedIds: new Set(),
+          mergedRegistrations: new Set(),
+          mergedNames: new Set(),
+          mergedMachines: new Set(),
+          mergedShifts: new Set()
+        };
+        mergeRecordIntoGroup(newGroup, cleanPrimary);
+        groups.push(newGroup);
+      } else {
+        const baseGroup = groups[matchingIndices[0]];
+        mergeRecordIntoGroup(baseGroup, emp);
+
+        // Merge any additional transitively-matched groups into baseGroup (from back to front)
+        for (let m = matchingIndices.length - 1; m >= 1; m--) {
+          const otherIdx = matchingIndices[m];
+          const otherGroup = groups[otherIdx];
+          otherGroup.regKeys.forEach(k => baseGroup.regKeys.add(k));
+          otherGroup.collabKeys.forEach(k => baseGroup.collabKeys.add(k));
+          otherGroup.nameKeys.forEach(k => baseGroup.nameKeys.add(k));
+          otherGroup.mergedIds.forEach(k => baseGroup.mergedIds.add(k));
+          otherGroup.mergedRegistrations.forEach(k => baseGroup.mergedRegistrations.add(k));
+          otherGroup.mergedNames.forEach(k => baseGroup.mergedNames.add(k));
+          otherGroup.mergedMachines.forEach(k => baseGroup.mergedMachines.add(k));
+          otherGroup.mergedShifts.forEach(k => baseGroup.mergedShifts.add(k));
+          mergeRecordIntoGroup(baseGroup, otherGroup.primary);
+          groups.splice(otherIdx, 1);
+        }
+      }
+    }
+
+    return groups
+      .map(g => ({
+        ...g.primary,
+        mergedIds: Array.from(g.mergedIds),
+        mergedRegistrations: Array.from(g.mergedRegistrations),
+        mergedNames: Array.from(g.mergedNames),
+        mergedMachines: Array.from(g.mergedMachines),
+        mergedShifts: Array.from(g.mergedShifts)
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' }));
   }, [employees]);
 
   // Format currency
@@ -709,38 +887,50 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
 
   // Calculation per employee with Performance Deductions Interlinked
   const payrollData = useMemo(() => {
+    const normalizeShiftCategory = (shiftVal?: string) => {
+      const sRaw = (shiftVal || '').toUpperCase();
+      if (sRaw.includes('NOTURNO') || sRaw.includes('NOITE') || sRaw === 'N1' || sRaw === 'N2') return 'Noturno';
+      if (sRaw.includes('DIURNO') || sRaw.includes('DIA') || sRaw === 'D1' || sRaw === 'D2') return 'Diurno';
+      if (sRaw.includes('COMERCIAL')) return 'Comercial';
+      return shiftVal || '';
+    };
+
     return activeEmployees.map(emp => {
       const baseAmount = getBaseBonus(emp.role);
 
-      // Find operator metric from historical performance
-      const perf = findOperatorPerformance(emp.name, emp.registration);
+      // Find operator metric from historical performance (matches any merged name variant)
+      const perf = findOperatorPerformance(emp.name, emp.registration, emp.mergedNames);
 
-      // Direct personal incidents
-      const personalIncidents = cycleIncidents.filter(
-        i => i.employeeId === emp.id || 
-             (i.registration && i.registration === emp.registration) ||
-             (i.employeeName && emp.name && i.employeeName.toLowerCase().trim() === emp.name.toLowerCase().trim())
-      );
+      const empIdsSet = new Set(emp.mergedIds);
+      const empRegSet = new Set(emp.mergedRegistrations.map(normalizeRegistration).filter(Boolean));
+      const empNameSet = new Set(emp.mergedNames.map(normalizePersonName).filter(Boolean));
+      const empMachinesSet = new Set(emp.mergedMachines.length > 0 ? emp.mergedMachines : (emp.machine ? [emp.machine] : []));
+      const empShiftsList = emp.mergedShifts.length > 0 ? emp.mergedShifts : (emp.shift ? [emp.shift] : []);
+      const empShiftNormsSet = new Set(empShiftsList.map(normalizeShiftCategory).filter(Boolean));
+
+      // Direct personal incidents (matched across all merged IDs, registrations, and normalized names)
+      const personalIncidents = cycleIncidents.filter(i => {
+        if (i.employeeId && empIdsSet.has(i.employeeId)) return true;
+        const incReg = normalizeRegistration(i.registration);
+        if (incReg && empRegSet.has(incReg)) return true;
+        const incName = normalizePersonName(i.employeeName);
+        if (incName && empNameSet.has(incName)) return true;
+        return false;
+      });
 
       // Machine goal incidents / penalties affecting this employee's sector/machine/shift
       const machineIncidents = cycleIncidents.filter(i => {
         if (i.type !== 'meta_maquina_nao_atingida') return false;
-        const matchesMachine = !i.targetMachine || i.targetMachine === emp.machine;
-        const matchesShift = !i.targetShift || i.targetShift === 'Todos' || i.targetShift === emp.shift;
+        const matchesMachine = !i.targetMachine || empMachinesSet.has(i.targetMachine);
+        const matchesShift = !i.targetShift || i.targetShift === 'Todos' || empShiftsList.includes(i.targetShift) || empShiftNormsSet.has(i.targetShift);
         return matchesMachine && matchesShift;
       });
 
       // Check machine goals config for the cycle
       const unfulfilledGoals = cycleMachineGoals.filter(g => {
         if (g.goalMet) return false;
-        const matchesMachine = !g.machine || g.machine === emp.machine;
-        const sRaw = (emp.shift || '').toUpperCase();
-        let empNormShift = emp.shift || '';
-        if (sRaw.includes('NOTURNO') || sRaw.includes('NOITE') || sRaw === 'N1' || sRaw === 'N2') empNormShift = 'Noturno';
-        else if (sRaw.includes('DIURNO') || sRaw.includes('DIA') || sRaw === 'D1' || sRaw === 'D2') empNormShift = 'Diurno';
-        else if (sRaw.includes('COMERCIAL')) empNormShift = 'Comercial';
-
-        const matchesShift = g.shift === 'Todos' || g.shift === emp.shift || g.shift === empNormShift;
+        const matchesMachine = !g.machine || empMachinesSet.has(g.machine);
+        const matchesShift = g.shift === 'Todos' || empShiftsList.includes(g.shift) || empShiftNormsSet.has(g.shift);
         return matchesMachine && matchesShift;
       });
 
@@ -865,14 +1055,15 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
 
   // Filtered payroll rows
   const filteredPayroll = useMemo(() => {
+    const normSearch = normalizePersonName(searchFilter);
     return payrollData.filter(item => {
       const emp = item.employee;
-      const matchesSearch = !searchFilter || 
-        emp.name.toLowerCase().includes(searchFilter.toLowerCase()) ||
-        emp.registration.toLowerCase().includes(searchFilter.toLowerCase()) ||
-        emp.role.toLowerCase().includes(searchFilter.toLowerCase());
+      const matchesSearch = !normSearch || 
+        normalizePersonName(emp.name).includes(normSearch) ||
+        normalizePersonName(emp.registration).includes(normSearch) ||
+        normalizePersonName(emp.role).includes(normSearch);
       const matchesSector = sectorFilter === 'all' || emp.sector === sectorFilter;
-      const matchesShift = shiftFilter === 'all' || emp.shift === shiftFilter;
+      const matchesShift = shiftFilter === 'all' || emp.shift === shiftFilter || emp.mergedShifts.includes(shiftFilter);
       const matchesStatus = statusFilter === 'all' || item.status === statusFilter;
       return matchesSearch && matchesSector && matchesShift && matchesStatus;
     });
@@ -944,7 +1135,12 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
       setTargetShift(inc.targetShift || inc.shift || 'Todos');
     } else {
       setFormMode('individual');
-      setTargetEmployeeId(inc.employeeId || '');
+      const matchedActive = activeEmployees.find(e =>
+        (inc.employeeId && (e.id === inc.employeeId || e.mergedIds.includes(inc.employeeId))) ||
+        (normalizeRegistration(inc.registration) && e.mergedRegistrations.some(r => normalizeRegistration(r) === normalizeRegistration(inc.registration))) ||
+        (normalizePersonName(inc.employeeName) && e.mergedNames.some(n => normalizePersonName(n) === normalizePersonName(inc.employeeName)))
+      );
+      setTargetEmployeeId(matchedActive?.id || inc.employeeId || '');
       setTargetMachine(inc.machine || 'Cast 1');
       setTargetShift(inc.shift || 'Todos');
     }
@@ -967,7 +1163,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
     }
 
     if (formMode === 'individual') {
-      const emp = activeEmployees.find(e => e.id === targetEmployeeId) || employees.find(e => e.id === targetEmployeeId);
+      const emp = activeEmployees.find(e => e.id === targetEmployeeId || e.mergedIds.includes(targetEmployeeId)) || employees.find(e => e.id === targetEmployeeId);
       if (!emp && !editingIncident) {
         alert('Selecione um colaborador válido.');
         return;
@@ -1757,7 +1953,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
           <BiAnalyticsView 
             productionData={productionData}
             goals={goals}
-            employees={employees}
+            employees={activeEmployees}
             standaloneSection="operators"
             dashboardMonth={selectedCycle}
             targetMonth={selectedCycle}

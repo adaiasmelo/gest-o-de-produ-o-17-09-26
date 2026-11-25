@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import { 
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, 
-  Tooltip as RechartsTooltip, Legend, PieChart, Pie, Cell, ComposedChart, Area, Line
+  Tooltip as RechartsTooltip, Legend, PieChart, Pie, Cell, ComposedChart, Area, Line, ReferenceLine
 } from 'recharts';
 import { ProductionEntry, RibbonCuttingEntry } from '../types';
 
@@ -69,6 +69,8 @@ export const DowntimeAnalyticsModal: React.FC<DowntimeAnalyticsModalProps> = ({
   
   // Drilldown Modal State for inspecting specific reason launches
   const [drilldownReason, setDrilldownReason] = useState<AggregatedReason | null>(null);
+  // Pareto metric toggle: frequency (default) vs downtime minutes
+  const [paretoMetric, setParetoMetric] = useState<'count' | 'minutes'>('count');
 
   // 1. Flatten all stoppage entries into a uniform list of occurrences
   const rawOccurrences = useMemo(() => {
@@ -429,6 +431,79 @@ export const DowntimeAnalyticsModal: React.FC<DowntimeAnalyticsModalProps> = ({
     }));
   }, [aggregatedReasons]);
 
+  // Chart Data: Pareto of Stoppage Reasons (Frequency or Total Minutes + Cumulative %)
+  const { paretoChartData, paretoInsight } = useMemo(() => {
+    const sorted = [...aggregatedReasons].sort((a, b) =>
+      paretoMetric === 'count'
+        ? (b.count - a.count) || (b.totalMinutes - a.totalMinutes)
+        : (b.totalMinutes - a.totalMinutes) || (b.count - a.count)
+    );
+
+    const grandTotalMetric = sorted.reduce(
+      (acc, r) => acc + (paretoMetric === 'count' ? r.count : r.totalMinutes),
+      0
+    );
+    const grandTotalMinutes = sorted.reduce((acc, r) => acc + r.totalMinutes, 0);
+    const grandTotalCount = sorted.reduce((acc, r) => acc + r.count, 0);
+
+    let runningMetric = 0;
+    let vitalFewCount = 0;
+    let vitalFewMetricSum = 0;
+    let vitalFewMinutesSum = 0;
+    let vitalFewOccurrencesSum = 0;
+    let reached80 = false;
+
+    const allWithCum = sorted.map((r, index) => {
+      const value = paretoMetric === 'count' ? r.count : r.totalMinutes;
+      const prevCumPct = grandTotalMetric > 0 ? (runningMetric / grandTotalMetric) * 100 : 0;
+      runningMetric += value;
+      const cumPct = grandTotalMetric > 0 ? Math.min(100, (runningMetric / grandTotalMetric) * 100) : 0;
+      const sharePct = grandTotalMetric > 0 ? (value / grandTotalMetric) * 100 : 0;
+
+      const isVitalFew = !reached80 || index === 0;
+      if (isVitalFew) {
+        vitalFewCount += 1;
+        vitalFewMetricSum += value;
+        vitalFewMinutesSum += r.totalMinutes;
+        vitalFewOccurrencesSum += r.count;
+      }
+      if (cumPct >= 80 || prevCumPct >= 80) {
+        reached80 = true;
+      }
+
+      return {
+        rank: index + 1,
+        name: r.reason.length > 22 ? r.reason.substring(0, 20) + '…' : r.reason,
+        fullName: r.reason,
+        value,
+        ocorrencias: r.count,
+        minutos: r.totalMinutes,
+        mediaMin: r.avgMinutes,
+        categoria: r.category,
+        topMachine: r.topMachine,
+        sharePct: Number(sharePct.toFixed(1)),
+        cumPct: Number(cumPct.toFixed(1)),
+        pctOfTotalCount: Number(r.pctOfTotalCount.toFixed(1)),
+        pctOfTotalTime: Number(r.pctOfTotalTime.toFixed(1)),
+        isVitalFew,
+        sourceItem: r,
+      };
+    });
+
+    return {
+      paretoChartData: allWithCum.slice(0, 12),
+      paretoInsight: {
+        totalReasons: sorted.length,
+        vitalFewCount,
+        vitalFewSharePct: grandTotalMetric > 0 ? Number(((vitalFewMetricSum / grandTotalMetric) * 100).toFixed(1)) : 0,
+        vitalFewMinutes: vitalFewMinutesSum,
+        vitalFewTimePct: grandTotalMinutes > 0 ? Number(((vitalFewMinutesSum / grandTotalMinutes) * 100).toFixed(1)) : 0,
+        vitalFewOccurrences: vitalFewOccurrencesSum,
+        vitalFewCountPct: grandTotalCount > 0 ? Number(((vitalFewOccurrencesSum / grandTotalCount) * 100).toFixed(1)) : 0,
+      },
+    };
+  }, [aggregatedReasons, paretoMetric]);
+
   // Chart Data: Category Breakdown
   const chartCategoryBreakdown = useMemo(() => {
     const map = { 'Manutenção': 0, 'Processo': 0, 'Outros': 0 };
@@ -679,7 +754,237 @@ export const DowntimeAnalyticsModal: React.FC<DowntimeAnalyticsModalProps> = ({
 
           </div>
 
-          {/* 2. Charts Section */}
+          {/* 2. Pareto Chart — Frequency & Unavailability Prioritization */}
+          <div className="bg-slate-800/70 p-6 rounded-3xl border border-slate-700/80 space-y-5 shadow-lg">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-700/70 pb-4">
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <BarChart3 size={18} className="text-blue-400" />
+                  <h4 className="text-sm font-black text-white uppercase tracking-wider">
+                    Gráfico de Pareto — {paretoMetric === 'count' ? 'Frequência dos Motivos de Parada' : 'Tempo Inativo por Motivo de Parada'}
+                  </h4>
+                  <span className="bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[9px] font-black uppercase px-2 py-0.5 rounded-md tracking-wider">
+                    Regra 80/20
+                  </span>
+                </div>
+                <p className="text-[10px] text-slate-400 font-bold uppercase mt-1">
+                  {paretoMetric === 'count'
+                    ? 'Barras em ordem decrescente de ocorrências + curva de percentual acumulado. Clique em uma barra para auditar os lançamentos.'
+                    : 'Barras em ordem decrescente de minutos parados + curva de percentual acumulado. Clique em uma barra para auditar os lançamentos.'}
+                </p>
+              </div>
+
+              <div className="inline-flex items-center bg-slate-900/90 p-1 rounded-xl border border-slate-700/80 self-start lg:self-auto shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setParetoMetric('count')}
+                  className={`px-3.5 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all ${
+                    paretoMetric === 'count'
+                      ? 'bg-blue-600 text-white shadow-sm'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Frequência (Qtd)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setParetoMetric('minutes')}
+                  className={`px-3.5 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all ${
+                    paretoMetric === 'minutes'
+                      ? 'bg-amber-500 text-slate-950 shadow-sm'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Tempo Parado (min)
+                </button>
+              </div>
+            </div>
+
+            {paretoChartData.length > 0 ? (
+              <>
+                {/* 80/20 Executive Takeaway Strip */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <div className="bg-slate-900/75 border border-blue-500/25 rounded-2xl px-4 py-3 flex items-center justify-between gap-3">
+                    <div>
+                      <span className="text-[9px] font-black uppercase tracking-widest text-blue-400 block">Causas Críticas (Zona 80%)</span>
+                      <p className="text-xs font-extrabold text-slate-200 mt-0.5">
+                        <span className="text-white font-black text-base">{paretoInsight.vitalFewCount}</span> de {paretoInsight.totalReasons} motivos concentram{' '}
+                        <span className="text-blue-400 font-black">{paretoInsight.vitalFewSharePct}%</span>{' '}
+                        {paretoMetric === 'count' ? 'das ocorrências' : 'do tempo inativo'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="bg-slate-900/75 border border-amber-500/25 rounded-2xl px-4 py-3 flex items-center justify-between gap-3">
+                    <div>
+                      <span className="text-[9px] font-black uppercase tracking-widest text-amber-400 block">Indisponibilidade Associada</span>
+                      <p className="text-xs font-extrabold text-slate-200 mt-0.5">
+                        <span className="text-amber-400 font-black text-base">{formatMinutes(paretoInsight.vitalFewMinutes)}</span>{' '}
+                        <span className="text-slate-400">({paretoInsight.vitalFewTimePct}% do tempo total parado)</span>
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="bg-slate-900/75 border border-slate-700/80 rounded-2xl px-4 py-3 flex items-center gap-4 text-[10px] font-extrabold uppercase text-slate-300">
+                    <div className="flex items-center gap-1.5">
+                      <span className={`w-3 h-3 rounded-sm inline-block ${paretoMetric === 'count' ? 'bg-blue-500' : 'bg-amber-500'}`} />
+                      <span>Críticos (≤80%)</span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="w-3 h-3 rounded-sm inline-block bg-slate-600" />
+                      <span>Demais</span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="w-4 h-0.5 inline-block bg-orange-400" />
+                      <span>% Acumulado</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Composed Pareto Chart */}
+                <div className="w-full h-[350px]">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <ComposedChart
+                      data={paretoChartData}
+                      margin={{ top: 16, right: 20, left: 4, bottom: 56 }}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" stroke="#334155" vertical={false} />
+                      <XAxis
+                        dataKey="name"
+                        stroke="#94a3b8"
+                        interval={0}
+                        angle={-26}
+                        textAnchor="end"
+                        height={68}
+                        tick={{ fontSize: 10, fontWeight: 700, fill: '#cbd5e1' }}
+                      />
+                      <YAxis
+                        yAxisId="left"
+                        stroke="#94a3b8"
+                        tick={{ fontSize: 10, fontWeight: 700, fill: '#94a3b8' }}
+                        allowDecimals={false}
+                        unit={paretoMetric === 'count' ? 'x' : 'm'}
+                      />
+                      <YAxis
+                        yAxisId="right"
+                        orientation="right"
+                        domain={[0, 100]}
+                        ticks={[0, 20, 40, 60, 80, 100]}
+                        stroke="#fb923c"
+                        tick={{ fontSize: 10, fontWeight: 700, fill: '#fdba74' }}
+                        unit="%"
+                      />
+                      <ReferenceLine
+                        yAxisId="right"
+                        y={80}
+                        stroke="#f43f5e"
+                        strokeDasharray="6 4"
+                        strokeWidth={1.75}
+                        label={{
+                          value: 'Corte 80% Pareto',
+                          position: 'insideTopRight',
+                          fill: '#fda4af',
+                          fontSize: 10,
+                          fontWeight: 800,
+                        }}
+                      />
+                      <RechartsTooltip
+                        cursor={{ fill: 'rgba(148, 163, 184, 0.12)' }}
+                        content={({ active, payload }) => {
+                          if (!active || !payload || !payload.length) return null;
+                          const item = payload[0]?.payload;
+                          if (!item) return null;
+                          return (
+                            <div className="bg-slate-950/95 border border-slate-700 rounded-2xl p-3.5 shadow-2xl max-w-xs space-y-2 text-xs">
+                              <div className="flex items-start justify-between gap-2 border-b border-slate-800 pb-2">
+                                <p className="font-black text-white leading-snug">
+                                  #{item.rank} {item.fullName}
+                                </p>
+                                <span
+                                  className="px-2 py-0.5 rounded text-[9px] font-black uppercase shrink-0"
+                                  style={{
+                                    backgroundColor: `${CATEGORY_COLORS[item.categoria as keyof typeof CATEGORY_COLORS] || '#64748b'}28`,
+                                    color: CATEGORY_COLORS[item.categoria as keyof typeof CATEGORY_COLORS] || '#cbd5e1',
+                                  }}
+                                >
+                                  {item.categoria}
+                                </span>
+                              </div>
+                              <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-[11px]">
+                                <span className="text-slate-400 font-bold">Frequência:</span>
+                                <span className="text-blue-400 font-black text-right">
+                                  {item.ocorrencias}x ({item.pctOfTotalCount}%)
+                                </span>
+                                <span className="text-slate-400 font-bold">Tempo Inativo:</span>
+                                <span className="text-amber-400 font-black text-right">
+                                  {formatMinutes(item.minutos)} ({item.pctOfTotalTime}%)
+                                </span>
+                                <span className="text-slate-400 font-bold">% Acumulado:</span>
+                                <span className="text-orange-400 font-black text-right">{item.cumPct}%</span>
+                                <span className="text-slate-400 font-bold">Média / Parada:</span>
+                                <span className="text-slate-200 font-bold text-right">{item.mediaMin} min</span>
+                                <span className="text-slate-400 font-bold">Máq. Principal:</span>
+                                <span className="text-slate-200 font-bold text-right">{item.topMachine}</span>
+                              </div>
+                              <p className="text-[9px] font-extrabold uppercase tracking-wider text-blue-400/90 pt-1 border-t border-slate-800">
+                                Clique na barra para ver lançamentos individuais
+                              </p>
+                            </div>
+                          );
+                        }}
+                      />
+                      <Bar
+                        yAxisId="left"
+                        dataKey="value"
+                        name={paretoMetric === 'count' ? 'Frequência (ocorrências)' : 'Tempo Parado (min)'}
+                        radius={[6, 6, 0, 0]}
+                        maxBarSize={42}
+                        className="cursor-pointer"
+                        onClick={(barData: any) => {
+                          if (barData?.sourceItem) {
+                            setDrilldownReason(barData.sourceItem);
+                          }
+                        }}
+                      >
+                        {paretoChartData.map((entry, idx) => (
+                          <Cell
+                            key={`pareto-cell-${idx}`}
+                            fill={
+                              entry.isVitalFew
+                                ? paretoMetric === 'count'
+                                  ? idx === 0
+                                    ? '#2563eb'
+                                    : '#3b82f6'
+                                  : idx === 0
+                                    ? '#ea580c'
+                                    : '#f59e0b'
+                                : '#475569'
+                            }
+                          />
+                        ))}
+                      </Bar>
+                      <Line
+                        yAxisId="right"
+                        type="monotone"
+                        dataKey="cumPct"
+                        name="% Acumulado"
+                        stroke="#fb923c"
+                        strokeWidth={2.5}
+                        dot={{ r: 4, fill: '#fb923c', stroke: '#0f172a', strokeWidth: 1.5 }}
+                        activeDot={{ r: 6, fill: '#fdba74', stroke: '#0f172a', strokeWidth: 2 }}
+                      />
+                    </ComposedChart>
+                  </ResponsiveContainer>
+                </div>
+              </>
+            ) : (
+              <div className="h-56 flex items-center justify-center text-xs font-extrabold uppercase text-slate-400">
+                Nenhuma parada encontrada para gerar a curva de Pareto com os filtros atuais.
+              </div>
+            )}
+          </div>
+
+          {/* 3. Secondary Charts Section */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             
             {/* Chart 1: Ranking dos Motivos Mais Recorrentes (Frequência) */}

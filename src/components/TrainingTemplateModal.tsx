@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { X, Save, Image as ImageIcon, Type, Layout } from 'lucide-react';
 import { TrainingTemplate } from '../types';
+import { compressBase64ImageForStorage } from '../lib/supabase';
 
 interface TrainingTemplateModalProps {
   isOpen: boolean;
@@ -21,8 +22,9 @@ const TrainingTemplateModal: React.FC<TrainingTemplateModalProps> = ({
     const file = e.target.files?.[0];
     if (file) {
       const reader = new FileReader();
-      reader.onloadend = () => {
-        setFormData(prev => ({ ...prev, logoBase64: reader.result as string }));
+      reader.onloadend = async () => {
+        const compressed = await compressBase64ImageForStorage(reader.result as string, 400, 200, 0.65);
+        setFormData(prev => ({ ...prev, logoBase64: compressed }));
       };
       reader.readAsDataURL(file);
     }
