@@ -17,6 +17,7 @@ import {
   setDoc,
   deleteDoc,
   writeBatch,
+  onSnapshot,
   Firestore
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -296,17 +297,52 @@ function normalizeFirestoreDocToSupabaseRow(
       docData?.permissions && typeof docData.permissions === 'object'
         ? { ...docData.permissions }
         : {};
-    if (!existingPerms.__userMeta) {
-      existingPerms.__userMeta = {
-        registration:
+    const existingMeta =
+      existingPerms.__userMeta && typeof existingPerms.__userMeta === 'object'
+        ? { ...existingPerms.__userMeta }
+        : {};
+
+    const resolvedIsFirstAccess =
+      existingMeta.isFirstAccess !== undefined
+        ? !!existingMeta.isFirstAccess
+        : docData?.isFirstAccess !== undefined
+          ? !!docData.isFirstAccess
+          : false;
+
+    const metaPass =
+      existingMeta.password !== undefined && existingMeta.password !== null
+        ? String(existingMeta.password)
+        : '';
+    const topPass =
+      docData?.password !== undefined && docData?.password !== null
+        ? String(docData.password)
+        : '';
+    const resolvedPassword = resolvedIsFirstAccess
+      ? ''
+      : metaPass.length > 0
+        ? metaPass
+        : topPass;
+
+    existingPerms.__userMeta = {
+      ...existingMeta,
+      registration: String(
+        existingMeta.registration ||
           docData?.registration ||
-          (docData?.email ? String(docData.email).replace(/@user\.local$/, '') : ''),
-        password: docData?.password || '',
-        isFirstAccess: docData?.isFirstAccess !== undefined ? !!docData.isFirstAccess : false,
-        biometricId: docData?.biometricId || null,
-        passwordChangedAt: docData?.passwordChangedAt || null,
-      };
-    }
+          (docData?.email ? String(docData.email).replace(/@user\.local$/, '') : '')
+      ).trim(),
+      password: resolvedPassword,
+      isFirstAccess: resolvedIsFirstAccess,
+      biometricId: existingMeta.biometricId ?? docData?.biometricId ?? null,
+      passwordChangedAt: existingMeta.passwordChangedAt ?? docData?.passwordChangedAt ?? null,
+      forceLogoutAt: existingMeta.forceLogoutAt ?? docData?.forceLogoutAt ?? null,
+      sessionVersion:
+        typeof existingMeta.sessionVersion === 'number'
+          ? existingMeta.sessionVersion
+          : typeof docData?.sessionVersion === 'number'
+            ? docData.sessionVersion
+            : 0,
+    };
+
     return {
       ...docData,
       id,
@@ -372,12 +408,21 @@ function buildFirestorePayloadFromSupabaseRow(
 
   if (supabaseTable === 'system_users') {
     const meta = row.permissions?.__userMeta || {};
+    const sessionVersion =
+      typeof meta.sessionVersion === 'number'
+        ? meta.sessionVersion
+        : typeof row.sessionVersion === 'number'
+          ? row.sessionVersion
+          : 0;
     return sanitizeForFirestore({
       ...row,
       id,
       registration: meta.registration || row.registration || '',
       password: meta.password ?? row.password ?? '',
       isFirstAccess: meta.isFirstAccess !== undefined ? !!meta.isFirstAccess : !!row.isFirstAccess,
+      passwordChangedAt: meta.passwordChangedAt ?? row.passwordChangedAt ?? null,
+      forceLogoutAt: meta.forceLogoutAt ?? row.forceLogoutAt ?? null,
+      sessionVersion,
       updated_at: row.updated_at || nowIso,
     });
   }
@@ -459,6 +504,37 @@ export async function fetchAllFromFirestore(supabaseTable: string): Promise<any[
   }
 
   return Array.from(mergedById.values());
+}
+
+/**
+ * Escuta em tempo real mudanças em `system_users` no Firestore (somente quando
+ * houver sessão Google/Firebase autenticada) para propagar alterações de senha,
+ * permissões e desconexão remota ("Deslogar de todos os aparelhos") em segundos.
+ */
+export function subscribeSystemUsersFromFirestore(
+  onUsers: (rows: Record<string, any>[]) => void
+): () => void {
+  if (!auth.currentUser) {
+    return () => {};
+  }
+  const colRef = collection(db, resolveFirestoreCollection('system_users'));
+  return onSnapshot(
+    colRef,
+    (snapshot) => {
+      firestorePermissionDenied = false;
+      const rows = snapshot.docs.map((docSnap) =>
+        normalizeFirestoreDocToSupabaseRow(
+          'system_users',
+          docSnap.id,
+          (docSnap.data() || {}) as Record<string, any>
+        )
+      );
+      onUsers(rows);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, 'system_users');
+    }
+  );
 }
 
 export async function fetchSettingsFromFirestore<T = any>(key: string): Promise<T | null> {

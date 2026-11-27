@@ -22,6 +22,8 @@ import { BonusRulesPresentationModal } from './BonusRulesPresentationModal';
 import { 
   parseStopsFromField, 
   evaluateCleaningStoppages, 
+  evaluateExtrusionStoppageAbatement,
+  evaluateEremaProductivityAndStops,
   isCleaningStoppageReason,
   calculateTapeLostM2,
   evaluateTapeProductivityAndLosses
@@ -455,12 +457,11 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
       map[key].totalLoss += evaluatedLoss;
 
       // Avaliação de Paradas:
-      // A ÚNICA parada que contabiliza para perda de meta é limpeza de máquina/matriz.
-      // O limite de 30 min NÃO é a soma; é 30 min por parada individual.
-      // Paradas de manutenção não contabilizam perda de meta.
+      // TODAS as paradas não-limpeza abatem o tempo da meta; apenas limpeza > 30 min por evento penaliza o bônus.
       const procStops = parseStopsFromField(e.processoMotivo, Number(e.processoMin) || 0);
       const outStops = parseStopsFromField(e.outrosMotivo, Number(e.outrosMin) || 0);
-      const allShiftStops = [...procStops, ...outStops];
+      const manStops = parseStopsFromField(e.manutencaoMotivo, Number(e.manutencaoMin) || 0);
+      const allShiftStops = [...procStops, ...outStops, ...manStops];
 
       allShiftStops.forEach(stop => {
         const minutes = stop.durationMinutes;
@@ -885,6 +886,72 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
     return num.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
   };
 
+  // Ocorrências automáticas por parada de limpeza acima de 30 minutos na Extrusão (Cast, a partir de 01/11/2026; não se aplica a Erema nem Corte de Fita)
+  const autoCleaningIncidents = useMemo(() => {
+    const generated: (BonusIncident & { isAutomatic?: boolean })[] = [];
+
+    processedDataFiltered.forEach((e: any) => {
+      if (!e || !e.date || e.date < '2026-11-01' || !e.date.startsWith(selectedCycle)) return;
+      if (e.isNoWorkDay || e.isStandaloneDowntime || e.isMaintenanceEntry) return;
+      const machLower = (e.machine || '').toLowerCase();
+      if (!e.machine || machLower.includes('erema') || machLower.includes('ghez') || machLower.includes('lintec') || machLower.includes('wutec') || machLower.includes('fita')) return;
+
+      const procStops = parseStopsFromField(e.processoMotivo, Number(e.processoMin) || 0);
+      const outStops = parseStopsFromField(e.outrosMotivo, Number(e.outrosMin) || 0);
+      const manStops = parseStopsFromField(e.manutencaoMotivo, Number(e.manutencaoMin) || 0);
+      const abatement = evaluateExtrusionStoppageAbatement([...procStops, ...outStops, ...manStops], 12);
+      if (!abatement.cleaningEval.hasCleaningOver30) return;
+
+      const opName = String(e.operator || '').replace(/\s+/g, ' ').trim();
+      const opNorm = normalizePersonName(opName);
+      const opReg = normalizeRegistration(e.operatorRegistration);
+
+      const matchedEmp = activeEmployees.find(emp =>
+        (opReg && emp.mergedRegistrations.some(r => normalizeRegistration(r) === opReg)) ||
+        (opNorm && emp.mergedNames.some(n => normalizePersonName(n) === opNorm))
+      );
+
+      if (!matchedEmp && !opName) return;
+
+      const alreadyLoggedManually = cycleIncidents.some(inc => {
+        if (inc.type !== 'limpeza_excessiva') return false;
+        const incNameMatch = inc.employeeId && matchedEmp?.mergedIds.includes(inc.employeeId)
+          || (inc.registration && opReg && normalizeRegistration(inc.registration) === opReg)
+          || (inc.employeeName && opNorm && normalizePersonName(inc.employeeName) === opNorm);
+        return Boolean(incNameMatch && inc.date === e.date);
+      });
+
+      if (alreadyLoggedManually) return;
+
+      const excessDetails = abatement.cleaningEval.cleaningStopsOver30
+        .map(s => `${s.durationMinutes}m (+${s.durationMinutes - 30}m exc.)`)
+        .join(', ');
+
+      generated.push({
+        id: `auto_clean_${e.id || `${e.date}_${matchedEmp?.id || opNorm}`}`,
+        employeeId: matchedEmp?.id,
+        employeeName: matchedEmp?.name || opName,
+        registration: matchedEmp?.registration || e.operatorRegistration || '',
+        sector: matchedEmp?.sector || 'Extrusão',
+        machine: e.machine || matchedEmp?.machine || 'Cast',
+        shift: e.shift || matchedEmp?.shift || '',
+        type: 'limpeza_excessiva',
+        date: e.date,
+        cyclePeriod: selectedCycle,
+        description: `Parada de limpeza acima de 30 min em ${e.machine || 'Extrusão'} (${excessDetails}). Tempo excedente não abate da meta e desconta do bônus.`,
+        documentNumber: 'AUTO-LIMPEZA',
+        documentDetails: `${abatement.cleaningEval.cleaningStopsOver30.length} parada(s) > 30 min`,
+        isJustified: false,
+        penaltyRatePercent: 20,
+        registeredBy: 'Automático (Regra Limpeza > 30m)',
+        isAutomatic: true,
+        createdAt: e.updatedAt || e.createdAt || new Date().toISOString()
+      });
+    });
+
+    return generated;
+  }, [processedDataFiltered, activeEmployees, cycleIncidents, selectedCycle]);
+
   // Calculation per employee with Performance Deductions Interlinked
   const payrollData = useMemo(() => {
     const normalizeShiftCategory = (shiftVal?: string) => {
@@ -908,15 +975,19 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
       const empShiftsList = emp.mergedShifts.length > 0 ? emp.mergedShifts : (emp.shift ? [emp.shift] : []);
       const empShiftNormsSet = new Set(empShiftsList.map(normalizeShiftCategory).filter(Boolean));
 
-      // Direct personal incidents (matched across all merged IDs, registrations, and normalized names)
-      const personalIncidents = cycleIncidents.filter(i => {
+      const matchesEmployeeIncident = (i: BonusIncident) => {
         if (i.employeeId && empIdsSet.has(i.employeeId)) return true;
         const incReg = normalizeRegistration(i.registration);
         if (incReg && empRegSet.has(incReg)) return true;
         const incName = normalizePersonName(i.employeeName);
         if (incName && empNameSet.has(incName)) return true;
         return false;
-      });
+      };
+
+      // Direct personal incidents (manual + automatic cleaning > 30 min deductions)
+      const manualPersonalIncidents = cycleIncidents.filter(matchesEmployeeIncident);
+      const empAutoCleaningIncidents = autoCleaningIncidents.filter(matchesEmployeeIncident);
+      const personalIncidents = [...manualPersonalIncidents, ...empAutoCleaningIncidents];
 
       // Machine goal incidents / penalties affecting this employee's sector/machine/shift
       const machineIncidents = cycleIncidents.filter(i => {
@@ -1018,7 +1089,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
         reasonsText: reasonsList.join(' • ') || 'Sem ocorrências (100% da meta)'
       };
     });
-  }, [activeEmployees, cycleIncidents, cycleMachineGoals, baseBonusValues, operatorMetrics, wasteRange, minWaste, metaMensalBonus]);
+  }, [activeEmployees, cycleIncidents, autoCleaningIncidents, cycleMachineGoals, baseBonusValues, operatorMetrics, wasteRange, minWaste, metaMensalBonus]);
 
   // Automatically generate incident records for operators with linear performance deductions
   const autoPerformanceIncidents = useMemo(() => {
@@ -1050,8 +1121,8 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
   }, [payrollData, selectedCycle]);
 
   const combinedIncidents = useMemo(() => {
-    return [...cycleIncidents, ...autoPerformanceIncidents];
-  }, [cycleIncidents, autoPerformanceIncidents]);
+    return [...cycleIncidents, ...autoCleaningIncidents, ...autoPerformanceIncidents];
+  }, [cycleIncidents, autoCleaningIncidents, autoPerformanceIncidents]);
 
   // Filtered payroll rows
   const filteredPayroll = useMemo(() => {
@@ -1377,39 +1448,40 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
       const ecoBM = Number(e.ecoBM) || 0;
 
       // Avaliação de Paradas:
-      // A ÚNICA parada que contabiliza para perda de meta é limpeza da máquina/matriz.
-      // O tempo de 30 min NÃO é a soma de todas as paradas; é 30 min por parada de máquina individual.
-      // Paradas de manutenção são expressamente isentas.
+      // - Extrusão Cast (>= 01/11/2026): todas as paradas não-limpeza abatem 100%; limpeza até 30 min abate e > 30 min desconta do bônus.
+      // - Erema e Corte de Fita (>= 01/11/2026): TODAS as paradas (Manutenção, Processo, Outros) abatem 100%, SEM regra de 30 min de limpeza.
       const procStops = parseStopsFromField(e.processoMotivo, Number(e.processoMin) || 0);
       const outStops = parseStopsFromField(e.outrosMotivo, Number(e.outrosMin) || 0);
       const manStops = parseStopsFromField(e.manutencaoMotivo, Number(e.manutencaoMin) || 0);
       const allStops = [...procStops, ...outStops, ...manStops];
-      const cleaningEval = evaluateCleaningStoppages(allStops);
-      const maintMins = manStops.reduce((sum, s) => sum + s.durationMinutes, 0);
+      const abatement = evaluateExtrusionStoppageAbatement(allStops, 12);
+      const cleaningEval = abatement.cleaningEval;
+
+      const totalRawStopsMins = (Number(e.manutencaoMin) || 0) + (Number(e.processoMin) || 0) + (Number(e.outrosMin) || 0);
 
       let stopsSummaryStr = '0 min';
-      if (cleaningEval.cleaningStops.length > 0) {
-        if (cleaningEval.hasCleaningOver30) {
-          const excessTxt = cleaningEval.cleaningStopsOver30.map(s => `${s.durationMinutes}m`).join(', ');
-          stopsSummaryStr = `Limp: ${excessTxt} (! >30m)`;
-        } else {
-          stopsSummaryStr = `Limp: ${cleaningEval.maxCleaningRecorded}m (≤30m OK)`;
+      if (isCast) {
+        const stopsParts: string[] = [];
+        if (cleaningEval.cleaningStops.length > 0) {
+          if (isFromNov2026 && cleaningEval.hasCleaningOver30) {
+            const excessTxt = cleaningEval.cleaningStopsOver30.map(s => `${s.durationMinutes}m`).join(', ');
+            stopsParts.push(`Limp: ${excessTxt} (>30m Desc. Bônus)`);
+          } else {
+            stopsParts.push(`Limp: ${cleaningEval.maxCleaningRecorded}m (≤30m OK)`);
+          }
         }
-      } else if (maintMins > 0) {
-        stopsSummaryStr = `Manut: ${maintMins}m (Isenta)`;
+        if (abatement.nonCleaningMinutes > 0) {
+          stopsParts.push(`Paradas: ${abatement.nonCleaningMinutes}m (Abat.)`);
+        }
+        stopsSummaryStr = stopsParts.length > 0 ? stopsParts.join(' | ') : '0 min';
       }
 
       if (isCast) {
         const kgH = Number(e.kgPerHour) || (machStr.includes('cast 2') || machStr.includes('k2') ? 850 : 1000);
         
-        // A partir de 01/11/2026: Horas efetivas disponíveis = 12h - (Manutenção + Limpezas autorizadas de até 30m)
-        let effectiveOperatingHours = 12;
-        let totalAbatedMins = 0;
-        if (isFromNov2026) {
-          const allowedCleaningMins = cleaningEval.cleaningStops.reduce((sum, s) => sum + Math.min(30, s.durationMinutes), 0);
-          totalAbatedMins = maintMins + allowedCleaningMins;
-          effectiveOperatingHours = Math.max(0, 12 - (totalAbatedMins / 60));
-        }
+        // A partir de 01/11/2026: Horas efetivas disponíveis = 12h - (Todas paradas não-limpeza + Limpezas autorizadas de até 30m)
+        const totalAbatedMins = isFromNov2026 ? abatement.totalAbatedMinutes : 0;
+        const effectiveOperatingHours = isFromNov2026 ? abatement.effectiveOperatingHours : 12;
 
         const effectiveTheoretical = kgH * effectiveOperatingHours;
         const tolPct = Number(e.lossTolerancePercent) > 0 ? Number(e.lossTolerancePercent) : 8.0;
@@ -1427,13 +1499,13 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
 
         const isNetMet = net >= targetNetKg;
         const isLossOk = evaluatedLosses <= maxAllowedLoss;
-        const isCleaningOk = !cleaningEval.hasCleaningOver30;
+        const isCleaningOk = !isFromNov2026 || !cleaningEval.hasCleaningOver30;
         const netPct = targetNetKg > 0 ? (net / targetNetKg) * 100 : 0;
 
         if (isNetMet && isLossOk && isCleaningOk) {
           statusGoal = `BATEU META ✅ (${netPct.toFixed(0)}%)`;
-        } else if (cleaningEval.hasCleaningOver30) {
-          statusGoal = `EXC. LIMPEZA ⚠️ (>30m)`;
+        } else if (isFromNov2026 && cleaningEval.hasCleaningOver30) {
+          statusGoal = `EXC. LIMPEZA ⚠️ (>30m / -Bônus)`;
         } else if (isNetMet && !isLossOk) {
           statusGoal = `EXC. PERDA ⚠️ (+${formatWeight(evaluatedLosses - maxAllowedLoss)})`;
         } else if (!isNetMet && isLossOk) {
@@ -1443,23 +1515,29 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
         }
       } else if (isFita) {
         const tapeEval = evaluateTapeProductivityAndLosses(e);
-        speedStr = `${tapeEval.targetDailyM2.toLocaleString('pt-BR')} m²/dia`;
+        speedStr = `${tapeEval.nominalBaseTargetM2.toLocaleString('pt-BR')} m²/dia`;
         toleranceStr = `Perdas: ${tapeEval.totalLossM2.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} m² (T1+T2+Lixo)`;
-        meta12hStr = `${tapeEval.targetDailyM2.toLocaleString('pt-BR')} m²`;
+        meta12hStr = tapeEval.totalStopsMin > 0 && tapeEval.deductedStoppageTargetM2 > 0
+          ? `${tapeEval.targetDailyM2.toLocaleString('pt-BR')} m² (${tapeEval.netWorkingHours.toFixed(1)}h)`
+          : `${tapeEval.targetDailyM2.toLocaleString('pt-BR')} m²`;
         actualProdDisplay = `${tapeEval.producedM2.toLocaleString('pt-BR')} m²`;
         lossDisplay = `${tapeEval.totalLossM2.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} m²`;
+        stopsSummaryStr = tapeEval.totalStopsMin > 0 ? `Paradas: ${tapeEval.totalStopsMin}m (Abat.)` : '0 min';
         statusGoal = tapeEval.statusBadge;
       } else {
-        const kgH = Number(e.kgPerHour) || 350;
-        const theoretical12h = kgH * 12;
-        const targetNetKg = theoretical12h * 0.96;
-        const net = Number(e.netWeight) || 0;
-        speedStr = `${kgH} kg/h`;
-        toleranceStr = '4.0%';
-        meta12hStr = formatWeight(targetNetKg);
+        const eremaEval = evaluateEremaProductivityAndStops(e);
+        speedStr = `${Math.round(eremaEval.baseGoalKg / 12)} kg/h`;
+        toleranceStr = 'Isento (Meta Ajustada)';
+        meta12hStr = eremaEval.deductibleStopsMin > 0
+          ? `${formatWeight(eremaEval.effectiveGoalKg)} (${eremaEval.effectiveOperatingHours.toFixed(1)}h)`
+          : formatWeight(eremaEval.effectiveGoalKg);
         actualProdDisplay = formatWeight(e.netWeight);
         lossDisplay = formatWeight(evaluatedLosses) + (ecoBM > 0 ? ` (+${formatWeight(ecoBM)} EcoBM Isento)` : '');
-        statusGoal = net >= targetNetKg ? 'BATEU ✅' : 'NÃO BATEU ❌';
+        const eStops = eremaEval.deductibleStopsMin > 0 ? eremaEval.deductibleStopsMin : totalRawStopsMins;
+        stopsSummaryStr = eStops > 0 ? `Paradas: ${eStops}m (Abat.)` : '0 min';
+        statusGoal = eremaEval.isGoalMet
+          ? `BATEU ✅ (${eremaEval.attainmentPercent.toFixed(0)}%)`
+          : `NÃO BATEU ❌ (${eremaEval.attainmentPercent.toFixed(0)}%)`;
       }
 
       return [
@@ -1486,7 +1564,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
 
     autoTable(doc, {
       startY: 62,
-      head: [['Data', 'Máquina / Turno', 'Velocidade', 'Tolerância Perda', 'Meta Líq. (12h)', 'Prod. Líq.', 'Perdas Reais (Refugo)', 'Paradas Limpeza', 'Status Meta & Parada']],
+      head: [['Data', 'Máquina / Turno', 'Velocidade', 'Tolerância Perda', 'Meta Líq. (12h)', 'Prod. Líq.', 'Perdas Reais (Refugo)', 'Paradas / Abatimento', 'Status Meta & Parada']],
       body: dailyProductionRows,
       theme: 'grid',
       headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 7 },
@@ -2065,16 +2143,18 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                                 <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-700">
                                   -{item.totalDeductionPercent.toFixed(0)}% ({formatBRL(item.deductionAmount)})
                                 </span>
-                                {item.personalIncidents.map(inc => (
+                                {item.personalIncidents.map(inc => {
+                                  const isAutoInc = Boolean((inc as any).isAutomatic);
+                                  return (
                                   <span 
                                     key={inc.id} 
-                                    onClick={() => canManage && handleOpenEditIncident(inc)}
-                                    title={canManage ? "Clique para editar este apontamento" : undefined}
-                                    className={`text-[9px] font-bold px-1.5 py-0.5 rounded mt-0.5 whitespace-nowrap inline-flex items-center gap-1 ${canManage ? 'cursor-pointer hover:ring-1 hover:ring-amber-400 hover:shadow-xs transition-all' : ''} ${
+                                    onClick={() => canManage && !isAutoInc && handleOpenEditIncident(inc)}
+                                    title={isAutoInc ? 'Gerado automaticamente pelo apontamento de limpeza > 30 min' : (canManage ? "Clique para editar este apontamento" : undefined)}
+                                    className={`text-[9px] font-bold px-1.5 py-0.5 rounded mt-0.5 whitespace-nowrap inline-flex items-center gap-1 ${canManage && !isAutoInc ? 'cursor-pointer hover:ring-1 hover:ring-amber-400 hover:shadow-xs transition-all' : ''} ${
                                       inc.type === 'saida_nao_comunicada' 
                                         ? 'bg-rose-100 text-rose-800 border border-rose-200' 
                                         : inc.type === 'saida_mais_cedo' 
-                                          ? 'bg-amber-100 text-amber-800'
+                                          ? 'bg-amber-100 text-amber-800' 
                                           : inc.type === 'parada_limpeza_nao_realizada'
                                             ? 'bg-amber-100 text-amber-900 border border-amber-300'
                                             : inc.type === 'limpeza_excessiva'
@@ -2082,7 +2162,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                                               : 'bg-slate-100 text-slate-700'
                                     }`}
                                   >
-                                    {canManage && <Pencil className="w-2.5 h-2.5 opacity-60" />}
+                                    {canManage && !isAutoInc && <Pencil className="w-2.5 h-2.5 opacity-60" />}
                                     <span>
                                       {inc.type === 'informacao_falsa' && '🚨 Informação Falsa (-100%)'}
                                       {inc.type === 'saida_mais_cedo' && 'Saída Comunicada (-10%)'}
@@ -2099,7 +2179,8 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                                       {!['informacao_falsa', 'saida_mais_cedo', 'saida_nao_comunicada', 'parada_limpeza_nao_realizada', 'limpeza_excessiva', 'partida_demorada', 'atestado', 'atraso_injustificado', 'atraso_justificado', 'falta_injustificada', 'falta_justificada', 'meta_maquina_nao_atingida'].includes(inc.type) && `${inc.type.replace(/_/g, ' ')} (-${inc.penaltyRatePercent || 0}%)`}
                                     </span>
                                   </span>
-                                ))}
+                                  );
+                                })}
                                 {item.perf && item.perf.discountPct > 0 && (
                                   <span className="text-[9px] text-rose-500 font-bold mt-0.5 whitespace-nowrap" title={`Perda Média: ${item.perf.averageWasteIdx.toFixed(2)}% | Descarte: ${formatWeight(item.perf.totalWaste)}`}>
                                     Perda Linear: -{formatBRL(item.perfLossAmount)} ({item.perf.discountPct.toFixed(1)}%)
@@ -2226,9 +2307,15 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                           </td>
                           <td className="py-3 px-4">
                             {isAuto ? (
-                              <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-blue-100 text-blue-800 border border-blue-200">
-                                Perda Linear BI
-                              </span>
+                              inc.type === 'limpeza_excessiva' ? (
+                                <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-rose-100 text-rose-800 border border-rose-200">
+                                  Limpeza &gt; 30 min (-20%)
+                                </span>
+                              ) : (
+                                <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-blue-100 text-blue-800 border border-blue-200">
+                                  Perda Linear BI
+                                </span>
+                              )
                             ) : (
                               <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-black uppercase border ${
                                 inc.type === 'saida_nao_comunicada'
@@ -2272,7 +2359,9 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                           </td>
                           <td className="py-3 px-4 text-right">
                             {isAuto ? (
-                              <span className="text-[10px] text-slate-400 font-bold italic">Integrado BI</span>
+                              <span className="text-[10px] text-slate-400 font-bold italic">
+                                {inc.type === 'limpeza_excessiva' ? 'Automático (Parada)' : 'Integrado BI'}
+                              </span>
                             ) : (
                               canManage && (
                                 <div className="flex items-center justify-end gap-1">
@@ -2726,25 +2815,33 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                       </div>
 
                       <div className="flex items-center gap-1.5 shrink-0 self-end md:self-center">
-                        <button
-                          onClick={() => {
-                            handleOpenEditIncident(inc);
-                          }}
-                          className="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer flex items-center gap-1 shadow-xs"
-                          title="Editar Ocorrência"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                          <span>Editar</span>
-                        </button>
-                        <button
-                          onClick={async () => {
-                            await handleDeleteIncident(inc.id);
-                          }}
-                          className="p-1.5 text-slate-400 hover:text-rose-600 rounded-xl hover:bg-rose-50 transition-colors cursor-pointer"
-                          title="Excluir Ocorrência"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        {(inc as any).isAutomatic ? (
+                          <span className="px-2.5 py-1 bg-rose-50 text-rose-700 border border-rose-200 rounded-xl text-[10px] font-black uppercase">
+                            Automático (Apontamento)
+                          </span>
+                        ) : (
+                          <>
+                            <button
+                              onClick={() => {
+                                handleOpenEditIncident(inc);
+                              }}
+                              className="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-xl text-xs font-bold transition-colors cursor-pointer flex items-center gap-1 shadow-xs"
+                              title="Editar Ocorrência"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                              <span>Editar</span>
+                            </button>
+                            <button
+                              onClick={async () => {
+                                await handleDeleteIncident(inc.id);
+                              }}
+                              className="p-1.5 text-slate-400 hover:text-rose-600 rounded-xl hover:bg-rose-50 transition-colors cursor-pointer"
+                              title="Excluir Ocorrência"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </>
+                        )}
                       </div>
                     </div>
                   ))

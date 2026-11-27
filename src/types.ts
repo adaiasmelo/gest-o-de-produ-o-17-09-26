@@ -388,6 +388,9 @@ export interface SystemUser {
   password?: string;
   isFirstAccess: boolean;
   biometricId?: string;
+  passwordChangedAt?: string;
+  forceLogoutAt?: string;
+  sessionVersion?: number;
   permissions?: UserPermissions;
 }
 

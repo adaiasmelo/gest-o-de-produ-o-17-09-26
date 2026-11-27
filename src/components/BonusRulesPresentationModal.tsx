@@ -698,31 +698,31 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
             <div className="p-5 xl:p-6 rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-3">
               <div className="flex items-center gap-2.5 text-amber-700 font-black text-sm xl:text-base uppercase">
                 <Clock className="w-5 h-5 text-amber-600 shrink-0" />
-                Apenas Limpeza de Matriz e Máquina
+                Todas as Outras Paradas Abatem o Tempo da Meta
               </div>
               <p className="text-sm xl:text-base text-slate-700 leading-relaxed font-medium">
-                Na Extrusão, paradas de manutenção mecânica, elétrica ou falta de energia <strong>não tiram a meta da equipe</strong>.
+                Na Extrusão, <strong>todas as paradas operacionais ou externas</strong> (manutenção, queda de energia, aquecimento de água, raio, processo ou outros) <strong>descontam 100% do tempo produtivo (12h)</strong> para ajustar a meta do operador.
               </p>
               <p className="text-sm xl:text-base text-slate-700 leading-relaxed font-medium">
-                A <strong>única parada avaliada para perda de bônus</strong> é a parada para <span className="text-slate-900 font-bold underline decoration-amber-400">limpeza da matriz, cabeçote, roscas ou rolos</span>.
+                A <strong>única parada que penaliza a meta e desconta do bônus</strong> é a <span className="text-slate-900 font-bold underline decoration-amber-400">limpeza da matriz, cabeçote, roscas ou rolos</span> quando <strong>passar de 30 minutos</strong>.
               </p>
             </div>
 
             <div className="p-5 xl:p-6 rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-3">
               <div className="flex items-center gap-2.5 text-rose-700 font-black text-sm xl:text-base uppercase">
                 <AlertOctagon className="w-5 h-5 text-rose-600 shrink-0" />
-                30 Minutos por Parada Individual (Desconto se Passar)
+                30 Minutos por Limpeza (Desconto no Bônus se Passar)
               </div>
               <p className="text-sm xl:text-base text-slate-700 leading-relaxed font-medium">
-                <strong>ATENÇÃO:</strong> O limite de 30 minutos <span className="text-rose-700 font-bold">NÃO é a soma acumulada</span>! É <strong>30 minutos no máximo por cada evento individual</strong> de limpeza.
+                <strong>ATENÇÃO:</strong> Até 30 minutos por cada limpeza individual abate normalmente da meta. O limite <span className="text-rose-700 font-bold">NÃO é a soma acumulada</span> — é por parada!
               </p>
               <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-300 text-xs xl:text-sm text-rose-950 font-bold leading-relaxed space-y-1">
                 <div className="flex items-center gap-2 text-rose-700 font-black uppercase text-xs">
                   <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-                  Passou de 30 Minutos ➔ Desconto no Bônus de Produção
+                  Passou de 30 Minutos ➔ Desconto Direto no Bônus
                 </div>
                 <p className="text-xs text-rose-900 font-medium">
-                  Se qualquer evento de limpeza exceder 30 minutos, o turno perde a meta de parada e sofre <strong>desconto direto na bonificação de produção</strong>.
+                  O tempo excedente acima de 30 min na limpeza <strong>não abate a meta de produção</strong> e gera <strong>desconto direto na bonificação (-20%)</strong>.
                 </p>
               </div>
             </div>
@@ -800,9 +800,9 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
           <div className="p-5 xl:p-6 rounded-3xl bg-white border border-slate-200 shadow-2xs space-y-3">
             <div className="text-sm xl:text-base font-black text-slate-900 uppercase tracking-wider flex items-center gap-2.5">
               <Flame className="w-5 h-5 text-purple-600" />
-              O que Abate a Meta de Produtividade no Corte de Fita?
+              Abatimento de Perdas e Paradas (Fita e Erema — desde 01/11/2026)
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 text-xs xl:text-sm">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 text-xs xl:text-sm">
               <div className="p-3.5 xl:p-4 rounded-xl bg-slate-50 border border-slate-200">
                 <span className="font-bold text-slate-900 text-sm xl:text-base block mb-1">Perda Tipo 1 (m²)</span>
                 <span className="text-slate-600 text-xs xl:text-sm leading-relaxed block">Abate diretamente da produtividade atingida no dia.</span>
@@ -814,6 +814,10 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
               <div className="p-3.5 xl:p-4 rounded-xl bg-slate-50 border border-slate-200">
                 <span className="font-bold text-slate-900 text-sm xl:text-base block mb-1">Lixo / Refugo (kg ➔ m²)</span>
                 <span className="text-slate-600 text-xs xl:text-sm leading-relaxed block">O peso em kg é convertido em m² pela gramatura e abatido da meta.</span>
+              </div>
+              <div className="p-3.5 xl:p-4 rounded-xl bg-amber-50 border border-amber-300">
+                <span className="font-bold text-amber-950 text-sm xl:text-base block mb-1">Todas as Paradas Abatem (Fita &amp; Erema)</span>
+                <span className="text-amber-900 text-xs xl:text-sm leading-relaxed block">Manutenção, Processo e Outros descontam 100% do tempo na meta. <strong>Regra dos 30 min de limpeza não se aplica</strong>.</span>
               </div>
             </div>
           </div>

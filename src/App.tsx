@@ -8,9 +8,9 @@ import {
   LogOut, Search, Activity, Package, ChevronRight, TrendingDown, Upload, Info,
   UserPlus, Download, AlertCircle, FileSpreadsheet, Scale, FileText, Menu, Fingerprint, Smartphone, Bell, Volume2, Share, ExternalLink, Mail, Copy, Filter,
   Home as HomeIcon, WifiOff, Image as ImageIcon, LayoutDashboard, BarChart3, ChevronDown,
-  Eye, Calculator, Sparkles, Layers, Wrench, Award, Maximize2, Minimize2, Calendar, Utensils, Tv, Presentation, Languages, Zap,
+  Eye, EyeOff, KeyRound, Lock, Calculator, Sparkles, Layers, Wrench, Award, Maximize2, Minimize2, Calendar, Utensils, Tv, Presentation, Languages, Zap,
   MoreVertical, ChevronLeft, Gauge, Check, Sliders, Shield, RefreshCw, Palmtree, UserX, UserCheck, FolderPlus, Scissors, Video, Play,
-  Camera, Pause, CalendarX
+  Camera, Pause, CalendarX, Loader2
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
@@ -23,7 +23,7 @@ import { downloadChartAsImageWithLegend } from './utils/exportChartImage';
 import { downloadChartAsLandscapePDF } from './utils/exportLandscapeChartPDF';
 import { downloadOeeAnalyticsPDF } from './utils/exportOeeReportPDF';
 import { copyRichAndPlainText, downloadOutlookEml, getFormattedFileDate } from './utils/outlookEml';
-import { ProductionEntry, Shift, Employee, Collaborator, PersonnelLog, SystemUser, UserPermissions, TrainingRecord, TrainingTemplate, StockItem, StockEntry, RibbonCuttingEntry, StopItem, OperatorTrainingSheet, Vacation, ActiveSession, AccessLog, UserActivityLog, OperatorPenalty, CompanyNotice, EcoBalanceSettings, CustomSector } from './types';
+import { ProductionEntry, Shift, Employee, Collaborator, PersonnelLog, SystemUser, UserPermissions, TrainingRecord, TrainingTemplate, StockItem, StockEntry, RibbonCuttingEntry, StopItem, OperatorTrainingSheet, Vacation, ActiveSession, AccessLog, UserActivityLog, OperatorPenalty, CompanyNotice, EcoBalanceSettings, CustomSector, MaintenanceIssue } from './types';
 import { recordUserActivity, subscribeUserActivities, clearUserActivities, loadActivityLogsFromCache } from './services/activityService';
 import { DEFAULT_COMPANY_NOTICES } from './data/defaultNotices';
 import * as XLSX from 'xlsx';
@@ -106,6 +106,9 @@ import {
   ProportionalCalculationResult
 } from './utils/ribbonStandardGoals';
 import { generateRibbonMonthlyReportPDF, generateIntegratedMonthlyReportPDF } from './utils/monthlyReportsPdf';
+import { generateWeeklyCompleteReportPDF } from './utils/weeklyCompleteReportPdf';
+import { generateWeeklyExecutiveBoardReportPDF } from './utils/weeklyExecutiveBoardReportPdf';
+import { recalculateNov2026RibbonTargets } from './utils/bonusRuleHelpers';
 import { 
   getScreensaverSettings, 
   saveScreensaverSettings, 
@@ -235,11 +238,13 @@ import {
   isFirebaseFailoverActive,
   readSupabaseTableCacheRows,
   fetchCollectionSmartFromSupabase,
+  fetchMaintenanceIssuesFromSupabase,
   resetSupabaseCircuitBreaker
 } from './lib/supabase';
 import {
   syncAllSystemDataToFirestore,
   fetchAllFromFirestore,
+  subscribeSystemUsersFromFirestore,
   auth,
   subscribeToFirebaseAuth,
   signInWithGoogleForFirebase,
@@ -961,6 +966,9 @@ export const App: React.FC = () => {
   };
 
   const INACTIVITY_TIMEOUT_MS = 15 * 60 * 1000; // 15 minutos de inatividade sem uso
+  const INACTIVITY_RESUME_STORAGE_KEY = 'manupackaging_inactivity_resume';
+  const INACTIVITY_EXPIRED_REG_KEY = 'manupackaging_inactivity_expired_reg';
+  const INACTIVITY_EXPIRED_NOTICE_KEY = 'manupackaging_inactivity_expired_notice';
 
   const [loggedUser, setLoggedUser] = useState<SystemUser | null>(() => {
     try {
@@ -970,6 +978,14 @@ export const App: React.FC = () => {
         if (lastActive) {
           const elapsed = Date.now() - Number(lastActive);
           if (elapsed >= 15 * 60 * 1000) {
+            try {
+              const prevParsed = JSON.parse(saved);
+              const prevReg = String(prevParsed?.registration || '').trim();
+              if (prevReg) {
+                localStorage.setItem('manupackaging_inactivity_expired_reg', prevReg);
+              }
+              localStorage.setItem('manupackaging_inactivity_expired_notice', '1');
+            } catch {}
             localStorage.removeItem('manupackaging_user');
             sessionStorage.removeItem('manupackaging_user');
             return null;
@@ -984,19 +1000,33 @@ export const App: React.FC = () => {
     }
   });
 
+  const [inactivityLockedUser, setInactivityLockedUser] = useState<SystemUser | null>(null);
+
+  const [forcedLogoutNotice, setForcedLogoutNotice] = useState<string | null>(() => {
+    try {
+      if (localStorage.getItem('manupackaging_inactivity_expired_notice') === '1') {
+        localStorage.removeItem('manupackaging_inactivity_expired_notice');
+        return 'Sessão bloqueada após 15 minutos de inatividade. Entre novamente para continuar exatamente na mesma tela e com os dados preservados.';
+      }
+    } catch {}
+    return null;
+  });
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
+
   const loggedUserRef = useRef<SystemUser | null>(loggedUser);
   useEffect(() => {
     loggedUserRef.current = loggedUser;
-    if (loggedUser) {
+    if (loggedUser && !inactivityLockedUser) {
       lastUserActivityRef.current = Date.now();
       try {
         localStorage.setItem('manupackaging_last_active', String(Date.now()));
       } catch {}
     }
-  }, [loggedUser]);
+  }, [loggedUser, inactivityLockedUser]);
 
   useEffect(() => {
-    if (!loggedUser) {
+    if (!loggedUser || inactivityLockedUser) {
       document.documentElement.classList.add('login-mode');
       document.body.classList.add('login-mode');
     } else {
@@ -1007,7 +1037,7 @@ export const App: React.FC = () => {
       document.documentElement.classList.remove('login-mode');
       document.body.classList.remove('login-mode');
     };
-  }, [loggedUser]);
+  }, [loggedUser, inactivityLockedUser]);
 
   const [confirmDialog, setConfirmDialog] = useState<{
     isOpen: boolean;
@@ -1043,16 +1073,20 @@ export const App: React.FC = () => {
 
   // Sincroniza em tempo real as permissões/dados do usuário logado quando atualizado no Firestore (ex: Cadastro de Usuários)
   useEffect(() => {
-    if (!loggedUser || loggedUser.id === 'admin_1010' || systemUsers.length === 0) return;
-    const freshUser = systemUsers.find(
-      (u) => (loggedUser.id && u.id === loggedUser.id) || u.registration === loggedUser.registration
-    );
+    if (!loggedUser || systemUsers.length === 0) return;
+    const freshUser =
+      systemUsers.find((u) => loggedUser.id && u.id === loggedUser.id) ||
+      pickBestSystemUserByRegistration(systemUsers, loggedUser.registration);
     if (!freshUser) return;
     const changed =
       JSON.stringify(freshUser.permissions || null) !== JSON.stringify(loggedUser.permissions || null) ||
       freshUser.role !== loggedUser.role ||
       freshUser.name !== loggedUser.name ||
-      freshUser.registration !== loggedUser.registration;
+      freshUser.registration !== loggedUser.registration ||
+      freshUser.password !== loggedUser.password ||
+      freshUser.passwordChangedAt !== loggedUser.passwordChangedAt ||
+      freshUser.forceLogoutAt !== loggedUser.forceLogoutAt ||
+      (freshUser.sessionVersion || 0) !== (loggedUser.sessionVersion || 0);
     if (changed) {
       setLoggedUser(freshUser);
       try {
@@ -1437,11 +1471,17 @@ export const App: React.FC = () => {
   const [ribbonNoWorkEndTime, setRibbonNoWorkEndTime] = useState('17:18');
 
   const totalRibbonDeductibleStopsMinutes = useMemo(() => {
-    // REGRA DE METAS: Paradas por manutenção e outros (queda de energia, externos, intervalos) abatem da meta.
-    // Paradas de processo (troca de faca, setup operacional) contam como tempo de produção e NÃO abatem da meta.
+    // REGRA DE METAS (Corte de Fita a partir de 01/11/2026):
+    // TODAS as paradas (Manutenção, Processo e Outros) abatem integralmente da meta (regra de 30 min de limpeza não se aplica).
+    const isFromNov2026 = !ribbonDate || ribbonDate >= '2026-11-01';
+    if (isFromNov2026) {
+      return calcStopsTotalMinutes(ribbonManutencaoStops) + 
+             calcStopsTotalMinutes(ribbonProcessoStops) + 
+             calcStopsTotalMinutes(ribbonOutrosStops);
+    }
     return calcStopsTotalMinutes(ribbonManutencaoStops) + 
            calcStopsTotalMinutes(ribbonOutrosStops);
-  }, [ribbonManutencaoStops, ribbonOutrosStops]);
+  }, [ribbonManutencaoStops, ribbonProcessoStops, ribbonOutrosStops, ribbonDate]);
 
   const totalRibbonAllStopsMinutes = useMemo(() => {
     return calcStopsTotalMinutes(ribbonManutencaoStops) + 
@@ -1625,6 +1665,40 @@ export const App: React.FC = () => {
   const [openExtrusionOutlookMenu, setOpenExtrusionOutlookMenu] = useState(false);
   const [openRibbonOutlookMenu, setOpenRibbonOutlookMenu] = useState(false);
 
+  const [reportMenuOpenSource, setReportMenuOpenSource] = useState<'extrusion' | 'ribbon_top' | 'ribbon_bottom' | null>(null);
+  const [reportMenuPos, setReportMenuPos] = useState<{ top: number; left: number } | null>(null);
+  const [isWeeklyReportModalOpen, setIsWeeklyReportModalOpen] = useState(false);
+  const [weeklyReportMode, setWeeklyReportMode] = useState<'complete' | 'executive'>('complete');
+  const [weeklyReportRefDate, setWeeklyReportRefDate] = useState<string>(() => new Date().toLocaleDateString('sv-SE'));
+  const [isGeneratingWeeklyPdf, setIsGeneratingWeeklyPdf] = useState(false);
+
+  const selectedWeeklyRange = useMemo(() => getWeekRange(weeklyReportRefDate), [weeklyReportRefDate]);
+
+  const openReportDropdownMenu = (
+    source: 'extrusion' | 'ribbon_top' | 'ribbon_bottom',
+    e: React.MouseEvent<HTMLButtonElement>
+  ) => {
+    e.stopPropagation();
+    if (reportMenuOpenSource === source) {
+      setReportMenuOpenSource(null);
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const menuWidth = 325;
+    const menuApproxHeight = source === 'extrusion' ? 305 : 365;
+    const left = Math.min(
+      Math.max(12, rect.right - menuWidth),
+      Math.max(12, window.innerWidth - menuWidth - 12)
+    );
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const top =
+      spaceBelow >= menuApproxHeight + 12
+        ? rect.bottom + 8
+        : Math.max(12, rect.top - menuApproxHeight - 8);
+    setReportMenuPos({ top, left });
+    setReportMenuOpenSource(source);
+  };
+
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       const target = e.target as HTMLElement;
@@ -1634,12 +1708,19 @@ export const App: React.FC = () => {
       if (openRibbonOutlookMenu && !target.closest('.ribbon-share-menu-container')) {
         setOpenRibbonOutlookMenu(false);
       }
+      if (
+        reportMenuOpenSource &&
+        !target.closest('.overview-report-menu-trigger') &&
+        !target.closest('.overview-report-menu-popover')
+      ) {
+        setReportMenuOpenSource(null);
+      }
     };
-    if (openExtrusionOutlookMenu || openRibbonOutlookMenu) {
+    if (openExtrusionOutlookMenu || openRibbonOutlookMenu || reportMenuOpenSource) {
       document.addEventListener('mousedown', handleClickOutside);
       return () => document.removeEventListener('mousedown', handleClickOutside);
     }
-  }, [openExtrusionOutlookMenu, openRibbonOutlookMenu]);
+  }, [openExtrusionOutlookMenu, openRibbonOutlookMenu, reportMenuOpenSource]);
 
   const [goals, setGoals] = useState<Record<string, number>>(() => {
     try {
@@ -4631,7 +4712,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
 
   // Presença local do usuário logado (zero escrita ou broadcast Realtime na tabela settings do Supabase)
   useEffect(() => {
-    if (!loggedUser || isExternalTvView || isExternalTvRoute() || isExternalCalculatorRoute() || isExternalOperatorRoute()) return;
+    if (!loggedUser || inactivityLockedUser || isExternalTvView || isExternalTvRoute() || isExternalCalculatorRoute() || isExternalOperatorRoute()) return;
 
     const sessionId = loggedUser.id || loggedUser.registration;
     const storageKey = `login_time_${sessionId}`;
@@ -4654,7 +4735,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       device: typeof window !== 'undefined' && window.innerWidth < 768 ? 'Mobile' : 'Desktop'
     };
     setActiveSessions(prev => [sessionObj, ...prev.filter(s => s.id !== sessionId)]);
-  }, [loggedUser?.id, loggedUser?.registration, loggedUser?.name, loggedUser?.role, isExternalTvView]);
+  }, [loggedUser?.id, loggedUser?.registration, loggedUser?.name, loggedUser?.role, inactivityLockedUser, isExternalTvView]);
 
   const recordAccessLog = async (user: { name: string; registration: string; role: string }, action: 'login' | 'logout' | 'disconnect') => {
     if (!user || !user.name) return;
@@ -4740,23 +4821,289 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     }
   };
 
-  const handleLogout = () => {
+  const pickBestSystemUserByRegistration = (list: SystemUser[], reg: string): SystemUser | null => {
+    const cleanReg = String(reg || '').trim();
+    if (!cleanReg || !Array.isArray(list) || list.length === 0) return null;
+    const matches = list.filter(u => String(u.registration || '').trim() === cleanReg);
+    if (matches.length === 0) return null;
+    if (matches.length === 1) return matches[0];
+    return [...matches].sort((a, b) => {
+      const verDiff = (Number(b.sessionVersion) || 0) - (Number(a.sessionVersion) || 0);
+      if (verDiff !== 0) return verDiff;
+      const bTs = Math.max(
+        b.passwordChangedAt ? Date.parse(b.passwordChangedAt) || 0 : 0,
+        b.forceLogoutAt ? Date.parse(b.forceLogoutAt) || 0 : 0
+      );
+      const aTs = Math.max(
+        a.passwordChangedAt ? Date.parse(a.passwordChangedAt) || 0 : 0,
+        a.forceLogoutAt ? Date.parse(a.forceLogoutAt) || 0 : 0
+      );
+      if (bTs !== aTs) return bTs - aTs;
+      const bHasPass = String(b.password || '').trim().length > 0 ? 1 : 0;
+      const aHasPass = String(a.password || '').trim().length > 0 ? 1 : 0;
+      return bHasPass - aHasPass;
+    })[0];
+  };
+
+  const persistSessionSecurityMeta = (user: SystemUser) => {
+    try {
+      const forceMs = user.forceLogoutAt ? Date.parse(user.forceLogoutAt) : NaN;
+      const safeLoginMs = Number.isFinite(forceMs)
+        ? Math.max(Date.now(), forceMs + 2000)
+        : Date.now();
+      const nowIso = new Date(safeLoginMs).toISOString();
+      const version = typeof user.sessionVersion === 'number' && Number.isFinite(user.sessionVersion)
+        ? user.sessionVersion
+        : 0;
+      const sessionId = user.id || user.registration;
+      localStorage.setItem('manupackaging_session_login_at', nowIso);
+      localStorage.setItem('manupackaging_session_version', String(version));
+      localStorage.setItem('manupackaging_session_force_logout_seen', user.forceLogoutAt || '');
+      if (sessionId) {
+        localStorage.setItem(`login_time_${sessionId}`, nowIso);
+      }
+    } catch {}
+  };
+
+  const clearInactivityResumeSnapshots = () => {
+    try {
+      localStorage.removeItem(INACTIVITY_RESUME_STORAGE_KEY);
+      localStorage.removeItem(INACTIVITY_EXPIRED_REG_KEY);
+      localStorage.removeItem(INACTIVITY_EXPIRED_NOTICE_KEY);
+      localStorage.removeItem('manupackaging_extrusion_active_session_draft');
+      localStorage.removeItem('manupackaging_resuming_launch_draft');
+      localStorage.removeItem('manupackaging_maintenance_create_draft');
+      localStorage.removeItem('manupackaging_resuming_maintenance_draft');
+    } catch {}
+  };
+
+  const resetOpenModalsForUserSwitch = () => {
+    setIsMainMenuOpen(false);
+    setIsExtrusionMenuOpen(false);
+    setIsRibbonMenuOpen(false);
+    setIsUserManagementOpen(false);
+    setIsSettingsModalOpen(false);
+    setIsModalOpen(false);
+    setEditingEntry(null);
+    setIsSectorLaunchModalOpen(false);
+    setShowRibbonForm(false);
+    setEditingRibbonId(null);
+    resetRibbonForm();
+    setIsEmployeeModalOpen(false);
+    setSelectedEmployee(null);
+    setSelectedSlot(null);
+    setIsCollaboratorModalOpen(false);
+    setIsRecentCollaboratorsModalOpen(false);
+    setIsHistoryModalOpen(false);
+    setIsTrainingModalOpen(false);
+    setIsTemplateModalOpen(false);
+    setIsActiveUsersModalOpen(false);
+    setIsQuickAllocModalOpen(false);
+    setIsDowntimeReasonsModalOpen(false);
+    setIsDowntimeAnalyticsModalOpen(false);
+    setIsCast1CalculatorOpen(false);
+    setIsSupabaseModalOpen(false);
+    setIsDatabaseModalOpen(false);
+    setIsWeeklySummaryOpen(false);
+    setIsOperatorModalOpen(false);
+    setIsRoleModalOpen(false);
+    setIsShiftModalOpen(false);
+    setIsSectorModalOpen(false);
+    setIsVacationReturnModalOpen(false);
+    setIsCommandPaletteOpen(false);
+    setIsAuditTrailOpen(false);
+    setMaintenanceInitialCreateOpen(false);
+  };
+
+  const saveInactivityResumeSnapshot = (userReg?: string) => {
+    try {
+      const reg = String(userReg || loggedUserRef.current?.registration || '').trim();
+      if (!reg) return;
+      const snapshot: Record<string, any> = {
+        registration: reg,
+        activeTab,
+        extrusionSubTab,
+        dashboardSubTab,
+        ribbonSubTab,
+        ribbonDashboardSubTab,
+        personnelSubView,
+        maintenanceSubTab,
+        isModalOpen,
+        editingEntry,
+        launchModalPresetMachine,
+        launchModalMachines,
+        isSectorLaunchModalOpen,
+        isSettingsModalOpen,
+        isUserManagementOpen,
+        showRibbonForm,
+        editingRibbonId,
+        savedAt: Date.now()
+      };
+      if (showRibbonForm) {
+        snapshot.ribbonDraft = {
+          ribbonDate,
+          ribbonOperator,
+          ribbonShift,
+          ribbonProducedM2,
+          ribbonRejectedM2,
+          ribbonWasteWeight,
+          ribbonJumboM2,
+          ribbonJumboType,
+          ribbonMachine,
+          ribbonTargetDailyM2,
+          ribbonRollsCount,
+          ribbonRollWidth,
+          ribbonRollLength,
+          ribbonOrderNumber,
+          ribbonRollsTipo1,
+          ribbonRollsTipo2,
+          ribbonM2Tipo1,
+          ribbonM2Tipo2,
+          ribbonStoppedMinutes,
+          ribbonStoppedReason,
+          ribbonManutencaoStops,
+          ribbonProcessoStops,
+          ribbonOutrosStops,
+          ribbonJumboItems,
+          ribbonHasBonusOccurrence,
+          ribbonBonusOccurrenceType,
+          ribbonBonusOccurrenceDiscount,
+          ribbonBonusOccurrenceReason,
+          ribbonIsMaintenanceEntry,
+          ribbonIsNoWorkDay,
+          ribbonNoWorkReason,
+          ribbonNoWorkFullPeriod,
+          ribbonNoWorkStartTime,
+          ribbonNoWorkEndTime
+        };
+      }
+      localStorage.setItem(INACTIVITY_RESUME_STORAGE_KEY, JSON.stringify(snapshot));
+    } catch {}
+  };
+
+  const saveInactivityResumeSnapshotRef = useRef(saveInactivityResumeSnapshot);
+  saveInactivityResumeSnapshotRef.current = saveInactivityResumeSnapshot;
+
+  // Atualiza continuamente o ponto de retomada para que, mesmo se o navegador recarregar após 15 min, a mesma tela e dados voltem ao logar novamente
+  useEffect(() => {
+    if (!loggedUser || inactivityLockedUser) return;
+    saveInactivityResumeSnapshot(loggedUser.registration);
+  }, [
+    loggedUser?.registration,
+    inactivityLockedUser,
+    activeTab,
+    extrusionSubTab,
+    dashboardSubTab,
+    ribbonSubTab,
+    ribbonDashboardSubTab,
+    personnelSubView,
+    maintenanceSubTab,
+    isModalOpen,
+    editingEntry,
+    launchModalPresetMachine,
+    isSectorLaunchModalOpen,
+    isSettingsModalOpen,
+    isUserManagementOpen,
+    showRibbonForm,
+    editingRibbonId,
+    ribbonDate,
+    ribbonOperator,
+    ribbonShift,
+    ribbonProducedM2,
+    ribbonRejectedM2,
+    ribbonWasteWeight,
+    ribbonJumboM2,
+    ribbonJumboType,
+    ribbonMachine,
+    ribbonTargetDailyM2,
+    ribbonRollsCount,
+    ribbonRollWidth,
+    ribbonRollLength,
+    ribbonOrderNumber,
+    ribbonRollsTipo1,
+    ribbonRollsTipo2,
+    ribbonM2Tipo1,
+    ribbonM2Tipo2,
+    ribbonStoppedMinutes,
+    ribbonStoppedReason,
+    ribbonManutencaoStops,
+    ribbonProcessoStops,
+    ribbonOutrosStops,
+    ribbonJumboItems,
+    ribbonHasBonusOccurrence,
+    ribbonBonusOccurrenceType,
+    ribbonBonusOccurrenceDiscount,
+    ribbonBonusOccurrenceReason,
+    ribbonIsMaintenanceEntry,
+    ribbonIsNoWorkDay,
+    ribbonNoWorkReason
+  ]);
+
+  // Bloqueio por inatividade (15 min): exige novo login mantendo TODA a tela, modais e informações digitadas intactas
+  const handleInactivityLock = () => {
+    const current = loggedUserRef.current;
+    if (!current || inactivityLockedUser) return;
+
+    saveInactivityResumeSnapshotRef.current(current.registration);
+    try {
+      localStorage.setItem(INACTIVITY_EXPIRED_REG_KEY, String(current.registration || '').trim());
+      localStorage.setItem(INACTIVITY_EXPIRED_NOTICE_KEY, '1');
+      localStorage.removeItem('manupackaging_user');
+      localStorage.removeItem('manupackaging_last_active');
+      localStorage.removeItem('manupackaging_session_login_at');
+      localStorage.removeItem('manupackaging_session_version');
+      localStorage.removeItem('manupackaging_session_force_logout_seen');
+      sessionStorage.removeItem('manupackaging_user');
+    } catch {}
+
+    setIsMainMenuOpen(false);
+    setIsExtrusionMenuOpen(false);
+    setIsRibbonMenuOpen(false);
+    setIsCommandPaletteOpen(false);
+    setLoginMatricula('');
+    setLoginPass('');
+    setConfirmLoginPass('');
+    setDiscoveredUser(null);
+    setLoginError(null);
+    setForcedLogoutNotice(
+      'Sessão bloqueada após 15 minutos de inatividade. Entre novamente para continuar exatamente na mesma tela e com os dados digitados preservados.'
+    );
+    setInactivityLockedUser(current);
+
+    const sessionId = current.id || current.registration;
+    recordAccessLog(current, 'logout').catch(() => {});
+    setActiveSessions(prev => prev.filter(s => s.id !== sessionId));
+  };
+
+  const handleLogout = (forcedNotice?: unknown) => {
     try {
       localStorage.removeItem('manupackaging_user');
       localStorage.removeItem('manupackaging_last_active');
+      localStorage.removeItem('manupackaging_session_login_at');
+      localStorage.removeItem('manupackaging_session_version');
+      localStorage.removeItem('manupackaging_session_force_logout_seen');
       sessionStorage.removeItem('manupackaging_user');
     } catch (e) {
       console.warn('Erro ao limpar localStorage de usuário:', e);
     }
+    clearInactivityResumeSnapshots();
+    resetOpenModalsForUserSwitch();
 
-    const previousUser = loggedUser;
+    const previousUser = loggedUserRef.current || loggedUser || inactivityLockedUser;
 
-    setIsMainMenuOpen(false);
+    setInactivityLockedUser(null);
     setLoggedUser(null);
     setLoginMatricula('');
     setLoginPass('');
     setConfirmLoginPass('');
     setDiscoveredUser(null);
+    setLoginError(null);
+
+    if (typeof forcedNotice === 'string' && forcedNotice.trim()) {
+      setForcedLogoutNotice(forcedNotice.trim());
+    } else {
+      setForcedLogoutNotice(null);
+    }
 
     if (previousUser) {
       const sessionId = previousUser.id || previousUser.registration;
@@ -4765,10 +5112,271 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     }
   };
 
-  // Monitoramento de Inatividade: Se o sistema ficar 15 minutos sem uso no navegador ou PWA instalado,
-  // efetua o logout automático. Ao mexer no sistema novamente, solicita novo login.
+  // Escuta em tempo real a coleção `system_users` no Firebase Firestore (quando autenticado)
+  // para propagar imediatamente alterações de senha e o comando "Deslogar de todos os aparelhos".
   useEffect(() => {
-    if (!loggedUser) return;
+    if (!firebaseAuthEmail || !auth.currentUser) return;
+    const unsubscribe = subscribeSystemUsersFromFirestore((rows) => {
+      const mapped = rows
+        .map(mapSupabaseRowToSystemUser)
+        .filter(Boolean)
+        .map((raw: SystemUser) => {
+          const normName = (raw.name || '').trim().toLowerCase();
+          const foundKey = findManualMapKey(normName);
+          if (foundKey) {
+            const updated = MANUAL_MAP[foundKey];
+            return { ...raw, name: updated.name, registration: updated.registration };
+          }
+          return raw;
+        });
+      if (mapped.length > 0) {
+        setSystemUsers(mapped);
+      }
+    });
+    return () => unsubscribe();
+  }, [firebaseAuthEmail]);
+
+  // Atualização periódica e ao retornar foco para validar sessões em todos os aparelhos (PC e Mobile/PWA)
+  useEffect(() => {
+    if (!loggedUser || isExternalTvView || isExternalTvRoute() || isExternalCalculatorRoute()) return;
+
+    let cancelled = false;
+    const refreshSystemUsersForSessionCheck = async () => {
+      try {
+        const rows = await fetchSystemUsersFromSupabase(true);
+        if (cancelled || !Array.isArray(rows) || rows.length === 0) return;
+        const data = rows.map((raw: SystemUser) => {
+          const normName = (raw.name || '').trim().toLowerCase();
+          const foundKey = findManualMapKey(normName);
+          if (foundKey) {
+            const updated = MANUAL_MAP[foundKey];
+            return { ...raw, name: updated.name, registration: updated.registration };
+          }
+          return raw;
+        });
+        setSystemUsers(data);
+      } catch {}
+    };
+
+    const interval = setInterval(refreshSystemUsersForSessionCheck, 30000);
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        refreshSystemUsersForSessionCheck();
+      }
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
+  }, [loggedUser?.id, loggedUser?.registration, isExternalTvView]);
+
+  // Valida se a sessão atual foi encerrada remotamente pelo administrador (desloga silenciosamente nos demais aparelhos, sem aviso)
+  useEffect(() => {
+    if (!loggedUser || systemUsers.length === 0) return;
+    const freshUser =
+      systemUsers.find(u => loggedUser.id && u.id === loggedUser.id) ||
+      pickBestSystemUserByRegistration(systemUsers, loggedUser.registration);
+    if (!freshUser) return;
+
+    let localVersion = 0;
+    let localLoginMs = 0;
+    let seenForceLogoutAt = '';
+    try {
+      const storedVersion = localStorage.getItem('manupackaging_session_version');
+      if (storedVersion !== null && storedVersion !== '') {
+        const parsed = Number(storedVersion);
+        if (Number.isFinite(parsed)) localVersion = parsed;
+      }
+      const storedLoginAt =
+        localStorage.getItem('manupackaging_session_login_at') ||
+        localStorage.getItem(`login_time_${loggedUser.id || loggedUser.registration}`);
+      if (storedLoginAt) {
+        const parsedMs = Date.parse(storedLoginAt);
+        if (Number.isFinite(parsedMs)) localLoginMs = parsedMs;
+      }
+      seenForceLogoutAt = localStorage.getItem('manupackaging_session_force_logout_seen') || '';
+    } catch {}
+
+    const remoteVersion = typeof freshUser.sessionVersion === 'number' && Number.isFinite(freshUser.sessionVersion)
+      ? freshUser.sessionVersion
+      : 0;
+    const remoteForceLogoutAt = freshUser.forceLogoutAt || '';
+    const remoteForceLogoutMs = remoteForceLogoutAt ? Date.parse(remoteForceLogoutAt) : NaN;
+
+    const invalidatedByVersion = remoteVersion > localVersion;
+    const invalidatedByTimestamp =
+      Boolean(remoteForceLogoutAt) &&
+      remoteForceLogoutAt !== seenForceLogoutAt &&
+      Number.isFinite(remoteForceLogoutMs) &&
+      (localLoginMs === 0 || remoteForceLogoutMs > localLoginMs + 1000);
+
+    if (invalidatedByVersion || invalidatedByTimestamp) {
+      // Desconexão silenciosa nos demais aparelhos: volta para a tela de login sem exibir aviso
+      handleLogout();
+    }
+  }, [systemUsers, loggedUser?.id, loggedUser?.registration]);
+
+  // Propagação instantânea entre abas no mesmo navegador ao acionar "Deslogar de todos os aparelhos" (silenciosa, sem aviso)
+  useEffect(() => {
+    const onStorageForceLogout = (ev: StorageEvent) => {
+      if (ev.key !== 'manupackaging_force_logout_event' || !ev.newValue) return;
+      const current = loggedUserRef.current;
+      if (!current) return;
+      try {
+        const payload = JSON.parse(ev.newValue);
+        const sameId = payload?.userId && current.id && payload.userId === current.id;
+        const sameReg =
+          payload?.registration &&
+          String(payload.registration).trim() === String(current.registration || '').trim();
+        if (sameId || sameReg) {
+          handleLogout();
+        }
+      } catch {}
+    };
+    window.addEventListener('storage', onStorageForceLogout);
+    return () => window.removeEventListener('storage', onStorageForceLogout);
+  }, []);
+
+  // Ação do administrador para desconectar imediatamente todos os aparelhos de um usuário
+  const handleForceLogoutAllDevices = async (
+    targetUser: SystemUser,
+    options?: { updatedUserOverride?: SystemUser; skipSave?: boolean; reason?: string }
+  ): Promise<SystemUser | null> => {
+    const isCurrentAdmin =
+      !!loggedUser &&
+      (loggedUser.registration === '1010' ||
+        (loggedUser.role || '').toLowerCase().includes('administrador'));
+    if (!isCurrentAdmin || isReadOnlyAccount) {
+      return null;
+    }
+
+    const baseUser = options?.updatedUserOverride || targetUser;
+    const nowIso = new Date().toISOString();
+    const nextVersion =
+      (typeof baseUser.sessionVersion === 'number' && Number.isFinite(baseUser.sessionVersion)
+        ? baseUser.sessionVersion
+        : 0) + 1;
+
+    const updatedUser: SystemUser = {
+      ...baseUser,
+      forceLogoutAt: nowIso,
+      sessionVersion: nextVersion,
+    };
+
+    if (!options?.skipSave) {
+      const ok = await saveSystemUserToSupabase(updatedUser);
+      if (!ok) {
+        throw new Error('Falha ao gravar encerramento global de sessões no banco de dados.');
+      }
+      // Se existirem registros duplicados com a mesma matrícula, mantém todos sincronizados com a mesma senha/versão
+      const targetReg = String(updatedUser.registration || '').trim();
+      const duplicates = systemUsers.filter(
+        u => u.id !== updatedUser.id && targetReg && String(u.registration || '').trim() === targetReg
+      );
+      for (const dup of duplicates) {
+        const syncedDup: SystemUser = {
+          ...dup,
+          password: updatedUser.password,
+          isFirstAccess: updatedUser.isFirstAccess,
+          passwordChangedAt: updatedUser.passwordChangedAt,
+          forceLogoutAt: nowIso,
+          sessionVersion: nextVersion,
+        };
+        await saveSystemUserToSupabase(syncedDup).catch(() => false);
+      }
+    }
+
+    const targetRegTrim = String(updatedUser.registration || '').trim();
+    setSystemUsers(prev => {
+      const exists = prev.some(u => u.id === updatedUser.id);
+      const nextList = exists
+        ? prev.map(u => {
+            if (u.id === updatedUser.id) return updatedUser;
+            if (targetRegTrim && String(u.registration || '').trim() === targetRegTrim) {
+              return {
+                ...u,
+                password: updatedUser.password,
+                isFirstAccess: updatedUser.isFirstAccess,
+                passwordChangedAt: updatedUser.passwordChangedAt,
+                forceLogoutAt: nowIso,
+                sessionVersion: nextVersion,
+              };
+            }
+            return u;
+          })
+        : [...prev, updatedUser];
+      return nextList;
+    });
+
+    try {
+      localStorage.setItem(
+        'manupackaging_force_logout_event',
+        JSON.stringify({
+          userId: updatedUser.id,
+          registration: updatedUser.registration,
+          forceLogoutAt: nowIso,
+          sessionVersion: nextVersion,
+          ts: Date.now(),
+        })
+      );
+    } catch {}
+
+    setActiveSessions(prev =>
+      prev.filter(
+        s =>
+          s.id !== updatedUser.id &&
+          String(s.registration || '').trim() !== targetRegTrim
+      )
+    );
+
+    recordAccessLog(
+      {
+        name: updatedUser.name,
+        registration: updatedUser.registration,
+        role: updatedUser.role,
+      },
+      'disconnect'
+    ).catch(() => {});
+
+    logAuditEvent({
+      userId: loggedUser.id || loggedUser.registration,
+      userName: loggedUser.name,
+      userRole: loggedUser.role,
+      action: 'UPDATE',
+      module: 'Configurações',
+      targetId: updatedUser.id,
+      targetTitle: `Usuário ${updatedUser.name} (${updatedUser.registration})`,
+      reason: options?.reason || `Desconectou todos os aparelhos do usuário ${updatedUser.name} (Matrícula ${updatedUser.registration}).`,
+      metadata: {
+        targetUserId: updatedUser.id,
+        targetRegistration: updatedUser.registration,
+        sessionVersion: nextVersion,
+        forceLogoutAt: nowIso,
+      },
+    }).catch(() => {});
+
+    const isSelf =
+      loggedUser.id === updatedUser.id ||
+      String(loggedUser.registration || '').trim() === targetRegTrim;
+    if (isSelf) {
+      // Aviso exibido SOMENTE para o administrador que realizou a alteração/desconexão neste aparelho
+      handleLogout(
+        'Senha atualizada e todos os aparelhos conectados foram desconectados. Entre novamente com sua nova senha.'
+      );
+    }
+
+    return updatedUser;
+  };
+
+  // Monitoramento de Inatividade: Após 15 minutos sem uso, bloqueia a sessão exigindo novo login
+  // sem apagar nenhuma tela aberta ou informação já digitada pelo usuário.
+  useEffect(() => {
+    if (!loggedUser || inactivityLockedUser) return;
 
     lastUserActivityRef.current = Date.now();
     try {
@@ -4794,14 +5402,14 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
 
       const elapsed = Date.now() - lastActive;
       if (elapsed >= INACTIVITY_TIMEOUT_MS) {
-        handleLogout();
+        handleInactivityLock();
         return true;
       }
       return false;
     };
 
     const handleUserInteraction = () => {
-      // Se já transcorreram 15 minutos sem uso, desloga imediatamente ao mexer
+      // Se já transcorreram 15 minutos sem uso, bloqueia imediatamente ao mexer preservando o trabalho atual
       const isExpired = checkInactivityAndLogout();
       if (isExpired) return;
 
@@ -4854,18 +5462,20 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       window.removeEventListener('focus', handleVisibilityOrFocus);
       clearInterval(inactivityInterval);
     };
-  }, [loggedUser]);
+  }, [loggedUser, inactivityLockedUser]);
 
   const lastBiometricAttemptRef = useRef<string>('');
 
   const handleMatriculaChange = (val: string) => {
     setLoginMatricula(val);
+    if (loginError) setLoginError(null);
+    const cleanVal = String(val || '').trim();
     
-    if (val.length >= 3) {
-      let user = systemUsers.find(u => u.registration === val);
+    if (cleanVal.length >= 3) {
+      let user = pickBestSystemUserByRegistration(systemUsers, cleanVal);
       
       // Fallback for admin 1010 if not in database yet
-      if (!user && val === '1010') {
+      if (!user && cleanVal === '1010') {
         user = {
           id: 'admin_1010',
           registration: '1010',
@@ -4874,10 +5484,13 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
           isFirstAccess: false,
           password: '1010',
           permissions: {
-            canManagePersonnel: true,
+            canViewDashboard: true,
+            canViewReports: true,
+            canViewPersonnel: true,
             canManageSettings: true,
-            canViewHistory: true,
-            canManageUsers: true
+            canEditProduction: true,
+            canManagePersonnel: true,
+            isReadOnly: false
           }
         };
       }
@@ -4885,8 +5498,8 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       if (user) {
         setDiscoveredUser(user);
         // Direct call within the event loop to satisfy user gesture requirement
-        if (user.biometricId && biometricSupported && isBiometricFeatureAllowed() && !loggedUser && lastBiometricAttemptRef.current !== val) {
-          lastBiometricAttemptRef.current = val;
+        if (user.biometricId && biometricSupported && isBiometricFeatureAllowed() && !loggedUser && lastBiometricAttemptRef.current !== cleanVal) {
+          lastBiometricAttemptRef.current = cleanVal;
           handleBiometricLogin(user);
         }
       } else {
@@ -4898,6 +5511,28 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       lastBiometricAttemptRef.current = '';
     }
   };
+
+  // Mantém discoveredUser atualizado na tela de login assim que systemUsers carregar ou atualizar no Firestore
+  useEffect(() => {
+    if (loggedUser) return;
+    const cleanVal = String(loginMatricula || '').trim();
+    if (cleanVal.length < 3) return;
+    const matched = pickBestSystemUserByRegistration(systemUsers, cleanVal);
+    if (matched) {
+      setDiscoveredUser(prev => {
+        if (
+          prev &&
+          prev.id === matched.id &&
+          prev.password === matched.password &&
+          prev.isFirstAccess === matched.isFirstAccess &&
+          (prev.sessionVersion || 0) === (matched.sessionVersion || 0)
+        ) {
+          return prev;
+        }
+        return matched;
+      });
+    }
+  }, [systemUsers, loginMatricula, loggedUser]);
 
   const applyUserLanding = (user: SystemUser) => {
     const isMasterOrAdmin = user.registration === '1010' || (user.role || '').toLowerCase().includes('administrador');
@@ -4912,83 +5547,302 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
   };
 
 
-  const handleLogin = async (matricula: string, pass: string, confirmPas?: string) => {
-    // Default Admin Check
-    if (matricula === '1010' && pass === '1010') {
-      const defaultAdmin: SystemUser = {
-        id: 'admin_1010',
-        name: 'Administrador Padrão',
-        registration: '1010',
-        role: 'Administrador',
-        password: '1010',
-        isFirstAccess: false,
-        permissions: {
-          canViewDashboard: true,
-          canViewReports: true,
-          canViewPersonnel: true,
-          canManageSettings: true,
-          canEditProduction: true,
-          canManagePersonnel: true,
-          isReadOnly: false
+  const tryRestoreInactivityResumeForUser = (authenticatedUser: SystemUser): boolean => {
+    try {
+      const expiredReg = String(localStorage.getItem(INACTIVITY_EXPIRED_REG_KEY) || '').trim();
+      const authReg = String(authenticatedUser.registration || '').trim();
+      const raw = localStorage.getItem(INACTIVITY_RESUME_STORAGE_KEY);
+      if (!expiredReg || !authReg || expiredReg !== authReg || !raw) {
+        return false;
+      }
+
+      const resume = JSON.parse(raw);
+      if (!resume || String(resume.registration || '').trim() !== authReg) {
+        return false;
+      }
+
+      if (resume.activeTab) setActiveTab(resume.activeTab);
+      if (resume.extrusionSubTab) setExtrusionSubTab(resume.extrusionSubTab);
+      if (resume.dashboardSubTab) setDashboardSubTab(resume.dashboardSubTab);
+      if (resume.ribbonSubTab) setRibbonSubTab(resume.ribbonSubTab);
+      if (resume.ribbonDashboardSubTab) setRibbonDashboardSubTab(resume.ribbonDashboardSubTab);
+      if (resume.personnelSubView) setPersonnelSubView(resume.personnelSubView);
+      if (resume.maintenanceSubTab) setMaintenanceSubTab(resume.maintenanceSubTab);
+
+      if (Array.isArray(resume.launchModalMachines) && resume.launchModalMachines.length > 0) {
+        setLaunchModalMachines(resume.launchModalMachines);
+      }
+      if (resume.launchModalPresetMachine !== undefined) {
+        setLaunchModalPresetMachine(resume.launchModalPresetMachine);
+      }
+      if (resume.editingEntry) {
+        setEditingEntry(resume.editingEntry);
+      }
+      if (resume.isSectorLaunchModalOpen) {
+        setIsSectorLaunchModalOpen(true);
+      }
+      if (resume.isSettingsModalOpen) {
+        setIsSettingsModalOpen(true);
+      }
+      if (resume.isUserManagementOpen) {
+        setIsUserManagementOpen(true);
+      }
+      if (resume.isModalOpen) {
+        try {
+          localStorage.setItem('manupackaging_resuming_launch_draft', '1');
+        } catch {}
+        setIsModalOpen(true);
+      }
+      if (resume.activeTab === 'maintenance') {
+        try {
+          if (localStorage.getItem('manupackaging_maintenance_create_draft')) {
+            localStorage.setItem('manupackaging_resuming_maintenance_draft', '1');
+          }
+        } catch {}
+      }
+      if (resume.showRibbonForm) {
+        if (resume.editingRibbonId) setEditingRibbonId(resume.editingRibbonId);
+        const rd = resume.ribbonDraft;
+        if (rd && typeof rd === 'object') {
+          if (rd.ribbonDate !== undefined) setRibbonDate(rd.ribbonDate);
+          if (rd.ribbonOperator !== undefined) setRibbonOperator(rd.ribbonOperator);
+          if (rd.ribbonShift !== undefined) setRibbonShift(rd.ribbonShift);
+          if (rd.ribbonProducedM2 !== undefined) setRibbonProducedM2(rd.ribbonProducedM2);
+          if (rd.ribbonRejectedM2 !== undefined) setRibbonRejectedM2(rd.ribbonRejectedM2);
+          if (rd.ribbonWasteWeight !== undefined) setRibbonWasteWeight(rd.ribbonWasteWeight);
+          if (rd.ribbonJumboM2 !== undefined) setRibbonJumboM2(rd.ribbonJumboM2);
+          if (rd.ribbonJumboType !== undefined) setRibbonJumboType(rd.ribbonJumboType);
+          if (rd.ribbonMachine !== undefined) setRibbonMachine(rd.ribbonMachine);
+          if (rd.ribbonTargetDailyM2 !== undefined) setRibbonTargetDailyM2(rd.ribbonTargetDailyM2);
+          if (rd.ribbonRollsCount !== undefined) setRibbonRollsCount(rd.ribbonRollsCount);
+          if (rd.ribbonRollWidth !== undefined) setRibbonRollWidth(rd.ribbonRollWidth);
+          if (rd.ribbonRollLength !== undefined) setRibbonRollLength(rd.ribbonRollLength);
+          if (rd.ribbonOrderNumber !== undefined) setRibbonOrderNumber(rd.ribbonOrderNumber);
+          if (rd.ribbonRollsTipo1 !== undefined) setRibbonRollsTipo1(rd.ribbonRollsTipo1);
+          if (rd.ribbonRollsTipo2 !== undefined) setRibbonRollsTipo2(rd.ribbonRollsTipo2);
+          if (rd.ribbonM2Tipo1 !== undefined) setRibbonM2Tipo1(rd.ribbonM2Tipo1);
+          if (rd.ribbonM2Tipo2 !== undefined) setRibbonM2Tipo2(rd.ribbonM2Tipo2);
+          if (rd.ribbonStoppedMinutes !== undefined) setRibbonStoppedMinutes(rd.ribbonStoppedMinutes);
+          if (rd.ribbonStoppedReason !== undefined) setRibbonStoppedReason(rd.ribbonStoppedReason);
+          if (Array.isArray(rd.ribbonManutencaoStops)) setRibbonManutencaoStops(rd.ribbonManutencaoStops);
+          if (Array.isArray(rd.ribbonProcessoStops)) setRibbonProcessoStops(rd.ribbonProcessoStops);
+          if (Array.isArray(rd.ribbonOutrosStops)) setRibbonOutrosStops(rd.ribbonOutrosStops);
+          if (Array.isArray(rd.ribbonJumboItems)) setRibbonJumboItems(rd.ribbonJumboItems);
+          if (rd.ribbonHasBonusOccurrence !== undefined) setRibbonHasBonusOccurrence(rd.ribbonHasBonusOccurrence);
+          if (rd.ribbonBonusOccurrenceType !== undefined) setRibbonBonusOccurrenceType(rd.ribbonBonusOccurrenceType);
+          if (rd.ribbonBonusOccurrenceDiscount !== undefined) setRibbonBonusOccurrenceDiscount(rd.ribbonBonusOccurrenceDiscount);
+          if (rd.ribbonBonusOccurrenceReason !== undefined) setRibbonBonusOccurrenceReason(rd.ribbonBonusOccurrenceReason);
+          if (rd.ribbonIsMaintenanceEntry !== undefined) setRibbonIsMaintenanceEntry(rd.ribbonIsMaintenanceEntry);
+          if (rd.ribbonIsNoWorkDay !== undefined) setRibbonIsNoWorkDay(rd.ribbonIsNoWorkDay);
+          if (rd.ribbonNoWorkReason !== undefined) setRibbonNoWorkReason(rd.ribbonNoWorkReason);
+          if (rd.ribbonNoWorkFullPeriod !== undefined) setRibbonNoWorkFullPeriod(rd.ribbonNoWorkFullPeriod);
+          if (rd.ribbonNoWorkStartTime !== undefined) setRibbonNoWorkStartTime(rd.ribbonNoWorkStartTime);
+          if (rd.ribbonNoWorkEndTime !== undefined) setRibbonNoWorkEndTime(rd.ribbonNoWorkEndTime);
         }
-      };
-      recordAccessLog(defaultAdmin, 'login');
-      setLoggedUser(defaultAdmin);
-      localStorage.setItem('manupackaging_user', JSON.stringify(defaultAdmin));
-      applyUserLanding(defaultAdmin);
-      return;
-    }
-
-    const user = systemUsers.find(u => u.registration === matricula) || discoveredUser;
-    if (!user) {
-      alert('Matrícula não encontrada.');
-      return;
-    }
-
-    if (user.isFirstAccess) {
-      if (!pass || pass.length < 4) {
-        alert('A senha deve ter pelo menos 4 caracteres.');
-        return;
-      }
-      if (pass !== confirmPas) {
-        alert('As senhas não coincidem.');
-        return;
+        setShowRibbonForm(true);
       }
 
+      localStorage.removeItem(INACTIVITY_EXPIRED_REG_KEY);
+      localStorage.removeItem(INACTIVITY_EXPIRED_NOTICE_KEY);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const completeSessionLogin = (authenticatedUser: SystemUser) => {
+    setLoginError(null);
+    setForcedLogoutNotice(null);
+    setLoginMatricula('');
+    setLoginPass('');
+    setConfirmLoginPass('');
+    setDiscoveredUser(null);
+
+    const nowMs = Date.now();
+    lastUserActivityRef.current = nowMs;
+    try {
+      localStorage.setItem('manupackaging_last_active', String(nowMs));
+    } catch {}
+
+    persistSessionSecurityMeta(authenticatedUser);
+    recordAccessLog(authenticatedUser, 'login').catch(() => {});
+    try {
+      localStorage.setItem('manupackaging_user', JSON.stringify(authenticatedUser));
+    } catch {}
+
+    const lockedUser = inactivityLockedUser;
+    if (lockedUser) {
+      const sameUser =
+        (lockedUser.id && authenticatedUser.id && lockedUser.id === authenticatedUser.id) ||
+        String(lockedUser.registration || '').trim() === String(authenticatedUser.registration || '').trim();
+
+      setInactivityLockedUser(null);
       try {
-        const updated = { ...user, password: pass, isFirstAccess: false };
-        await saveSystemUserToSupabase(updated);
-        setSystemUsers(prev => prev.map(u => u.id === updated.id ? updated : u));
-        recordAccessLog(updated, 'login');
-        setLoggedUser(updated);
-        localStorage.setItem('manupackaging_user', JSON.stringify(updated));
-        applyUserLanding(updated);
+        localStorage.removeItem(INACTIVITY_EXPIRED_REG_KEY);
+        localStorage.removeItem(INACTIVITY_EXPIRED_NOTICE_KEY);
+      } catch {}
 
-      } catch (err) {
-        alert('Erro ao salvar senha.');
+      if (sameUser) {
+        // Mesmo usuário retomando após bloqueio por 15 min: mantém exatamente a mesma tela, modais e dados digitados!
+        setLoggedUser(authenticatedUser);
+        return;
       }
+
+      // Outro usuário entrou no aparelho bloqueado: limpa a sessão anterior por segurança
+      clearInactivityResumeSnapshots();
+      resetOpenModalsForUserSwitch();
+      setLoggedUser(authenticatedUser);
+      applyUserLanding(authenticatedUser);
       return;
     }
 
-    const normalizeStr = (s: string) =>
-      (s || '')
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .toLowerCase()
-        .trim();
+    const restoredFromReload = tryRestoreInactivityResumeForUser(authenticatedUser);
+    if (restoredFromReload) {
+      setLoggedUser(authenticatedUser);
+      return;
+    }
 
-    const isPasswordMatch =
-      user.password === pass ||
-      (user.password || '').trim() === (pass || '').trim() ||
-      normalizeStr(user.password) === normalizeStr(pass);
+    clearInactivityResumeSnapshots();
+    setLoggedUser(authenticatedUser);
+    applyUserLanding(authenticatedUser);
+  };
 
-    if (isPasswordMatch) {
-      recordAccessLog(user, 'login');
-      setLoggedUser(user);
-      localStorage.setItem('manupackaging_user', JSON.stringify(user));
-      applyUserLanding(user);
-    } else {
-      alert('Senha incorreta.');
+  const handleLogin = async (matricula: string, pass: string, confirmPas?: string) => {
+    setLoginError(null);
+    setIsLoggingIn(true);
+    try {
+      const cleanMat = String(matricula || '').trim();
+      const inputPass = String(pass ?? '');
+      const normalizeStr = (s: unknown) =>
+        String(s ?? '')
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .toLowerCase()
+          .trim();
+
+      const checkPassMatch = (stored: unknown, entered: string): boolean => {
+        const s = String(stored ?? '');
+        if (!s.trim()) return false;
+        return (
+          s === entered ||
+          s.trim() === entered.trim() ||
+          normalizeStr(s) === normalizeStr(entered)
+        );
+      };
+
+      const completeLogin = completeSessionLogin;
+
+      let dbUser = pickBestSystemUserByRegistration(systemUsers, cleanMat);
+      let user =
+        dbUser ||
+        (discoveredUser && String(discoveredUser.registration || '').trim() === cleanMat
+          ? discoveredUser
+          : null);
+
+      const needsLiveRefresh =
+        !user ||
+        (!user.isFirstAccess &&
+          !checkPassMatch(user.password, inputPass) &&
+          !(cleanMat === '1010' && !String(user.password || '').trim() && inputPass.trim() === '1010'));
+
+      if (needsLiveRefresh) {
+        try {
+          const freshRows = await fetchSystemUsersFromSupabase(true);
+          if (Array.isArray(freshRows) && freshRows.length > 0) {
+            const mappedFresh = freshRows.map((raw: SystemUser) => {
+              const normName = (raw.name || '').trim().toLowerCase();
+              const foundKey = findManualMapKey(normName);
+              if (foundKey) {
+                const updated = MANUAL_MAP[foundKey];
+                return { ...raw, name: updated.name, registration: updated.registration };
+              }
+              return raw;
+            });
+            setSystemUsers(mappedFresh);
+            const freshMatch = pickBestSystemUserByRegistration(mappedFresh, cleanMat);
+            if (freshMatch) {
+              dbUser = freshMatch;
+              user = freshMatch;
+              setDiscoveredUser(freshMatch);
+            }
+          }
+        } catch {}
+      }
+
+      // Default Admin Check (usa senha padrão '1010' apenas quando não houver senha customizada salva para a matrícula 1010)
+      if (cleanMat === '1010' && (!dbUser || !String(dbUser.password || '').trim())) {
+        if (inputPass.trim() === '1010') {
+          const defaultAdmin: SystemUser = dbUser
+            ? { ...dbUser, isFirstAccess: false, password: '1010' }
+            : {
+                id: 'admin_1010',
+                name: 'Administrador Padrão',
+                registration: '1010',
+                role: 'Administrador',
+                password: '1010',
+                isFirstAccess: false,
+                sessionVersion: 0,
+                permissions: {
+                  canViewDashboard: true,
+                  canViewReports: true,
+                  canViewPersonnel: true,
+                  canManageSettings: true,
+                  canEditProduction: true,
+                  canManagePersonnel: true,
+                  isReadOnly: false
+                }
+              };
+          completeLogin(defaultAdmin);
+          return;
+        }
+        setLoginError('Senha incorreta. Verifique sua senha e tente novamente.');
+        return;
+      }
+
+      if (!user) {
+        setLoginError('Matrícula não encontrada no cadastro do sistema.');
+        return;
+      }
+
+      if (user.isFirstAccess) {
+        if (!inputPass.trim() || inputPass.trim().length < 4) {
+          setLoginError('A senha deve ter pelo menos 4 caracteres.');
+          return;
+        }
+        if (inputPass !== String(confirmPas ?? '')) {
+          setLoginError('As senhas digitadas não coincidem.');
+          return;
+        }
+
+        const updated: SystemUser = {
+          ...user,
+          password: inputPass.trim(),
+          isFirstAccess: false,
+          passwordChangedAt: new Date().toISOString()
+        };
+        await saveSystemUserToSupabase(updated);
+        setSystemUsers(prev => prev.map(u => (u.id === updated.id ? updated : u)));
+        completeLogin(updated);
+        return;
+      }
+
+      // Proteção contra bloqueio caso o usuário tenha ficado sem senha definida
+      if (!String(user.password || '').trim()) {
+        setDiscoveredUser({ ...user, isFirstAccess: true });
+        setLoginError('Este usuário está sem senha cadastrada. Defina uma nova senha abaixo.');
+        return;
+      }
+
+      if (checkPassMatch(user.password, inputPass)) {
+        completeLogin(user);
+      } else {
+        setLoginError('Senha incorreta. Verifique a senha cadastrada e tente novamente.');
+      }
+    } catch (err) {
+      console.error('Erro ao realizar login:', err);
+      setLoginError('Não foi possível validar o acesso agora. Tente novamente.');
+    } finally {
+      setIsLoggingIn(false);
     }
   };
 
@@ -5102,10 +5956,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
         
         const success = await authenticateBiometrics(user.biometricId);
         if (success) {
-          recordAccessLog(user, 'login');
-          setLoggedUser(user);
-          localStorage.setItem('manupackaging_user', JSON.stringify(user));
-          applyUserLanding(user);
+          completeSessionLogin(user);
           setBiometricScanStatus('success');
           setTimeout(() => {
             setIsBiometricModalOpen(false);
@@ -7580,7 +8431,11 @@ Atenciosamente,
     setRibbonJumboM2(String(entry.jumboM2));
     setRibbonJumboType(entry.jumboType || '');
     setRibbonMachine(entry.machine || '');
-    setRibbonTargetDailyM2(entry.targetDailyM2 ? String(entry.targetDailyM2) : '');
+    setRibbonTargetDailyM2(
+      entry.nominalBaseTargetM2 && entry.nominalBaseTargetM2 > 0
+        ? String(entry.nominalBaseTargetM2)
+        : (entry.targetDailyM2 ? String(entry.targetDailyM2) : '')
+    );
     setRibbonRollsCount(entry.rollsCount ? String(entry.rollsCount) : '');
     setRibbonRollWidth(entry.rollWidth ? String(entry.rollWidth) : '');
     setRibbonRollLength(entry.rollLength ? String(entry.rollLength) : '');
@@ -7621,6 +8476,7 @@ Atenciosamente,
     const dataToExport = filteredRibbonEntries.map(e => {
       const lostM2Value = e.wasteWeight > 0 && e.jumboType ? calculateLostM2(e.wasteWeight, e.jumboType) : 0;
       const stops = (e.stoppedMinutes || 0) || ((e.manutencaoMin || 0) + (e.processoMin || 0) + (e.outrosMin || 0));
+      const recalc = recalculateNov2026RibbonTargets(e);
       return {
         'Data': e.date.split('-').reverse().join('/'),
         'Operador': e.isNoWorkDay ? '(MÁQUINA PARADA)' : e.isMaintenanceEntry ? (e.operator ? `${e.operator} (EM MANUTENÇÃO)` : '(EM MANUTENÇÃO)') : e.operator,
@@ -7628,8 +8484,8 @@ Atenciosamente,
         'Máquina': e.machine || '',
         'Tipo de Jumbo': e.jumboType || '',
         'M² Produzido': e.producedM2,
-        'Meta Nominal (m²)': e.nominalBaseTargetM2 || e.targetDailyM2 || 0,
-        'Meta Ajustada c/ Paradas (m²)': e.targetDailyM2 || 0,
+        'Meta Nominal (m²)': recalc.nominalBaseTargetM2 || e.targetDailyM2 || 0,
+        'Meta Ajustada c/ Paradas (m²)': recalc.targetDailyM2 || e.targetDailyM2 || 0,
         'M² Não Conforme': e.rejectedM2,
         'Aproveitamento (%)': e.producedM2 > 0 ? (((e.producedM2 - e.rejectedM2) / e.producedM2) * 100).toFixed(2) + '%' : '0%',
         'Tempo Parado (min)': stops,
@@ -11167,6 +12023,69 @@ Atenciosamente,
     }
   };
 
+  const exportWeeklyCompleteReportToPDF = async (
+    weekStart: string,
+    weekEnd: string,
+    mode: 'complete' | 'executive' = weeklyReportMode
+  ) => {
+    if (isReadOnlyAccount) {
+      handleBlockedReadOnlyAction('Download Bloqueado', 'No Modo de Leitura não é permitido baixar ou exportar relatórios.');
+      return;
+    }
+    setIsGeneratingWeeklyPdf(true);
+    try {
+      let maintenanceIssues: MaintenanceIssue[] = [];
+      try {
+        maintenanceIssues = await fetchMaintenanceIssuesFromSupabase();
+      } catch {
+        maintenanceIssues = [];
+      }
+      const reportPayload = {
+        weekStart,
+        weekEnd,
+        productionData,
+        ribbonEntries,
+        goals,
+        ribbonGoals,
+        eremaGoals,
+        extrusionWasteLimit,
+        extrusionWasteLimits,
+        employees,
+        vacations,
+        stockEntries,
+        operatorPenalties,
+        maintenanceIssues,
+        loggedUser,
+        systemLogo,
+        systemName,
+      };
+      const doc =
+        mode === 'executive'
+          ? await generateWeeklyExecutiveBoardReportPDF(reportPayload)
+          : await generateWeeklyCompleteReportPDF(reportPayload);
+      const brStart = weekStart.split('-').reverse().join('/');
+      const brEnd = weekEnd.split('-').reverse().join('/');
+      setIsWeeklyReportModalOpen(false);
+      setPdfModal({
+        isOpen: true,
+        doc,
+        filename:
+          mode === 'executive'
+            ? `Relatorio_Semanal_Diretoria_${weekStart}_a_${weekEnd}.pdf`
+            : `Relatorio_Semanal_Completo_${weekStart}_a_${weekEnd}.pdf`,
+        title:
+          mode === 'executive'
+            ? `Relatório Semanal Diretoria (Resumo Executivo) — ${brStart} a ${brEnd}`
+            : `Relatório Semanal Completo (Seg a Dom) — ${brStart} a ${brEnd}`,
+      });
+    } catch (err) {
+      console.error('Erro ao gerar relatório semanal:', err);
+      alert('Ocorreu um erro ao gerar o Relatório Semanal em PDF.');
+    } finally {
+      setIsGeneratingWeeklyPdf(false);
+    }
+  };
+
   const handleSaveTraining = async (data: Partial<TrainingRecord>) => {
     if (isReadOnlyAccount) {
       handleBlockedReadOnlyAction('Gravação Bloqueada', 'O Modo de Leitura não permite criar ou alterar fichas de treinamento.');
@@ -13763,9 +14682,8 @@ Atenciosamente,
     );
   }
 
-  if (!loggedUser) {
-    return (
-      <div className="h-screen max-h-screen w-screen overflow-hidden flex items-center justify-center p-2 sm:p-4 select-none relative bg-slate-950">
+  const renderLoginView = (isLockOverlay = false) => (
+      <div className={isLockOverlay ? 'fixed inset-0 z-[999999] overflow-hidden flex items-center justify-center p-2 sm:p-4 select-none bg-slate-950' : 'h-screen max-h-screen w-screen overflow-hidden flex items-center justify-center p-2 sm:p-4 select-none relative bg-slate-950'}>
         {/* Imagem de Fundo da Tela exatamente como estava */}
         <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none">
           <img 
@@ -13805,6 +14723,21 @@ Atenciosamente,
                 <ShieldCheck size={12} className="text-cyan-400"/> ÁREA RESTRITA
               </p>
            </div>
+
+            {forcedLogoutNotice && (
+              <div className="mb-3 p-3 rounded-2xl bg-amber-950/75 border border-amber-400/50 text-amber-100 text-[10px] font-bold flex items-start gap-2 animate-in fade-in slide-in-from-top-1">
+                <AlertCircle size={15} className="text-amber-400 shrink-0 mt-0.5" />
+                <span className="flex-1 leading-snug">{forcedLogoutNotice}</span>
+                <button
+                  type="button"
+                  onClick={() => setForcedLogoutNotice(null)}
+                  className="text-amber-300/80 hover:text-white shrink-0"
+                  aria-label="Fechar aviso"
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            )}
 
             <div className="space-y-2.5">
                 <div className="relative group">
@@ -13919,17 +14852,32 @@ Atenciosamente,
                       <input 
                         type="password" 
                         value={loginPass} 
-                        onChange={e => setLoginPass(e.target.value)}
+                        onChange={e => {
+                          setLoginPass(e.target.value);
+                          if (loginError) setLoginError(null);
+                        }}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter' && loginPass && !isInitializing && !isLoggingIn) {
+                            handleLogin(loginMatricula, loginPass);
+                          }
+                        }}
                         className="w-full bg-[#061220]/90 border border-cyan-500/50 focus:border-cyan-400 focus:ring-2 focus:ring-cyan-500/30 text-white placeholder:text-slate-500 rounded-2xl px-4 py-2.5 font-bold text-xs sm:text-sm outline-none transition-all shadow-[inset_0_2px_4px_rgba(0,0,0,0.5)]"
                         placeholder="••••••••"
                       />
                     </div>
+                    {loginError && (
+                      <div className="p-2.5 rounded-2xl bg-rose-950/80 border border-rose-400/50 text-rose-100 text-[10px] font-bold flex items-center gap-2 animate-in fade-in slide-in-from-top-1">
+                        <AlertCircle size={14} className="text-rose-400 shrink-0" />
+                        <span className="leading-snug">{loginError}</span>
+                      </div>
+                    )}
                     <button 
+                      type="button"
                       onClick={() => handleLogin(loginMatricula, loginPass)}
                       className="w-full py-2.5 sm:py-3 bg-gradient-to-r from-cyan-600 via-blue-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 text-white rounded-2xl font-black text-xs uppercase tracking-widest shadow-[0_0_25px_rgba(6,182,212,0.35)] active:scale-95 transition-all flex items-center justify-center gap-2 mt-1 disabled:opacity-40 border border-cyan-400/30 cursor-pointer"
-                      disabled={isInitializing || !loginPass}
+                      disabled={isInitializing || isLoggingIn || !loginPass}
                     >
-                      {isInitializing ? 'Carregando...' : 'Entrar no Sistema'} <ChevronRight size={15} />
+                      {isInitializing ? 'Carregando...' : isLoggingIn ? 'Validando...' : 'Entrar no Sistema'} <ChevronRight size={15} />
                     </button>
                     {discoveredUser?.biometricId && biometricSupported && (
                       <button 
@@ -13969,11 +14917,20 @@ Atenciosamente,
                       </div>
                     </div>
 
+                    {loginError && (
+                      <div className="p-2.5 rounded-2xl bg-rose-950/80 border border-rose-400/50 text-rose-100 text-[10px] font-bold flex items-center gap-2 animate-in fade-in slide-in-from-top-1">
+                        <AlertCircle size={14} className="text-rose-400 shrink-0" />
+                        <span className="leading-snug">{loginError}</span>
+                      </div>
+                    )}
+
                     <button 
+                      type="button"
+                      disabled={isLoggingIn}
                       onClick={() => handleLogin(loginMatricula, loginPass, confirmLoginPass)}
-                      className="w-full py-2.5 sm:py-3 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white rounded-2xl font-black text-xs uppercase tracking-widest shadow-[0_0_25px_rgba(16,185,129,0.35)] active:scale-95 transition-all flex items-center justify-center gap-2 mt-1 border border-emerald-400/30 cursor-pointer"
+                      className="w-full py-2.5 sm:py-3 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white rounded-2xl font-black text-xs uppercase tracking-widest shadow-[0_0_25px_rgba(16,185,129,0.35)] active:scale-95 transition-all flex items-center justify-center gap-2 mt-1 border border-emerald-400/30 cursor-pointer disabled:opacity-40"
                     >
-                      Ativar Conta e Biometria <Target size={15} />
+                      {isLoggingIn ? 'Salvando...' : 'Ativar Conta e Biometria'} <Target size={15} />
                     </button>
                   </div>
                 )}
@@ -14184,12 +15141,20 @@ Atenciosamente,
           systemName={loginSystemName}
         />
       </div>
-    );
+  );
+
+  if (!loggedUser) {
+    return renderLoginView(false);
   }
 
-
   return (
-    <div className={`min-h-screen bg-[#f8fafc] ${isStandalone ? 'pt-safe' : ''} pb-24 w-full max-w-full overflow-x-hidden relative`}>
+    <>
+      {inactivityLockedUser && renderLoginView(true)}
+      <div
+        className={`min-h-screen bg-[#f8fafc] ${isStandalone ? 'pt-safe' : ''} pb-24 w-full max-w-full overflow-x-hidden relative ${inactivityLockedUser ? 'pointer-events-none select-none' : ''}`}
+        aria-hidden={Boolean(inactivityLockedUser)}
+        {...(inactivityLockedUser ? ({ inert: '' } as any) : {})}
+      >
       {!isOnline && (
         <div className="bg-red-600 text-white text-[10px] font-black uppercase tracking-widest py-2 px-4 flex items-center justify-center gap-2 sticky top-0 z-[100] animate-in slide-in-from-top duration-300">
           <WifiOff size={14} /> Você está offline. Alguns dados podem estar desatualizados.
@@ -15776,20 +16741,14 @@ Atenciosamente,
                 </div>
                 <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
                   <button
-                    onClick={exportMonthlyReportToPDF}
-                    className="w-full sm:w-auto bg-white text-blue-600 hover:bg-blue-50 text-[9px] sm:text-[10px] font-black uppercase tracking-wider sm:tracking-widest px-4 py-3 sm:px-6 sm:py-3.5 rounded-xl sm:rounded-2xl shadow-lg transition-all active:scale-95 flex items-center justify-center gap-2 border border-white shrink-0 cursor-pointer"
-                    title="Baixar Relatório Mensal Consolidado da Extrusão em PDF"
+                    type="button"
+                    onClick={(e) => openReportDropdownMenu('extrusion', e)}
+                    className="overview-report-menu-trigger w-full sm:w-auto bg-white text-blue-600 hover:bg-blue-50 text-[9px] sm:text-[10px] font-black uppercase tracking-wider sm:tracking-widest px-4 py-3 sm:px-6 sm:py-3.5 rounded-xl sm:rounded-2xl shadow-lg transition-all active:scale-95 flex items-center justify-center gap-2 border border-white shrink-0 cursor-pointer"
+                    title="Abrir menu de relatórios em PDF (Extrusão, Geral Extrusão+Fita e Semanal Completo)"
                   >
                     <FileText size={14} />
-                    Baixar Relatório Extrusão (PDF)
-                  </button>
-                  <button
-                    onClick={exportIntegratedMonthlyReportToPDF}
-                    className="w-full sm:w-auto bg-blue-500/30 hover:bg-blue-500/50 text-white text-[9px] sm:text-[10px] font-black uppercase tracking-wider sm:tracking-widest px-4 py-3 sm:px-5 sm:py-3.5 rounded-xl sm:rounded-2xl shadow-md transition-all active:scale-95 flex items-center justify-center gap-2 border border-white/30 shrink-0 cursor-pointer"
-                    title="Baixar Relatório Mensal Integrado: Extrusão + Corte de Fita em PDF"
-                  >
-                    <Sparkles size={14} className="text-sky-300" />
-                    Relatório Geral (Extrusão + Fita)
+                    <span>Baixar Relatório (PDF)</span>
+                    <ChevronDown size={14} className={`transition-transform duration-200 ${reportMenuOpenSource === 'extrusion' ? 'rotate-180' : ''}`} />
                   </button>
                 </div>
               </div>
@@ -22173,31 +23132,17 @@ Atenciosamente,
                           <h2 className="text-xl sm:text-2xl font-black uppercase tracking-tight">META MENSAL</h2>
                         </div>
                         <div className="flex flex-wrap items-center gap-3 w-full lg:w-auto justify-between lg:justify-end">
-                          {/* Botões Oficiais de Baixar Relatório no Topo do Card de Desempenho */}
+                          {/* Menu Unificado de Baixar Relatórios no Topo do Card de Desempenho */}
                           <div className="flex flex-wrap items-center gap-2">
                             <button
-                              onClick={exportRibbonMonthlyReportToPDF}
-                              className="bg-white text-blue-600 hover:bg-blue-50 text-[9px] sm:text-[10px] font-black uppercase tracking-wider sm:tracking-widest px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl sm:rounded-2xl shadow-md transition-all active:scale-95 flex items-center gap-1.5 border border-white cursor-pointer"
-                              title="Baixar Relatório Mensal Consolidado do Corte de Fita em PDF"
+                              type="button"
+                              onClick={(e) => openReportDropdownMenu('ribbon_top', e)}
+                              className="overview-report-menu-trigger bg-white text-blue-600 hover:bg-blue-50 text-[9px] sm:text-[10px] font-black uppercase tracking-wider sm:tracking-widest px-3.5 sm:px-5 py-2 sm:py-2.5 rounded-xl sm:rounded-2xl shadow-md transition-all active:scale-95 flex items-center gap-1.5 border border-white cursor-pointer"
+                              title="Abrir menu de relatórios em PDF (Corte de Fita, Extrusão, Geral, Semanal Completo e OEE)"
                             >
                               <FileText size={14} className="text-blue-600" />
-                              Baixar Relatório Fita (PDF)
-                            </button>
-                            <button
-                              onClick={exportIntegratedMonthlyReportToPDF}
-                              className="bg-sky-500/30 hover:bg-sky-500/50 text-white text-[9px] sm:text-[10px] font-black uppercase tracking-wider sm:tracking-widest px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl sm:rounded-2xl shadow-md transition-all active:scale-95 flex items-center gap-1.5 border border-white/30 cursor-pointer"
-                              title="Baixar Relatório Mensal Integrado: Extrusão + Corte de Fita em PDF"
-                            >
-                              <Sparkles size={14} className="text-sky-300" />
-                              Relatório Geral (Extrusão + Fita)
-                            </button>
-                            <button
-                              onClick={handleDownloadOeeReport}
-                              className="bg-emerald-550 hover:bg-emerald-600 text-white text-[9px] sm:text-[10px] font-black uppercase tracking-wider sm:tracking-widest px-3 sm:px-4 py-2 sm:py-2.5 rounded-xl sm:rounded-2xl shadow-md transition-all active:scale-95 flex items-center gap-1.5 border border-emerald-400 cursor-pointer"
-                              title="Baixar Relatório Executivo de OEE, Disponibilidade e Eficiência de Máquinas (PDF)"
-                            >
-                              <Activity size={14} className="text-emerald-200" />
-                              Relatório OEE (PDF)
+                              <span>Baixar Relatório (PDF)</span>
+                              <ChevronDown size={13} className={`transition-transform duration-200 ${reportMenuOpenSource === 'ribbon_top' ? 'rotate-180' : ''}`} />
                             </button>
                           </div>
 
@@ -22381,28 +23326,14 @@ Atenciosamente,
                         </div>
                         <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
                           <button
-                            onClick={exportRibbonMonthlyReportToPDF}
-                            className="w-full sm:w-auto bg-white text-blue-600 hover:bg-blue-50 text-[9px] sm:text-[10px] font-black uppercase tracking-wider sm:tracking-widest px-4 py-3 sm:px-6 sm:py-3.5 rounded-xl sm:rounded-2xl shadow-lg transition-all active:scale-95 flex items-center justify-center gap-2 border border-white shrink-0 cursor-pointer"
-                            title="Baixar Relatório Mensal Consolidado do Corte de Fita em PDF"
+                            type="button"
+                            onClick={(e) => openReportDropdownMenu('ribbon_bottom', e)}
+                            className="overview-report-menu-trigger w-full sm:w-auto bg-white text-blue-600 hover:bg-blue-50 text-[9px] sm:text-[10px] font-black uppercase tracking-wider sm:tracking-widest px-4 py-3 sm:px-6 sm:py-3.5 rounded-xl sm:rounded-2xl shadow-lg transition-all active:scale-95 flex items-center justify-center gap-2 border border-white shrink-0 cursor-pointer"
+                            title="Abrir menu de relatórios em PDF (Corte de Fita, Extrusão, Geral, Semanal Completo e OEE)"
                           >
                             <FileText size={14} />
-                            Baixar Relatório Fita (PDF)
-                          </button>
-                          <button
-                            onClick={exportIntegratedMonthlyReportToPDF}
-                            className="w-full sm:w-auto bg-sky-500/30 hover:bg-sky-500/50 text-white text-[9px] sm:text-[10px] font-black uppercase tracking-wider sm:tracking-widest px-4 py-3 sm:px-5 sm:py-3.5 rounded-xl sm:rounded-2xl shadow-md transition-all active:scale-95 flex items-center justify-center gap-2 border border-white/30 shrink-0 cursor-pointer"
-                            title="Baixar Relatório Mensal Integrado: Extrusão + Corte de Fita em PDF"
-                          >
-                            <Sparkles size={14} className="text-sky-300" />
-                            Relatório Geral (Extrusão + Fita)
-                          </button>
-                          <button
-                            onClick={handleDownloadOeeReport}
-                            className="w-full sm:w-auto bg-emerald-550 hover:bg-emerald-600 text-white text-[9px] sm:text-[10px] font-black uppercase tracking-wider sm:tracking-widest px-4 py-3 sm:px-5 sm:py-3.5 rounded-xl sm:rounded-2xl shadow-md transition-all active:scale-95 flex items-center justify-center gap-2 border border-emerald-400 shrink-0 cursor-pointer"
-                            title="Baixar Relatório Executivo de OEE, Disponibilidade e Eficiência de Máquinas (PDF)"
-                          >
-                            <Activity size={14} className="text-emerald-200" />
-                            Relatório OEE & Disponibilidade (PDF)
+                            <span>Baixar Relatório (PDF)</span>
+                            <ChevronDown size={14} className={`transition-transform duration-200 ${reportMenuOpenSource === 'ribbon_bottom' ? 'rotate-180' : ''}`} />
                           </button>
                         </div>
                       </div>
@@ -24384,20 +25315,26 @@ Atenciosamente,
                             </td>
                             <td className="py-3.5 px-4 text-right font-extrabold text-slate-800">
                               <div>{entry.producedM2.toLocaleString('pt-BR')} m²</div>
-                              {entry.targetDailyM2 && (
-                                <div className="text-[9px] font-bold">
-                                  <span className="text-slate-400">Meta: </span>
-                                  <span className={entry.producedM2 >= entry.targetDailyM2 ? 'text-emerald-700 font-black' : 'text-amber-700 font-black'}>
-                                    {entry.targetDailyM2.toLocaleString('pt-BR')} m²
-                                    {entry.producedM2 >= entry.targetDailyM2 ? ' ✅' : ' ⚠️'}
-                                  </span>
-                                  {entry.nominalBaseTargetM2 && entry.nominalBaseTargetM2 > entry.targetDailyM2 && (
-                                    <div className="text-[8px] text-indigo-600 font-semibold" title={`Meta nominal de ${entry.nominalBaseTargetM2.toLocaleString('pt-BR')} m² abatida proporcionalmente por paradas de máquina`}>
-                                      (Base {entry.nominalBaseTargetM2.toLocaleString('pt-BR')} m² • abatida)
-                                    </div>
-                                  )}
-                                </div>
-                              )}
+                              {(() => {
+                                const recalc = recalculateNov2026RibbonTargets(entry);
+                                const effTarget = entry.date >= '2026-11-01' ? recalc.targetDailyM2 : (entry.targetDailyM2 || 0);
+                                const nomBase = entry.date >= '2026-11-01' ? recalc.nominalBaseTargetM2 : (entry.nominalBaseTargetM2 || 0);
+                                if (!effTarget && !entry.targetDailyM2) return null;
+                                return (
+                                  <div className="text-[9px] font-bold">
+                                    <span className="text-slate-400">Meta: </span>
+                                    <span className={entry.producedM2 >= effTarget ? 'text-emerald-700 font-black' : 'text-amber-700 font-black'}>
+                                      {effTarget.toLocaleString('pt-BR')} m²
+                                      {entry.producedM2 >= effTarget ? ' ✅' : ' ⚠️'}
+                                    </span>
+                                    {nomBase > effTarget && (
+                                      <div className="text-[8px] text-indigo-600 font-semibold" title={`Meta nominal de ${nomBase.toLocaleString('pt-BR')} m² abatida proporcionalmente por paradas de máquina`}>
+                                        (Base {nomBase.toLocaleString('pt-BR')} m² • abatida)
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })()}
                             </td>
                             <td className="py-3.5 px-4 text-center font-sans">
                               {(() => {
@@ -26415,6 +27352,7 @@ Atenciosamente,
         collaborators={collaborators}
         loggedUser={loggedUser}
         setLoggedUser={setLoggedUser}
+        onForceLogoutAllDevices={handleForceLogoutAllDevices}
       />
 
       <ActiveUsersModal
@@ -26948,6 +27886,362 @@ Atenciosamente,
           ))}
         </AnimatePresence>
       </div>
+
+      {/* Menu Dropdown Portal de Relatórios da Visão Geral */}
+      {reportMenuOpenSource && reportMenuPos && typeof document !== 'undefined' && createPortal(
+        <div
+          className="overview-report-menu-popover fixed z-[99999] w-[310px] bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+          style={{ top: `${reportMenuPos.top}px`, left: `${reportMenuPos.left}px` }}
+        >
+          <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-100 flex items-center justify-between">
+            <span className="text-[10px] font-black text-slate-600 uppercase tracking-widest">
+              Central de Relatórios (PDF)
+            </span>
+            <button
+              type="button"
+              onClick={() => setReportMenuOpenSource(null)}
+              className="text-slate-400 hover:text-slate-700 p-0.5 rounded cursor-pointer"
+            >
+              <X size={14} />
+            </button>
+          </div>
+          <div className="p-2 space-y-1">
+            {reportMenuOpenSource !== 'extrusion' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setReportMenuOpenSource(null);
+                  exportRibbonMonthlyReportToPDF();
+                }}
+                className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-teal-50 transition-colors flex items-start gap-3 group cursor-pointer"
+              >
+                <div className="w-8 h-8 rounded-lg bg-teal-50 text-teal-600 group-hover:bg-teal-600 group-hover:text-white flex items-center justify-center shrink-0 transition-colors">
+                  <Scissors size={15} />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-black text-slate-800 uppercase tracking-tight">Relatório Corte de Fita (PDF)</p>
+                  <p className="text-[10px] text-slate-500 font-medium leading-tight mt-0.5">
+                    Metas, Ghezzi/Lintech/Wultec, jumbos e operadores.
+                  </p>
+                </div>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setReportMenuOpenSource(null);
+                exportMonthlyReportToPDF();
+              }}
+              className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-blue-50 transition-colors flex items-start gap-3 group cursor-pointer"
+            >
+              <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 group-hover:bg-blue-600 group-hover:text-white flex items-center justify-center shrink-0 transition-colors">
+                <FileText size={15} />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-black text-slate-800 uppercase tracking-tight">Relatório Extrusão (PDF)</p>
+                <p className="text-[10px] text-slate-500 font-medium leading-tight mt-0.5">
+                  Cast 1, Cast 2, Erema, perdas, paradas e gráficos BI.
+                </p>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setReportMenuOpenSource(null);
+                exportIntegratedMonthlyReportToPDF();
+              }}
+              className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-indigo-50 transition-colors flex items-start gap-3 group cursor-pointer"
+            >
+              <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 group-hover:bg-indigo-600 group-hover:text-white flex items-center justify-center shrink-0 transition-colors">
+                <Sparkles size={15} />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-black text-slate-800 uppercase tracking-tight">Relatório Geral (Extrusão + Fita)</p>
+                <p className="text-[10px] text-slate-500 font-medium leading-tight mt-0.5">
+                  Documento consolidado mensal de todos os setores.
+                </p>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setReportMenuOpenSource(null);
+                setWeeklyReportMode('complete');
+                setIsWeeklyReportModalOpen(true);
+              }}
+              className="w-full text-left px-3 py-2.5 rounded-xl bg-amber-50/70 hover:bg-amber-100/80 border border-amber-200/80 transition-colors flex items-start gap-3 group cursor-pointer"
+            >
+              <div className="w-8 h-8 rounded-lg bg-amber-500 text-white flex items-center justify-center shrink-0 shadow-xs">
+                <Calendar size={15} />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-black text-slate-900 uppercase tracking-tight">Relatório Semanal Completo (Seg a Dom)</p>
+                <p className="text-[10px] text-amber-900/80 font-semibold leading-tight mt-0.5">
+                  Extrusão + Reciclagem + Fita separados por setor, produtividade total, OEE, manutenção e todos os gráficos.
+                </p>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setReportMenuOpenSource(null);
+                setWeeklyReportMode('executive');
+                setIsWeeklyReportModalOpen(true);
+              }}
+              className="w-full text-left px-3 py-2.5 rounded-xl bg-slate-900/5 hover:bg-slate-900/10 border border-slate-300/80 transition-colors flex items-start gap-3 group cursor-pointer"
+            >
+              <div className="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center shrink-0 shadow-xs">
+                <Briefcase size={15} />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-black text-slate-900 uppercase tracking-tight">Relatório Semanal Diretoria (Resumo)</p>
+                <p className="text-[10px] text-slate-600 font-semibold leading-tight mt-0.5">
+                  Resumo executivo em 1 página com metas, OEE, perdas, paradas e alertas de todos os setores.
+                </p>
+              </div>
+            </button>
+
+            {reportMenuOpenSource !== 'extrusion' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setReportMenuOpenSource(null);
+                  handleDownloadOeeReport();
+                }}
+                className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-emerald-50 transition-colors flex items-start gap-3 group cursor-pointer"
+              >
+                <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 group-hover:bg-emerald-600 group-hover:text-white flex items-center justify-center shrink-0 transition-colors">
+                  <Activity size={15} />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-black text-slate-800 uppercase tracking-tight">Relatório OEE &amp; Disponibilidade (PDF)</p>
+                  <p className="text-[10px] text-slate-500 font-medium leading-tight mt-0.5">
+                    Auditoria TPM, MTBF, MTTR e disponibilidade global.
+                  </p>
+                </div>
+              </button>
+            )}
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Modal de Seleção de Semana (Segunda a Domingo) para os Relatórios Semanais */}
+      {isWeeklyReportModalOpen && (
+        <div className="fixed inset-0 z-[99998] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
+          <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden">
+            <div className="bg-slate-900 text-white px-6 py-4 flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className={`w-9 h-9 rounded-xl text-white flex items-center justify-center shrink-0 ${weeklyReportMode === 'executive' ? 'bg-blue-600' : 'bg-amber-500'}`}>
+                  {weeklyReportMode === 'executive' ? <Briefcase size={18} /> : <Calendar size={18} />}
+                </div>
+                <div>
+                  <h3 className="text-sm font-black uppercase tracking-tight">
+                    {weeklyReportMode === 'executive'
+                      ? 'Relatório Semanal Diretoria (Seg a Dom)'
+                      : 'Relatório Semanal Completo (Seg a Dom)'}
+                  </h3>
+                  <p className="text-[11px] text-slate-300 font-medium">
+                    {weeklyReportMode === 'executive'
+                      ? 'Resumo Executivo de 1 Página • Todos os Setores'
+                      : 'PDF Único por Setores • Produtividade & Todos os Gráficos'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isGeneratingWeeklyPdf}
+                onClick={() => setIsWeeklyReportModalOpen(false)}
+                className="text-slate-400 hover:text-white p-1.5 rounded-lg cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-5">
+              {/* Seletor de Formato Semanal: Completo vs Resumo Diretoria */}
+              <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-100 rounded-xl border border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setWeeklyReportMode('complete')}
+                  className={`py-2 px-3 rounded-lg text-[11px] font-black uppercase tracking-tight transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                    weeklyReportMode === 'complete'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  <Calendar size={13} />
+                  <span>Completo (Detalhado)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWeeklyReportMode('executive')}
+                  className={`py-2 px-3 rounded-lg text-[11px] font-black uppercase tracking-tight transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                    weeklyReportMode === 'executive'
+                      ? 'bg-slate-900 text-white shadow-xs'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  <Briefcase size={13} />
+                  <span>Resumo Diretoria (1 Pág.)</span>
+                </button>
+              </div>
+
+              {/* Atalhos rápidos e Navegação Semanal */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setWeeklyReportRefDate(new Date().toLocaleDateString('sv-SE'))}
+                    className="px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-black uppercase tracking-wide cursor-pointer"
+                  >
+                    Semana Atual
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const d = new Date();
+                      d.setDate(d.getDate() - 7);
+                      setWeeklyReportRefDate(d.toLocaleDateString('sv-SE'));
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-black uppercase tracking-wide cursor-pointer"
+                  >
+                    Semana Passada
+                  </button>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const [y, m, d] = weeklyReportRefDate.split('-').map(Number);
+                      const dt = new Date(y, m - 1, d - 7);
+                      setWeeklyReportRefDate(dt.toLocaleDateString('sv-SE'));
+                    }}
+                    className="p-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 cursor-pointer"
+                    title="Voltar 1 semana"
+                  >
+                    <ChevronLeft size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const [y, m, d] = weeklyReportRefDate.split('-').map(Number);
+                      const dt = new Date(y, m - 1, d + 7);
+                      setWeeklyReportRefDate(dt.toLocaleDateString('sv-SE'));
+                    }}
+                    className="p-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 cursor-pointer"
+                    title="Avançar 1 semana"
+                  >
+                    <ChevronRight size={16} />
+                  </button>
+                </div>
+              </div>
+
+              {/* Seletor de Data Base (ajusta automaticamente para Segunda a Domingo) */}
+              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Período Considerado (Segunda a Domingo)</p>
+                    <p className="text-base font-black text-slate-900 mt-0.5 tabular-nums">
+                      {selectedWeeklyRange.start.split('-').reverse().join('/')} até {selectedWeeklyRange.end.split('-').reverse().join('/')}
+                    </p>
+                  </div>
+                  <input
+                    type="date"
+                    value={weeklyReportRefDate}
+                    onChange={(e) => {
+                      if (e.target.value) setWeeklyReportRefDate(e.target.value);
+                    }}
+                    className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    title="Selecione qualquer dia da semana desejada (ajusta automaticamente para Segunda a Domingo)"
+                  />
+                </div>
+
+                {/* Resumo ao vivo dos registros encontrados na semana selecionada */}
+                {(() => {
+                  const weekExt = productionData.filter(e => e && e.date >= selectedWeeklyRange.start && e.date <= selectedWeeklyRange.end);
+                  const weekRib = ribbonEntries.filter(e => e && e.date >= selectedWeeklyRange.start && e.date <= selectedWeeklyRange.end);
+                  const castNet = weekExt.filter(e => !(e.machine || '').toLowerCase().includes('erema')).reduce((a, b) => a + Number(b.netWeight || 0), 0);
+                  const ribNet = weekRib.reduce((a, b) => a + Number(b.producedM2 || 0), 0);
+                  return (
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-slate-200">
+                      <div className="bg-white rounded-xl p-2.5 border border-slate-200/80">
+                        <p className="text-[9px] font-black text-slate-400 uppercase">Extrusão (Lanç.)</p>
+                        <p className="text-sm font-black text-blue-600 tabular-nums">{weekExt.length}</p>
+                      </div>
+                      <div className="bg-white rounded-xl p-2.5 border border-slate-200/80">
+                        <p className="text-[9px] font-black text-slate-400 uppercase">Cast 1+2 (Líq.)</p>
+                        <p className="text-sm font-black text-slate-800 tabular-nums">{formatWeight(castNet)}</p>
+                      </div>
+                      <div className="bg-white rounded-xl p-2.5 border border-slate-200/80">
+                        <p className="text-[9px] font-black text-slate-400 uppercase">Corte Fita (Lanç.)</p>
+                        <p className="text-sm font-black text-teal-600 tabular-nums">{weekRib.length}</p>
+                      </div>
+                      <div className="bg-white rounded-xl p-2.5 border border-slate-200/80">
+                        <p className="text-[9px] font-black text-slate-400 uppercase">Fita Líquida</p>
+                        <p className="text-sm font-black text-slate-800 tabular-nums">{formatM2(ribNet)}</p>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+
+              <div className="text-xs text-slate-600 leading-relaxed bg-blue-50/70 border border-blue-100 rounded-2xl p-3.5">
+                {weeklyReportMode === 'executive' ? (
+                  <>
+                    Documento enxuto em <strong>1 página A4 para a Diretoria</strong>: consolida produção realizada vs meta semanal, variação frente à semana anterior, perdas/rendimento, OEE por máquina, 2 gráficos executivos, síntese de manutenção/estoque/RH e pontos críticos de atenção de <strong>todos os setores</strong>.
+                  </>
+                ) : (
+                  <>
+                    O relatório completo inclui análises separadas para <strong>Extrusão</strong>, <strong>Reciclagem (Erema)</strong>, <strong>Corte de Fita</strong> e <strong>Visão Integrada (OEE, Manutenção, Estoque e Pessoal)</strong>, com <strong>16 gráficos analíticos</strong> detalhados.
+                  </>
+                )}
+              </div>
+
+              <div className="flex items-center gap-3 pt-1">
+                <button
+                  type="button"
+                  disabled={isGeneratingWeeklyPdf}
+                  onClick={() => setIsWeeklyReportModalOpen(false)}
+                  className="flex-1 py-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-black uppercase text-slate-700 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={isGeneratingWeeklyPdf}
+                  onClick={() => exportWeeklyCompleteReportToPDF(selectedWeeklyRange.start, selectedWeeklyRange.end, weeklyReportMode)}
+                  className={`flex-2 py-3 px-5 rounded-xl text-white text-xs font-black uppercase tracking-wider shadow-lg flex items-center justify-center gap-2 cursor-pointer ${
+                    weeklyReportMode === 'executive'
+                      ? 'bg-slate-900 hover:bg-slate-800 disabled:bg-slate-500 shadow-slate-900/20'
+                      : 'bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 shadow-blue-500/20'
+                  }`}
+                >
+                  {isGeneratingWeeklyPdf ? (
+                    <>
+                      <Loader2 size={15} className="animate-spin" />
+                      <span>Gerando PDF...</span>
+                    </>
+                  ) : (
+                    <>
+                      <FileDown size={15} />
+                      <span>
+                        {weeklyReportMode === 'executive'
+                          ? 'Gerar Resumo Diretoria (PDF)'
+                          : 'Gerar Relatório Semanal (PDF)'}
+                      </span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       <ConfirmDialog
         isOpen={confirmDialog.isOpen}
@@ -27803,6 +29097,7 @@ Atenciosamente,
       </div>
 
     </div>
+    </>
   );
 };
 
@@ -28113,12 +29408,33 @@ const UserManagementModal: React.FC<{
   collaborators: Collaborator[];
   loggedUser?: SystemUser | null;
   setLoggedUser?: React.Dispatch<React.SetStateAction<SystemUser | null>>;
-}> = ({ isOpen, onClose, users, onUpdateUsers, availableRoles, collaborators, loggedUser, setLoggedUser }) => {
+  onForceLogoutAllDevices?: (
+    targetUser: SystemUser,
+    options?: { updatedUserOverride?: SystemUser; skipSave?: boolean; reason?: string }
+  ) => Promise<SystemUser | null>;
+}> = ({ isOpen, onClose, users, onUpdateUsers, availableRoles, collaborators, loggedUser, setLoggedUser, onForceLogoutAllDevices }) => {
   const defaultPermissions: UserPermissions = DEFAULT_FULL_PERMISSIONS;
+
+  const isCurrentReadOnly = Boolean(
+    loggedUser &&
+      (loggedUser.role === 'Modo Leitura' ||
+        (loggedUser.role || '').toLowerCase().includes('leitura') ||
+        loggedUser.registration === '9999' ||
+        !!loggedUser.permissions?.isReadOnly)
+  );
+  const isCurrentAdmin = Boolean(
+    loggedUser &&
+      (loggedUser.registration === '1010' ||
+        (loggedUser.role || '').toLowerCase().includes('administrador'))
+  );
+  const canManagePasswords = isCurrentAdmin && !isCurrentReadOnly;
 
   const [name, setName] = useState('');
   const [registration, setRegistration] = useState('');
   const [role, setRole] = useState(availableRoles[0] || '');
+  const [formPassword, setFormPassword] = useState('');
+  const [showFormPassword, setShowFormPassword] = useState(false);
+  const [formForceLogoutOnSave, setFormForceLogoutOnSave] = useState(true);
   const [permissions, setPermissions] = useState<UserPermissions>(() => createPresetPermissions('clear'));
   const [userToDelete, setUserToDelete] = useState<SystemUser | null>(null);
 
@@ -28130,21 +29446,50 @@ const UserManagementModal: React.FC<{
   const [expandedUserId, setExpandedUserId] = useState<string | null>(null);
   const [inlinePerms, setInlinePerms] = useState<Record<string, UserPermissions>>({});
   const [savingInlineId, setSavingInlineId] = useState<string | null>(null);
+
+  // Gestão de senhas e desconexão global (exclusivo para Administrador)
+  const [showAllPasswords, setShowAllPasswords] = useState(false);
+  const [revealedPasswordIds, setRevealedPasswordIds] = useState<Record<string, boolean>>({});
+  const [copiedPasswordId, setCopiedPasswordId] = useState<string | null>(null);
+  const [expandedPasswordUserId, setExpandedPasswordUserId] = useState<string | null>(null);
+  const [inlineNewPassword, setInlineNewPassword] = useState('');
+  const [showInlineNewPassword, setShowInlineNewPassword] = useState(false);
+  const [inlineForceLogoutOnSave, setInlineForceLogoutOnSave] = useState(true);
+  const [savingPasswordUserId, setSavingPasswordUserId] = useState<string | null>(null);
+  const [forcingLogoutUserId, setForcingLogoutUserId] = useState<string | null>(null);
+  const [passwordPanelError, setPasswordPanelError] = useState<string | null>(null);
+
   const [successToast, setSuccessToast] = useState<string | null>(null);
   const formTopRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (successToast) {
-      const timer = setTimeout(() => setSuccessToast(null), 3500);
+      const timer = setTimeout(() => setSuccessToast(null), 4000);
       return () => clearTimeout(timer);
     }
   }, [successToast]);
+
+  const formatShortDateTime = (iso?: string) => {
+    if (!iso) return null;
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return null;
+    return d.toLocaleString('pt-BR', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  };
 
   const resetForm = () => {
     setEditingUser(null);
     setName('');
     setRegistration('');
     setRole(availableRoles[0] || '');
+    setFormPassword('');
+    setShowFormPassword(false);
+    setFormForceLogoutOnSave(true);
     setPermissions(createPresetPermissions('clear'));
   };
 
@@ -28153,8 +29498,170 @@ const UserManagementModal: React.FC<{
     setName(u.name);
     setRegistration(u.registration);
     setRole(u.role);
+    setFormPassword(canManagePasswords ? (u.password || '') : '');
+    setShowFormPassword(false);
+    setFormForceLogoutOnSave(true);
     setPermissions(normalizeUserPermissions(u.permissions, u.role, u.registration));
     formTopRef.current?.scrollIntoView({ behavior: 'smooth' });
+  };
+
+  const toggleRevealUserPassword = (userId: string) => {
+    setRevealedPasswordIds(prev => ({ ...prev, [userId]: !prev[userId] }));
+  };
+
+  const handleCopyPassword = async (u: SystemUser) => {
+    if (!canManagePasswords || !u.password) return;
+    try {
+      await navigator.clipboard.writeText(u.password);
+      setCopiedPasswordId(u.id);
+      setSuccessToast(`Senha de "${u.name}" copiada para a área de transferência.`);
+      setTimeout(() => setCopiedPasswordId(prev => (prev === u.id ? null : prev)), 2000);
+    } catch {
+      setSuccessToast(`Senha de "${u.name}": ${u.password}`);
+    }
+  };
+
+  const toggleInlinePasswordPanel = (u: SystemUser) => {
+    if (!canManagePasswords) return;
+    setPasswordPanelError(null);
+    if (expandedPasswordUserId === u.id) {
+      setExpandedPasswordUserId(null);
+      setInlineNewPassword('');
+      setShowInlineNewPassword(false);
+    } else {
+      setExpandedUserId(null);
+      setExpandedPasswordUserId(u.id);
+      setInlineNewPassword('');
+      setShowInlineNewPassword(false);
+      setInlineForceLogoutOnSave(true);
+    }
+  };
+
+  const handleSaveInlinePassword = async (targetUser: SystemUser) => {
+    if (!canManagePasswords) return;
+    const cleanPass = inlineNewPassword.trim();
+    if (cleanPass.length < 4) {
+      setPasswordPanelError('A nova senha deve ter pelo menos 4 caracteres.');
+      return;
+    }
+    if (cleanPass.length > 128) {
+      setPasswordPanelError('A senha deve ter no máximo 128 caracteres.');
+      return;
+    }
+
+    setPasswordPanelError(null);
+    setSavingPasswordUserId(targetUser.id);
+    try {
+      const nowIso = new Date().toISOString();
+      const baseUpdated: SystemUser = {
+        ...targetUser,
+        password: cleanPass,
+        isFirstAccess: false,
+        passwordChangedAt: nowIso,
+      };
+
+      let finalUser: SystemUser = baseUpdated;
+      if (inlineForceLogoutOnSave && onForceLogoutAllDevices) {
+        const res = await onForceLogoutAllDevices(targetUser, {
+          updatedUserOverride: baseUpdated,
+          reason: `Alterou a senha e desconectou todos os aparelhos do usuário ${targetUser.name} (Matrícula ${targetUser.registration}).`,
+        });
+        if (res) finalUser = res;
+      } else {
+        const ok = await saveSystemUserToSupabase(baseUpdated);
+        if (!ok) throw new Error('Falha ao salvar nova senha no banco de dados.');
+        onUpdateUsers(prev => prev.map(u => (u.id === targetUser.id ? baseUpdated : u)));
+        if (loggedUser && (loggedUser.id === targetUser.id || loggedUser.registration === targetUser.registration) && setLoggedUser) {
+          setLoggedUser(baseUpdated);
+          try {
+            localStorage.setItem('manupackaging_user', JSON.stringify(baseUpdated));
+          } catch {}
+        }
+        logAuditEvent({
+          userId: loggedUser?.id || loggedUser?.registration || 'admin',
+          userName: loggedUser?.name || 'Administrador',
+          userRole: loggedUser?.role || 'Administrador',
+          action: 'UPDATE',
+          module: 'Configurações',
+          targetId: targetUser.id,
+          targetTitle: `Usuário ${targetUser.name} (${targetUser.registration})`,
+          reason: `Alterou a senha do usuário ${targetUser.name} (sem desconexão forçada).`,
+        }).catch(() => {});
+      }
+
+      if (editingUser?.id === targetUser.id) {
+        setEditingUser(finalUser);
+        setFormPassword(finalUser.password || '');
+      }
+
+      setInlineNewPassword('');
+      setShowInlineNewPassword(false);
+      setExpandedPasswordUserId(null);
+      setSuccessToast(
+        inlineForceLogoutOnSave
+          ? `Senha de "${targetUser.name}" alterada e todos os aparelhos foram desconectados!`
+          : `Senha de "${targetUser.name}" alterada com sucesso!`
+      );
+    } catch (err) {
+      console.error('Erro ao alterar senha:', err);
+      setPasswordPanelError('Erro ao salvar a nova senha no banco de dados. Tente novamente.');
+    } finally {
+      setSavingPasswordUserId(null);
+    }
+  };
+
+  const handleResetToFirstAccess = async (targetUser: SystemUser) => {
+    if (!canManagePasswords) return;
+    setPasswordPanelError(null);
+    setSavingPasswordUserId(targetUser.id);
+    try {
+      const nowIso = new Date().toISOString();
+      const baseUpdated: SystemUser = {
+        ...targetUser,
+        password: '',
+        isFirstAccess: true,
+        passwordChangedAt: nowIso,
+      };
+
+      if (inlineForceLogoutOnSave && onForceLogoutAllDevices) {
+        await onForceLogoutAllDevices(targetUser, {
+          updatedUserOverride: baseUpdated,
+          reason: `Resetou para Primeiro Acesso e desconectou todos os aparelhos de ${targetUser.name} (Matrícula ${targetUser.registration}).`,
+        });
+      } else {
+        const ok = await saveSystemUserToSupabase(baseUpdated);
+        if (!ok) throw new Error('Falha ao resetar senha no banco de dados.');
+        onUpdateUsers(prev => prev.map(u => (u.id === targetUser.id ? baseUpdated : u)));
+      }
+
+      setInlineNewPassword('');
+      setExpandedPasswordUserId(null);
+      setSuccessToast(
+        `Acesso de "${targetUser.name}" resetado para Primeiro Acesso${inlineForceLogoutOnSave ? ' e desconectado de todos os aparelhos' : ''}.`
+      );
+    } catch (err) {
+      console.error('Erro ao resetar senha:', err);
+      setPasswordPanelError('Erro ao resetar senha. Tente novamente.');
+    } finally {
+      setSavingPasswordUserId(null);
+    }
+  };
+
+  const handleTriggerForceLogoutButton = async (targetUser: SystemUser) => {
+    if (!canManagePasswords || !onForceLogoutAllDevices) return;
+    setPasswordPanelError(null);
+    setForcingLogoutUserId(targetUser.id);
+    try {
+      await onForceLogoutAllDevices(targetUser, {
+        reason: `Desconexão manual de todos os aparelhos de ${targetUser.name} (Matrícula ${targetUser.registration}).`,
+      });
+      setSuccessToast(`Todos os aparelhos conectados com "${targetUser.name}" foram desconectados!`);
+    } catch (err) {
+      console.error('Erro ao desconectar aparelhos:', err);
+      setPasswordPanelError('Erro ao enviar desconexão para os aparelhos. Tente novamente.');
+    } finally {
+      setForcingLogoutUserId(null);
+    }
   };
 
   const applyPresetToForm = (preset: 'readOnly' | 'operator' | 'supervisor' | 'admin') => {
@@ -28162,12 +29669,22 @@ const UserManagementModal: React.FC<{
   };
 
   const handleCreateOrUpdate = async () => {
-    if (loggedUser && (loggedUser.role === 'Modo Leitura' || (loggedUser.role || '').toLowerCase().includes('leitura') || loggedUser.registration === '9999' || !!loggedUser.permissions?.isReadOnly)) {
+    if (isCurrentReadOnly) {
       alert('Ação bloqueada: o Modo de Leitura é exclusivo para consulta. Não é permitido criar ou alterar usuários.');
       return;
     }
     if (!name.trim() || !registration.trim() || !role.trim()) {
       alert('Preencha todos os campos obrigatórios.');
+      return;
+    }
+
+    const cleanFormPass = formPassword.trim();
+    if (canManagePasswords && cleanFormPass.length > 0 && cleanFormPass.length < 4) {
+      alert('A senha deve ter pelo menos 4 caracteres (ou deixe em branco para Primeiro Acesso).');
+      return;
+    }
+    if (canManagePasswords && cleanFormPass.length > 128) {
+      alert('A senha deve ter no máximo 128 caracteres.');
       return;
     }
 
@@ -28179,25 +29696,47 @@ const UserManagementModal: React.FC<{
         return;
       }
 
+      const passwordWasChanged =
+        canManagePasswords && cleanFormPass !== (editingUser.password || '').trim();
+      const nowIso = new Date().toISOString();
+
       const updatedUser: SystemUser = {
         ...editingUser,
         name: name.trim(),
         registration: registration.trim(),
         role: role.trim(),
-        permissions: normalizedPermissions
+        permissions: normalizedPermissions,
+        ...(canManagePasswords
+          ? {
+              password: cleanFormPass,
+              isFirstAccess: cleanFormPass.length === 0,
+              passwordChangedAt: passwordWasChanged ? nowIso : editingUser.passwordChangedAt,
+            }
+          : {}),
       };
 
       try {
-        const ok = await saveSystemUserToSupabase(updatedUser);
-        if (!ok) throw new Error('Falha ao atualizar usuário no Supabase');
-        onUpdateUsers(prev => prev.map(u => u.id === editingUser.id ? updatedUser : u));
-        if (loggedUser && (loggedUser.id === editingUser.id || loggedUser.registration === updatedUser.registration) && setLoggedUser) {
-          setLoggedUser(updatedUser);
-          try {
-            localStorage.setItem('manupackaging_user', JSON.stringify(updatedUser));
-          } catch {}
+        if (passwordWasChanged && formForceLogoutOnSave && onForceLogoutAllDevices) {
+          await onForceLogoutAllDevices(editingUser, {
+            updatedUserOverride: updatedUser,
+            reason: `Atualizou cadastro/senha e desconectou todos os aparelhos de ${updatedUser.name} (Matrícula ${updatedUser.registration}).`,
+          });
+        } else {
+          const ok = await saveSystemUserToSupabase(updatedUser);
+          if (!ok) throw new Error('Falha ao atualizar usuário no banco de dados');
+          onUpdateUsers(prev => prev.map(u => u.id === editingUser.id ? updatedUser : u));
+          if (loggedUser && (loggedUser.id === editingUser.id || loggedUser.registration === updatedUser.registration) && setLoggedUser) {
+            setLoggedUser(updatedUser);
+            try {
+              localStorage.setItem('manupackaging_user', JSON.stringify(updatedUser));
+            } catch {}
+          }
         }
-        setSuccessToast(`Usuário e permissões de "${updatedUser.name}" atualizados com sucesso!`);
+        setSuccessToast(
+          passwordWasChanged && formForceLogoutOnSave
+            ? `Cadastro e senha de "${updatedUser.name}" atualizados e todos os aparelhos desconectados!`
+            : `Usuário e permissões de "${updatedUser.name}" atualizados com sucesso!`
+        );
         resetForm();
       } catch (err) {
         console.error('Erro ao atualizar usuário:', err);
@@ -28209,17 +29748,21 @@ const UserManagementModal: React.FC<{
         return;
       }
       const id = Math.random().toString(36).substr(2, 9);
+      const hasInitialPass = canManagePasswords && cleanFormPass.length >= 4;
       const newUser: SystemUser = {
         id,
         name: name.trim(),
         registration: registration.trim(),
         role: role.trim(),
-        isFirstAccess: true,
+        password: hasInitialPass ? cleanFormPass : '',
+        isFirstAccess: !hasInitialPass,
+        passwordChangedAt: hasInitialPass ? new Date().toISOString() : undefined,
+        sessionVersion: 0,
         permissions: normalizedPermissions
       };
       try {
         const ok = await saveSystemUserToSupabase(newUser);
-        if (!ok) throw new Error('Falha ao cadastrar usuário no Supabase');
+        if (!ok) throw new Error('Falha ao cadastrar usuário no banco de dados');
         onUpdateUsers(prev => [...prev, newUser]);
         resetForm();
         setSuccessToast(`Usuário "${newUser.name}" cadastrado com sucesso!`);
@@ -28235,6 +29778,7 @@ const UserManagementModal: React.FC<{
     if (expandedUserId === u.id) {
       setExpandedUserId(null);
     } else {
+      setExpandedPasswordUserId(null);
       setExpandedUserId(u.id);
       setInlinePerms(prev => ({
         ...prev,
@@ -28248,7 +29792,7 @@ const UserManagementModal: React.FC<{
   };
 
   const handleSaveInlinePerms = async (targetUser: SystemUser) => {
-    if (loggedUser && (loggedUser.role === 'Modo Leitura' || (loggedUser.role || '').toLowerCase().includes('leitura') || loggedUser.registration === '9999' || !!loggedUser.permissions?.isReadOnly)) {
+    if (isCurrentReadOnly) {
       alert('Ação bloqueada: o Modo de Leitura é exclusivo para consulta. Não é permitido alterar permissões.');
       return;
     }
@@ -28264,7 +29808,7 @@ const UserManagementModal: React.FC<{
         permissions: updatedPerms
       };
       const ok = await saveSystemUserToSupabase(updatedUser);
-      if (!ok) throw new Error('Falha ao atualizar permissões no Supabase');
+      if (!ok) throw new Error('Falha ao atualizar permissões no banco de dados');
       onUpdateUsers(prev => prev.map(u => u.id === targetUser.id ? updatedUser : u));
       if (loggedUser && (loggedUser.id === targetUser.id || loggedUser.registration === targetUser.registration) && setLoggedUser) {
         setLoggedUser(updatedUser);
@@ -28283,7 +29827,7 @@ const UserManagementModal: React.FC<{
   };
 
   const handleDelete = async () => {
-    if (loggedUser && (loggedUser.role === 'Modo Leitura' || (loggedUser.role || '').toLowerCase().includes('leitura') || loggedUser.registration === '9999' || !!loggedUser.permissions?.isReadOnly)) {
+    if (isCurrentReadOnly) {
       alert('Ação bloqueada: o Modo de Leitura é exclusivo para consulta. Não é permitido excluir usuários.');
       return;
     }
@@ -28333,10 +29877,10 @@ const UserManagementModal: React.FC<{
          {successToast && (
            <div className="sticky top-0 z-50 mb-4 p-3.5 bg-emerald-600 text-white rounded-2xl shadow-lg flex items-center justify-between text-xs font-black uppercase tracking-wider animate-in fade-in slide-in-from-top-2">
              <div className="flex items-center gap-2">
-               <Check size={18} className="text-emerald-200" />
+               <Check size={18} className="text-emerald-200 shrink-0" />
                <span>{successToast}</span>
              </div>
-             <button onClick={() => setSuccessToast(null)} className="p-1 hover:bg-emerald-700 rounded-lg">
+             <button onClick={() => setSuccessToast(null)} className="p-1 hover:bg-emerald-700 rounded-lg shrink-0">
                <X size={14} />
              </button>
            </div>
@@ -28346,10 +29890,12 @@ const UserManagementModal: React.FC<{
             <div>
               <h3 className="text-xl font-black text-slate-800 uppercase tracking-tight flex items-center gap-2">
                 <Users className="text-blue-600" size={24} />
-                Cadastro e Permissões de Usuários
+                Cadastro, Senhas e Permissões de Usuários
               </h3>
               <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-0.5">
-                Cadastre novos acessos ou edite diretamente as permissões dos usuários existentes
+                {canManagePasswords
+                  ? 'Gerencie acessos, visualize ou altere senhas e desconecte aparelhos de cada usuário'
+                  : 'Cadastre novos acessos ou edite diretamente as permissões dos usuários existentes'}
               </p>
             </div>
             <button onClick={onClose} className="text-slate-400 hover:text-slate-800 transition-colors p-2 hover:bg-slate-100 rounded-2xl">
@@ -28390,7 +29936,7 @@ const UserManagementModal: React.FC<{
                   </span>
                   <div>
                     <h4 className="text-xs font-black text-blue-900 uppercase tracking-wider">
-                      Editando Permissões e Cadastro
+                      Editando Permissões, Senha e Cadastro
                     </h4>
                     <p className="text-[10px] font-bold text-blue-600 uppercase">
                       Usuário: <span className="underline">{editingUser.name}</span> (Matrícula {editingUser.registration})
@@ -28448,17 +29994,71 @@ const UserManagementModal: React.FC<{
               </div>
             </div>
 
-            <div>
-              <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1.5 block ml-1">Função / Cargo</label>
-              <select 
-                value={role} 
-                onChange={e => setRole(e.target.value)} 
-                className="w-full bg-white border border-slate-200 rounded-xl px-4 py-3 text-sm font-bold outline-none focus:ring-4 focus:ring-blue-100 focus:border-blue-500 transition-all shadow-xs"
-              >
-                <option value="" disabled>Selecione uma função</option>
-                {Array.from(new Set(availableRoles)).map((r, i) => <option key={`${r}-${i}`} value={r}>{r}</option>)}
-              </select>
+            <div className={`grid grid-cols-1 ${canManagePasswords ? 'sm:grid-cols-2' : ''} gap-4`}>
+              <div>
+                <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1.5 block ml-1">Função / Cargo</label>
+                <select 
+                  value={role} 
+                  onChange={e => setRole(e.target.value)} 
+                  className="w-full bg-white border border-slate-200 rounded-xl px-4 py-3 text-sm font-bold outline-none focus:ring-4 focus:ring-blue-100 focus:border-blue-500 transition-all shadow-xs"
+                >
+                  <option value="" disabled>Selecione uma função</option>
+                  {Array.from(new Set(availableRoles)).map((r, i) => <option key={`${r}-${i}`} value={r}>{r}</option>)}
+                </select>
+              </div>
+
+              {canManagePasswords && (
+                <div>
+                  <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1.5 flex items-center gap-1.5 ml-1">
+                    <KeyRound size={12} className="text-amber-600" />
+                    <span>{editingUser ? 'Senha de Acesso (Admin)' : 'Senha Inicial (Opcional)'}</span>
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showFormPassword ? 'text' : 'password'}
+                      value={formPassword}
+                      onChange={e => setFormPassword(e.target.value)}
+                      autoComplete="new-password"
+                      className="w-full bg-white border border-slate-200 rounded-xl pl-4 pr-11 py-3 text-sm font-bold font-mono outline-none focus:ring-4 focus:ring-amber-100 focus:border-amber-500 transition-all shadow-xs"
+                      placeholder={editingUser ? 'Mín. 4 caracteres (ou vazio p/ 1º Acesso)' : 'Vazio = Primeiro Acesso'}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowFormPassword(v => !v)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 transition-colors cursor-pointer"
+                      title={showFormPassword ? 'Ocultar senha' : 'Visualizar senha'}
+                    >
+                      {showFormPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                    </button>
+                  </div>
+                  <p className="text-[8px] font-bold text-slate-400 uppercase mt-1 ml-1 tracking-tighter">
+                    {editingUser
+                      ? 'Altere diretamente a senha ou limpe o campo para exigir Primeiro Acesso'
+                      : 'Se deixar em branco, o usuário criará a própria senha no primeiro acesso'}
+                  </p>
+                </div>
+              )}
             </div>
+
+            {canManagePasswords && editingUser && formPassword.trim() !== (editingUser.password || '').trim() && (
+              <label className="flex items-start gap-2.5 p-3 rounded-2xl bg-rose-50/90 border border-rose-200 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={formForceLogoutOnSave}
+                  onChange={e => setFormForceLogoutOnSave(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 rounded accent-rose-600 cursor-pointer"
+                />
+                <div className="min-w-0">
+                  <p className="text-[11px] font-black text-rose-900 uppercase tracking-tight flex items-center gap-1.5">
+                    <LogOut size={13} className="text-rose-600" />
+                    Deslogar de todos os aparelhos conectados ao alterar a senha
+                  </p>
+                  <p className="text-[9px] font-bold text-rose-700/80 mt-0.5">
+                    Encerra imediatamente todas as sessões abertas deste usuário em celulares, tablets e computadores.
+                  </p>
+                </div>
+              </label>
+            )}
 
             {/* Painel de Permissões Detalhadas */}
             <div className="pt-2">
@@ -28492,7 +30092,7 @@ const UserManagementModal: React.FC<{
                     onClick={handleCreateOrUpdate} 
                     className="flex-2 py-3.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl font-black text-xs uppercase tracking-widest transition-all shadow-xl shadow-emerald-100 flex items-center justify-center gap-2 cursor-pointer active:scale-98"
                   >
-                    <Check size={18}/> Salvar Alterações de Permissão
+                    <Check size={18}/> Salvar Alterações
                   </button>
                 </div>
               ) : (
@@ -28510,10 +30110,25 @@ const UserManagementModal: React.FC<{
          {/* Seção da Lista de Usuários Cadastrados com Edição na Barra */}
          <div className="space-y-4">
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 px-1">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest">
                   Usuários Registrados ({filteredUsers.length} de {users.length})
                 </p>
+                {canManagePasswords && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllPasswords(v => !v)}
+                    className={`px-2.5 py-1 rounded-xl border text-[9px] font-black uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer ${
+                      showAllPasswords
+                        ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
+                        : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                    }`}
+                    title="Alternar visibilidade de todas as senhas cadastradas"
+                  >
+                    {showAllPasswords ? <EyeOff size={12} /> : <Eye size={12} />}
+                    <span>{showAllPasswords ? 'Ocultar Senhas' : 'Mostrar Todas as Senhas'}</span>
+                  </button>
+                )}
               </div>
               <div className="w-full sm:w-64 relative">
                 <input 
@@ -28536,7 +30151,7 @@ const UserManagementModal: React.FC<{
               </div>
             </div>
 
-            <div className="space-y-3 pr-1 max-h-[420px] overflow-y-auto custom-scrollbar">
+            <div className="space-y-3 pr-1 max-h-[460px] overflow-y-auto custom-scrollbar">
               {filteredUsers.length === 0 ? (
                 <div className="text-center py-10 text-slate-300 bg-slate-50 rounded-2xl border border-slate-100">
                   <Users size={32} className="mx-auto mb-2 opacity-30"/>
@@ -28547,8 +30162,18 @@ const UserManagementModal: React.FC<{
                   const isMasterAdmin = u.registration === '1010';
                   const isCurrentlyEditing = editingUser?.id === u.id;
                   const isExpandedInline = expandedUserId === u.id;
+                  const isPasswordPanelOpen = expandedPasswordUserId === u.id;
+                  const isPasswordRevealed = showAllPasswords || !!revealedPasswordIds[u.id];
+                  const hasPassword = Boolean(u.password && !u.isFirstAccess);
+                  const isSelfAccount = Boolean(
+                    loggedUser &&
+                      (loggedUser.id === u.id ||
+                        String(loggedUser.registration || '').trim() === String(u.registration || '').trim())
+                  );
                   const currentPerms = normalizeUserPermissions(inlinePerms[u.id] || u.permissions || defaultPermissions);
                   const userNorm = normalizeUserPermissions(u.permissions);
+                  const lastPassChangeLabel = formatShortDateTime(u.passwordChangedAt);
+                  const lastForceLogoutLabel = formatShortDateTime(u.forceLogoutAt);
 
                   return (
                     <div 
@@ -28556,14 +30181,16 @@ const UserManagementModal: React.FC<{
                       className={`rounded-2xl border transition-all overflow-hidden ${
                         isCurrentlyEditing 
                           ? 'bg-blue-50/40 border-blue-400 shadow-md ring-2 ring-blue-100' 
-                          : isExpandedInline
-                            ? 'bg-slate-50/80 border-indigo-300 shadow-md ring-2 ring-indigo-50'
-                            : 'bg-white border-slate-200/80 hover:border-blue-200 hover:shadow-xs'
+                          : isPasswordPanelOpen
+                            ? 'bg-amber-50/40 border-amber-300 shadow-md ring-2 ring-amber-100'
+                            : isExpandedInline
+                              ? 'bg-slate-50/80 border-indigo-300 shadow-md ring-2 ring-indigo-50'
+                              : 'bg-white border-slate-200/80 hover:border-blue-200 hover:shadow-xs'
                       }`}
                     >
                       {/* Barra Principal do Usuário */}
                       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between p-3.5 sm:p-4 gap-3">
-                        <div className="flex items-center gap-3 min-w-0">
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
                           <div className={`w-11 h-11 rounded-xl flex items-center justify-center font-black text-xs font-mono shrink-0 shadow-xs border ${
                             isMasterAdmin 
                               ? 'bg-amber-100 text-amber-800 border-amber-300 font-extrabold' 
@@ -28571,7 +30198,7 @@ const UserManagementModal: React.FC<{
                           }`}>
                             {u.registration}
                           </div>
-                          <div className="min-w-0">
+                          <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-2 flex-wrap">
                               <p className="text-sm font-black text-slate-800 uppercase leading-none truncate">{u.name}</p>
                               {isMasterAdmin && (
@@ -28585,6 +30212,7 @@ const UserManagementModal: React.FC<{
                                 </span>
                               )}
                             </div>
+
                             <div className="flex items-center gap-2 mt-1 flex-wrap">
                               <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">{u.role}</p>
                               <span className="text-slate-300">•</span>
@@ -28610,11 +30238,70 @@ const UserManagementModal: React.FC<{
                                 )}
                               </div>
                             </div>
+
+                            {/* Visualização da Senha Atual (exclusivo para Administrador) */}
+                            {canManagePasswords && (
+                              <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
+                                <div className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg border text-[10px] font-bold ${
+                                  hasPassword
+                                    ? 'bg-slate-50 border-slate-200 text-slate-700'
+                                    : 'bg-amber-50 border-amber-200 text-amber-800'
+                                }`}>
+                                  <Lock size={10} className={hasPassword ? 'text-slate-400' : 'text-amber-600'} />
+                                  <span className="text-[9px] uppercase tracking-wider text-slate-400">Senha:</span>
+                                  {hasPassword ? (
+                                    <span className="font-mono font-black text-slate-800 tracking-wide">
+                                      {isPasswordRevealed ? u.password : '••••••'}
+                                    </span>
+                                  ) : (
+                                    <span className="text-[9px] font-black uppercase text-amber-700">1º Acesso (sem senha)</span>
+                                  )}
+                                  {hasPassword && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => toggleRevealUserPassword(u.id)}
+                                        className="p-0.5 text-slate-400 hover:text-slate-800 transition-colors cursor-pointer"
+                                        title={isPasswordRevealed ? 'Ocultar senha' : 'Revelar senha'}
+                                      >
+                                        {isPasswordRevealed ? <EyeOff size={11} /> : <Eye size={11} />}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleCopyPassword(u)}
+                                        className="p-0.5 text-slate-400 hover:text-blue-600 transition-colors cursor-pointer"
+                                        title="Copiar senha"
+                                      >
+                                        {copiedPasswordId === u.id ? <Check size={11} className="text-emerald-600" /> : <Copy size={11} />}
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+                            )}
                           </div>
                         </div>
 
                         {/* Botões de Ação na Barra */}
-                        <div className="flex items-center gap-1.5 self-end sm:self-center shrink-0">
+                        <div className="flex items-center gap-1.5 self-end sm:self-center shrink-0 flex-wrap">
+                          {/* Botão Alterar Senha & Sessões (somente Administrador) */}
+                          {canManagePasswords && (
+                            <button
+                              type="button"
+                              onClick={() => toggleInlinePasswordPanel(u)}
+                              className={`px-3 py-2 rounded-xl border text-[9px] font-black uppercase tracking-wider flex items-center gap-1.5 transition-all shadow-xs cursor-pointer active:scale-95 ${
+                                isPasswordPanelOpen
+                                  ? 'bg-amber-600 text-white border-amber-600 shadow-md shadow-amber-100'
+                                  : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200'
+                              }`}
+                              title="Alterar senha e desconectar aparelhos deste usuário"
+                            >
+                              <KeyRound size={13} />
+                              <span>Senha</span>
+                              <ChevronDown size={11} className={`transition-transform ${isPasswordPanelOpen ? 'rotate-180' : ''}`} />
+                            </button>
+                          )}
+
                           {/* Botão de Editar Permissões na Barra (Expansão Rápida) */}
                           <button 
                             type="button"
@@ -28658,6 +30345,145 @@ const UserManagementModal: React.FC<{
                           )}
                         </div>
                       </div>
+
+                      {/* Painel Expansível de Gestão de Senha e Desconexão de Todos os Aparelhos (Admin) */}
+                      {canManagePasswords && isPasswordPanelOpen && (
+                        <div className="bg-amber-50/60 border-t border-amber-200/80 p-4 sm:p-5 space-y-4 animate-in slide-in-from-top-2 duration-150">
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-amber-200/70">
+                            <div>
+                              <p className="text-[11px] font-black text-slate-800 uppercase tracking-tight flex items-center gap-1.5">
+                                <KeyRound size={14} className="text-amber-600" />
+                                Alterar Senha e Sessões: <span className="text-amber-700">{u.name}</span>
+                              </p>
+                              <div className="flex items-center gap-3 flex-wrap mt-1 text-[9px] font-bold text-slate-500 uppercase">
+                                <span>
+                                  Senha Atual:{' '}
+                                  <strong className="font-mono text-slate-800">
+                                    {hasPassword ? u.password : 'Primeiro Acesso (sem senha)'}
+                                  </strong>
+                                </span>
+                                {lastPassChangeLabel && (
+                                  <span>• Alterada em: <strong className="text-slate-700">{lastPassChangeLabel}</strong></span>
+                                )}
+                                {lastForceLogoutLabel && (
+                                  <span>• Última desconexão global: <strong className="text-rose-700">{lastForceLogoutLabel}</strong></span>
+                                )}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setExpandedPasswordUserId(null)}
+                              className="self-end sm:self-center text-[10px] font-black uppercase text-slate-500 hover:text-slate-800 px-2.5 py-1 bg-white border border-slate-200 rounded-lg cursor-pointer"
+                            >
+                              Fechar
+                            </button>
+                          </div>
+
+                          {passwordPanelError && (
+                            <div className="p-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-[11px] font-bold flex items-center gap-2">
+                              <AlertCircle size={14} className="shrink-0" />
+                              <span>{passwordPanelError}</span>
+                            </div>
+                          )}
+
+                          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+                            <div className="sm:col-span-7">
+                              <label className="text-[9.5px] font-black text-slate-600 uppercase tracking-widest mb-1 block ml-1">
+                                Nova Senha (mínimo 4 caracteres)
+                              </label>
+                              <div className="relative">
+                                <input
+                                  type={showInlineNewPassword ? 'text' : 'password'}
+                                  value={inlineNewPassword}
+                                  onChange={e => {
+                                    setInlineNewPassword(e.target.value);
+                                    if (passwordPanelError) setPasswordPanelError(null);
+                                  }}
+                                  autoComplete="new-password"
+                                  placeholder="Digite a nova senha para este usuário"
+                                  className="w-full bg-white border border-amber-300 rounded-xl pl-3.5 pr-10 py-2.5 text-sm font-bold font-mono outline-none focus:ring-4 focus:ring-amber-100 focus:border-amber-500 transition-all"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => setShowInlineNewPassword(v => !v)}
+                                  className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                                  title={showInlineNewPassword ? 'Ocultar nova senha' : 'Mostrar nova senha'}
+                                >
+                                  {showInlineNewPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                                </button>
+                              </div>
+                            </div>
+
+                            <div className="sm:col-span-5">
+                              <button
+                                type="button"
+                                disabled={savingPasswordUserId === u.id || inlineNewPassword.trim().length < 4}
+                                onClick={() => handleSaveInlinePassword(u)}
+                                className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-[10px] font-black uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-md shadow-emerald-100 transition-all cursor-pointer disabled:opacity-50 active:scale-95"
+                              >
+                                <Check size={14} />
+                                <span>{savingPasswordUserId === u.id ? 'Salvando...' : 'Salvar Nova Senha'}</span>
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Opção de deslogar de todos os aparelhos ao alterar a senha */}
+                          <label className={`flex items-start gap-2.5 p-3 rounded-xl border transition-all cursor-pointer select-none ${
+                            inlineForceLogoutOnSave
+                              ? 'bg-rose-50 border-rose-200'
+                              : 'bg-white border-slate-200'
+                          }`}>
+                            <input
+                              type="checkbox"
+                              checked={inlineForceLogoutOnSave}
+                              onChange={e => setInlineForceLogoutOnSave(e.target.checked)}
+                              className="mt-0.5 w-4 h-4 rounded accent-rose-600 cursor-pointer"
+                            />
+                            <div className="min-w-0">
+                              <p className="text-[10.5px] font-black text-slate-800 uppercase tracking-tight flex items-center gap-1.5">
+                                <Smartphone size={13} className="text-rose-600" />
+                                Deslogar de todos os aparelhos conectados ao alterar a senha
+                              </p>
+                              <p className="text-[9px] font-bold text-slate-500 mt-0.5">
+                                Todos os celulares, tablets e computadores logados com a matrícula {u.registration} serão desconectados automaticamente e precisarão entrar com a nova senha.
+                              </p>
+                              {isSelfAccount && inlineForceLogoutOnSave && (
+                                <p className="text-[9px] font-black text-rose-700 mt-1">
+                                  Atenção: esta é a sua conta atual — esta ação também encerrará sua sessão neste aparelho.
+                                </p>
+                              )}
+                            </div>
+                          </label>
+
+                          {/* Botões dedicados: Deslogar de Todos os Aparelhos & Resetar Primeiro Acesso */}
+                          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 pt-2 border-t border-amber-200/70">
+                            <button
+                              type="button"
+                              disabled={forcingLogoutUserId === u.id}
+                              onClick={() => handleTriggerForceLogoutButton(u)}
+                              className="px-4 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-[10px] font-black uppercase tracking-wider flex items-center justify-center gap-2 shadow-sm shadow-rose-200 transition-all cursor-pointer disabled:opacity-50 active:scale-95"
+                            >
+                              <LogOut size={14} />
+                              <span>
+                                {forcingLogoutUserId === u.id
+                                  ? 'Desconectando aparelhos...'
+                                  : 'Deslogar de Todos os Aparelhos'}
+                              </span>
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={savingPasswordUserId === u.id}
+                              onClick={() => handleResetToFirstAccess(u)}
+                              className="px-3.5 py-2.5 bg-white hover:bg-amber-100 text-amber-800 border border-amber-300 rounded-xl text-[10px] font-black uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+                              title="Limpa a senha atual para que o usuário defina uma nova no próximo login"
+                            >
+                              <RotateCcw size={13} />
+                              <span>Resetar p/ 1º Acesso</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
 
                       {/* Painel Expansível de Edição de Permissões Diretamente na Barra */}
                       {isExpandedInline && (

@@ -10,6 +10,7 @@ import { isEmployeeSilenced, isCollaboratorSilenced, getSilencedNamesSet } from 
 import { isOperatorOnVacation, getVacationingOperatorNamesSet } from '../utils/vacationUtils';
 import { triggerHaptic } from '../utils/haptics';
 import { getEremaStandardGoal, DEFAULT_EREMA_STANDARD_GOAL } from '../utils/ribbonStandardGoals';
+import { evaluateExtrusionStoppageAbatement, ParsedStop } from '../utils/bonusRuleHelpers';
 
 
 interface EcoBReasonCardProps {
@@ -150,6 +151,8 @@ const getDefaultDateForMonth = (dbMonth?: string) => {
 };
 
 const LAUNCH_DRAFT_KEY = 'manupackaging_extrusion_launch_draft';
+const LAUNCH_ACTIVE_SESSION_DRAFT_KEY = 'manupackaging_extrusion_active_session_draft';
+const LAUNCH_RESUME_FLAG_KEY = 'manupackaging_resuming_launch_draft';
 
 const getMachineDraftKey = (machine?: string) => {
   if (!machine) return null;
@@ -162,6 +165,7 @@ export const saveLaunchDraft = (draft: any, machine?: string) => {
     if (typeof window !== 'undefined' && window.localStorage) {
       const serialized = JSON.stringify(draft);
       localStorage.setItem(LAUNCH_DRAFT_KEY, serialized);
+      localStorage.setItem(LAUNCH_ACTIVE_SESSION_DRAFT_KEY, serialized);
       const targetMach = machine || draft?.formData?.machine;
       const machKey = getMachineDraftKey(targetMach);
       if (machKey) {
@@ -174,6 +178,8 @@ export const saveLaunchDraft = (draft: any, machine?: string) => {
 export const loadLaunchDraft = (machine?: string) => {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
+      const activeSaved = localStorage.getItem(LAUNCH_ACTIVE_SESSION_DRAFT_KEY);
+      if (activeSaved) return JSON.parse(activeSaved);
       const machKey = getMachineDraftKey(machine);
       if (machKey) {
         const savedMach = localStorage.getItem(machKey);
@@ -190,6 +196,8 @@ export const clearLaunchDraft = (machine?: string) => {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       localStorage.removeItem(LAUNCH_DRAFT_KEY);
+      localStorage.removeItem(LAUNCH_ACTIVE_SESSION_DRAFT_KEY);
+      localStorage.removeItem(LAUNCH_RESUME_FLAG_KEY);
       const machKey = getMachineDraftKey(machine);
       if (machKey) {
         localStorage.removeItem(machKey);
@@ -736,12 +744,64 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
     setPendingEntries([]);
     setCurrentIndex(0);
 
+    // Se retornou após bloqueio por inatividade / recarregamento, restaura integralmente os dados que estavam sendo digitados
+    try {
+      const shouldResumeFromInactivity = localStorage.getItem(LAUNCH_RESUME_FLAG_KEY) === '1';
+      const activeDraftRaw = localStorage.getItem(LAUNCH_ACTIVE_SESSION_DRAFT_KEY);
+      if (shouldResumeFromInactivity && activeDraftRaw) {
+        const parsedDraft = JSON.parse(activeDraftRaw);
+        const draftInitId = parsedDraft?.initialDataId || undefined;
+        if (parsedDraft?.formData && draftInitId === initialDataId) {
+          localStorage.removeItem(LAUNCH_RESUME_FLAG_KEY);
+          if (Array.isArray(parsedDraft.materials) && parsedDraft.materials.length > 0) {
+            setMaterials(parsedDraft.materials);
+          }
+          if (Array.isArray(parsedDraft.manutencaoStops)) {
+            setManutencaoStops(parsedDraft.manutencaoStops);
+          }
+          if (Array.isArray(parsedDraft.processoStops)) {
+            setProcessoStops(parsedDraft.processoStops);
+          }
+          if (Array.isArray(parsedDraft.outrosStops)) {
+            setOutrosStops(parsedDraft.outrosStops);
+          }
+          if (Array.isArray(parsedDraft.ecoBPItems) && parsedDraft.ecoBPItems.length > 0) {
+            setEcoBPItems(parsedDraft.ecoBPItems);
+          }
+          if (parsedDraft.selectedStopCategory) {
+            setSelectedStopCategory(parsedDraft.selectedStopCategory);
+          }
+          if (typeof parsedDraft.opSearchTerm === 'string') {
+            setOpSearchTerm(parsedDraft.opSearchTerm);
+          }
+          setFormData(prev => ({ ...prev, ...parsedDraft.formData }));
+          setHasRestoredDraft(true);
+          return;
+        }
+      }
+      localStorage.removeItem(LAUNCH_RESUME_FLAG_KEY);
+    } catch {}
+
     if (initialData) {
       setOpSearchTerm(initialData.operator);
       const isInitStandalone = isStandaloneDowntimeInitial || Boolean(initialData.isStandaloneDowntime) || (Boolean(initialData.isMaintenanceEntry) && !initialData.grossWeight && !initialData.netWeight);
       const initCategory: 'manutencao' | 'processo' | 'outros' = (initialData.downtimeCategory as any) || (initialData.processoMin && !initialData.manutencaoMin ? 'processo' : 'manutencao');
 
-      setManutencaoStops(parseMotivo(initialData.manutencaoMotivo, initialData.manutencaoMin));
+      const parsedManut = parseMotivo(initialData.manutencaoMotivo, initialData.manutencaoMin);
+      if (initialData.isMaintenanceEntry && parsedManut.length === 0) {
+        setManutencaoStops([{
+          id: `stop-${Date.now()}`,
+          de: '',
+          ate: '',
+          motivo: '',
+          explicacao: '',
+          justification: '',
+          isAvulso: false,
+          durationMinutes: 0
+        }]);
+      } else {
+        setManutencaoStops(parsedManut);
+      }
       setProcessoStops(parseMotivo(initialData.processoMotivo, initialData.processoMin));
       setOutrosStops(parseMotivo(initialData.outrosMotivo, initialData.outrosMin));
 
@@ -948,18 +1008,34 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
       }
   }, [isOpen, initialData, activeMachines, availableShifts, dashboardMonth, isStandaloneDowntimeInitial, presetOperator, presetShift, presetMachine, presetDate]);
 
-  // Autosave contínuo em background para garantir que nenhum número digitado (peso bruto, tara, volumes, tubetes) seja perdido
+  // Autosave contínuo em background para garantir que nenhum dado digitado (produção, manutenção, paradas, textos) seja perdido
   useEffect(() => {
-    if (!isOpen || initialData) return;
+    if (!isOpen) return;
 
-    const hasContent = 
-      (formData.grossWeight > 0) || 
-      (formData.tara > 0) || 
-      (formData.netWeight > 0) || 
-      (formData.ecoA > 0) || 
-      (formData.ecoBP > 0) || 
-      (formData.ecoBM > 0) || 
-      (formData.borraTotal > 0) || 
+    const hasContent =
+      Boolean(initialData) ||
+      (formData.grossWeight > 0) ||
+      (formData.tara > 0) ||
+      (formData.netWeight > 0) ||
+      (formData.ecoA > 0) ||
+      (formData.ecoBP > 0) ||
+      (formData.ecoBM > 0) ||
+      (formData.borraTotal > 0) ||
+      (formData.recycledUsed > 0) ||
+      (formData.eremaWeight1 > 0) ||
+      (formData.eremaWeight2 > 0) ||
+      (formData.eremaWeight3 > 0) ||
+      (formData.eremaWeight4 > 0) ||
+      Boolean(formData.isMaintenanceEntry) ||
+      Boolean(formData.isNoWorkDay) ||
+      Boolean((formData.noWorkReason || '').trim()) ||
+      Boolean((formData.ecoAMotivo || '').trim()) ||
+      Boolean((formData.ecoBPMotivo || '').trim()) ||
+      Boolean((formData.ecoBMMotivo || '').trim()) ||
+      Boolean((formData.borraTotalMotivo || '').trim()) ||
+      Boolean((formData.bonusOccurrenceReason || '').trim()) ||
+      Boolean((formData.operator || '').trim()) ||
+      ecoBPItems.some(i => (i.weightKg || 0) > 0 || Boolean((i.motivo || '').trim())) ||
       materials.some(m => (m.volumes || 0) > 0 || (m.tubetes || 0) > 0) ||
       manutencaoStops.length > 0 ||
       processoStops.length > 0 ||
@@ -967,16 +1043,22 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
 
     if (hasContent) {
       saveLaunchDraft({
+        initialDataId: initialData?.id || null,
         formData,
         materials,
         manutencaoStops,
         processoStops,
         outrosStops,
+        ecoBPItems,
+        selectedStopCategory,
+        opSearchTerm,
         savedAt: Date.now()
       }, formData.machine || presetMachine);
-      setHasRestoredDraft(true);
+      if (!initialData) {
+        setHasRestoredDraft(true);
+      }
     }
-  }, [isOpen, initialData, formData, materials, manutencaoStops, processoStops, outrosStops]);
+  }, [isOpen, initialData, formData, materials, manutencaoStops, processoStops, outrosStops, ecoBPItems, selectedStopCategory, opSearchTerm, presetMachine]);
 
   useEffect(() => {
     if (isErema) {
@@ -1141,14 +1223,30 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
         materials: isCurrent ? materials : (data as any).materials || [],
         eremaDailyGoal: Number(data.eremaDailyGoal) || (getEremaStandardGoal() || DEFAULT_EREMA_STANDARD_GOAL),
         eremaNetTargetKg: isErema 
-          ? Math.max(0, (Number(data.eremaDailyGoal) || (getEremaStandardGoal() || DEFAULT_EREMA_STANDARD_GOAL)) - Math.round((Number(data.eremaDailyGoal) || (getEremaStandardGoal() || DEFAULT_EREMA_STANDARD_GOAL)) * ((finalManutencaoMin + finalOutrosMin) / 720)))
+          ? (() => {
+              const eGoal = Number(data.eremaDailyGoal) || (getEremaStandardGoal() || DEFAULT_EREMA_STANDARD_GOAL);
+              const isFromNov = !data.date || data.date >= '2026-11-01';
+              const abatedMin = isFromNov ? (finalManutencaoMin + finalProcessoMin + finalOutrosMin) : (finalManutencaoMin + finalOutrosMin);
+              return Math.max(0, eGoal - Math.round(eGoal * (abatedMin / 720)));
+            })()
           : undefined,
         eremaDeductedStoppageKg: isErema 
-          ? Math.round((Number(data.eremaDailyGoal) || (getEremaStandardGoal() || DEFAULT_EREMA_STANDARD_GOAL)) * ((finalManutencaoMin + finalOutrosMin) / 720))
+          ? (() => {
+              const eGoal = Number(data.eremaDailyGoal) || (getEremaStandardGoal() || DEFAULT_EREMA_STANDARD_GOAL);
+              const isFromNov = !data.date || data.date >= '2026-11-01';
+              const abatedMin = isFromNov ? (finalManutencaoMin + finalProcessoMin + finalOutrosMin) : (finalManutencaoMin + finalOutrosMin);
+              return Math.round(eGoal * (abatedMin / 720));
+            })()
           : undefined,
         eremaMaintenanceStopsMin: isErema ? finalManutencaoMin : undefined,
         eremaTotalStopsMin: isErema ? (finalManutencaoMin + finalProcessoMin + finalOutrosMin) : undefined,
-        eremaNetWorkingHours: isErema ? Number((Math.max(0, 720 - (finalManutencaoMin + finalOutrosMin)) / 60).toFixed(1)) : undefined,
+        eremaNetWorkingHours: isErema
+          ? (() => {
+              const isFromNov = !data.date || data.date >= '2026-11-01';
+              const abatedMin = isFromNov ? (finalManutencaoMin + finalProcessoMin + finalOutrosMin) : (finalManutencaoMin + finalOutrosMin);
+              return Number((Math.max(0, 720 - abatedMin) / 60).toFixed(1));
+            })()
+          : undefined,
         bonusOccurrence: data.hasBonusOccurrence ? {
           enabled: true,
           type: data.bonusOccurrenceType || 'informacao_falsa',
@@ -1209,7 +1307,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
         manutencaoMin: baseWithStops.manutencaoMin || 0,
         processoMin: baseWithStops.processoMin || 0,
         outrosMin: baseWithStops.outrosMin || 0,
-        isMaintenanceEntry: Boolean((baseWithStops.manutencaoMin || 0) > 0 && (baseWithStops.processoMin || 0) === 0),
+        isMaintenanceEntry: Boolean(data.isMaintenanceEntry || ((baseWithStops.manutencaoMin || 0) > 0 && (baseWithStops.processoMin || 0) === 0)),
         isStandaloneDowntime: true,
       } : (isErema ? {
         ...baseWithStops,
@@ -1495,7 +1593,26 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
         return;
       }
       if (name === 'isMaintenanceEntry' && val) {
-        setFormData(prev => ({ ...prev, [name]: val, isNoWorkDay: false }));
+        setFormData(prev => ({
+          ...prev,
+          isMaintenanceEntry: true,
+          isNoWorkDay: false,
+          downtimeCategory: 'manutencao'
+        }));
+        setSelectedStopCategory('manutencao');
+        setManutencaoStops(prev => {
+          if (prev.length > 0) return prev;
+          return [{
+            id: `stop-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+            de: '',
+            ate: '',
+            motivo: '',
+            explicacao: '',
+            justification: '',
+            isAvulso: false,
+            durationMinutes: 0
+          }];
+        });
         return;
       }
     } else {
@@ -1745,7 +1862,10 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
             ) : (
               <button 
                 type="button" 
-                onClick={onClose} 
+                onClick={() => {
+                  clearLaunchDraft(formData.machine);
+                  onClose();
+                }} 
                 className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white px-2.5 py-1 rounded-lg text-xs font-bold transition-all border border-slate-600/50 cursor-pointer shrink-0"
                 title="Voltar"
               >
@@ -1802,7 +1922,15 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
               className="hidden" 
             />
             {!isExternalOperatorMode ? (
-              <button onClick={onClose} className="hover:bg-slate-700 p-1 text-slate-300 hover:text-white rounded-lg transition-colors cursor-pointer" title="Fechar">
+              <button
+                type="button"
+                onClick={() => {
+                  clearLaunchDraft(formData.machine);
+                  onClose();
+                }}
+                className="hover:bg-slate-700 p-1 text-slate-300 hover:text-white rounded-lg transition-colors cursor-pointer"
+                title="Fechar"
+              >
                 <X size={18} />
               </button>
             ) : (
@@ -1990,17 +2118,13 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
              formData.machine?.toLowerCase().includes('k2') ||
              !isErema)
           ) && (() => {
-            // Regra de Paradas e Tempo Efetivo de Produção (A partir de 01/11/2026):
-            // O tempo que a máquina ficou parada por motivos legais/isentos é abatido das 12h:
-            // 1) Paradas de Manutenção Mecânica/Elétrica: Abate 100% dos minutos.
-            // 2) Paradas de Limpeza de Matriz/Máquina: Abate até 30 min por parada (tempo autorizado).
-            //    Excesso de limpeza (>30m por parada) NÃO abate da meta (penaliza o operador).
-            const allEnteredStops = [...processoStops, ...outrosStops, ...manutencaoStops];
-            
-            const cleaningStopsList = allEnteredStops.filter(s => {
-              const txt = (s.motivo || s.explicacao || s.justification || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-              return txt.includes('limpeza') || txt.includes('limp') || txt.includes('matriz') || txt.includes('cabecote') || txt.includes('rosca') || txt.includes('rolo') || txt.includes('tela');
-            }).map(s => {
+            // Regra de Paradas e Tempo Efetivo de Produção:
+            // 1) TODAS as paradas não-limpeza (Manutenção, Queda de Energia, Aquecimento de Água, Raio, Processo, Outros):
+            //    Abatem 100% dos minutos da jornada de 12h, reduzindo a meta proporcionalmente ao tempo parado.
+            // 2) Paradas de Limpeza de Matriz/Máquina:
+            //    - Até 30 min por parada individual: abate normalmente do tempo de produção.
+            //    - Passou de 30 min na limpeza: o excedente NÃO abate da meta e gera DESCONTO NO BÔNUS.
+            const allEnteredStops: ParsedStop[] = [...processoStops, ...outrosStops, ...manutencaoStops].map((s, idx) => {
               const manual = Number(s.durationMinutes);
               let dur = 0;
               if (s.isAvulso || (!s.de && !s.ate)) {
@@ -2009,33 +2133,28 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                 const diff = getDiffMinutes(s.de, s.ate);
                 dur = diff > 0 ? diff : (isNaN(manual) ? 0 : manual);
               }
-              return { ...s, dur };
+              return {
+                id: s.id || `stop-${idx}`,
+                motivo: s.explicacao || s.justification || s.motivo || '',
+                durationMinutes: dur,
+                de: s.de,
+                ate: s.ate,
+                isAvulso: s.isAvulso,
+              };
             });
 
-            const cleaningStopsOver30 = cleaningStopsList.filter(s => s.dur > 30);
-            const hasCleaningOver30 = cleaningStopsOver30.length > 0;
-            const maxCleaningRecorded = cleaningStopsList.length > 0 ? Math.max(...cleaningStopsList.map(s => s.dur)) : 0;
+            const abatement = evaluateExtrusionStoppageAbatement(allEnteredStops, 12);
+            const cleaningStopsList = abatement.cleaningEval.cleaningStops;
+            const cleaningStopsOver30 = abatement.cleaningEval.cleaningStopsOver30;
+            const hasCleaningOver30 = abatement.cleaningEval.hasCleaningOver30;
+            const maxCleaningRecorded = abatement.cleaningEval.maxCleaningRecorded;
+            const allowedCleaningMinutes = abatement.allowedCleaningMinutes;
+            const nonCleaningMinutes = abatement.nonCleaningMinutes;
+            const excessCleaningMinutes = abatement.excessCleaningMinutes;
 
-            // Minutos autorizados de limpeza que abatem da meta (máximo 30 min por ocorrência)
-            const allowedCleaningMinutes = cleaningStopsList.reduce((acc, s) => acc + Math.min(30, s.dur), 0);
-
-            // Minutos de manutenção mecânica/elétrica (100% isentos da meta de produção do operador)
-            const maintenanceMinutes = manutencaoStops.reduce((acc, s) => {
-              const manual = Number(s.durationMinutes);
-              let dur = 0;
-              if (s.isAvulso || (!s.de && !s.ate)) {
-                dur = isNaN(manual) ? 0 : manual;
-              } else {
-                const diff = getDiffMinutes(s.de, s.ate);
-                dur = diff > 0 ? diff : (isNaN(manual) ? 0 : manual);
-              }
-              return acc + dur;
-            }, 0);
-
-            // Total de minutos de paradas autorizadas/isentas que abatem da meta
-            const totalAbatedStopsMin = allowedCleaningMinutes + maintenanceMinutes;
-            const abatedHours = totalAbatedStopsMin / 60;
-            const effectiveOperatingHours = Math.max(0, 12 - abatedHours);
+            // Total de minutos abatidos (todas as paradas não-limpeza + até 30m por limpeza)
+            const totalAbatedStopsMin = abatement.totalAbatedMinutes;
+            const effectiveOperatingHours = abatement.effectiveOperatingHours;
 
             const kgH = Number(formData.kgPerHour) || 0;
             // Teórico nominal de 12h e Teórico efetivo abatido das paradas justificadas
@@ -2188,7 +2307,10 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                       <div className="flex items-center gap-1">
                         <span className="text-slate-500 font-bold uppercase">Meta Líq. Mínima ({100 - tolerancePct}%):</span>
                         {totalAbatedStopsMin > 0 && (
-                          <span className="text-[7px] font-black text-amber-700 bg-amber-50 px-1 rounded border border-amber-200" title={`Abatido ${totalAbatedStopsMin} min de paradas autorizadas/manutenção (${effectiveOperatingHours.toFixed(1)}h de máquina)`}>
+                          <span
+                            className="text-[7px] font-black text-amber-700 bg-amber-50 px-1 rounded border border-amber-200"
+                            title={`Abatido ${totalAbatedStopsMin} min da meta (Paradas de Máquina/Energia/Processo: ${nonCleaningMinutes}m + Limpeza até 30m: ${allowedCleaningMinutes}m). Tempo útil: ${effectiveOperatingHours.toFixed(1)}h`}
+                          >
                             -{totalAbatedStopsMin}m ({effectiveOperatingHours.toFixed(1)}h)
                           </span>
                         )}
@@ -2236,10 +2358,10 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
 
                     {/* Avaliação Estrita das Paradas de Limpeza (30 min por ocorrência) */}
                     {hasCleaningOver30 ? (
-                      <div className="text-[7.5px] font-black text-rose-700 leading-tight pt-0.5 flex items-center justify-between">
-                        <span>⏱️ Limpeza Matriz/Máq. &gt; 30 min por parada:</span>
-                        <span className="bg-rose-100 text-rose-800 px-1 py-0.2 rounded font-black">
-                          {cleaningStopsOver30.map(s => `${s.dur} min (+${s.dur - 30}m)`).join(', ')} ⚠️
+                      <div className="text-[7.5px] font-black text-rose-700 leading-tight pt-0.5 flex items-center justify-between gap-1">
+                        <span>⏱️ Limpeza &gt; 30m (Desconta Bônus / +{excessCleaningMinutes}m não abate meta):</span>
+                        <span className="bg-rose-100 text-rose-800 px-1 py-0.2 rounded font-black shrink-0">
+                          {cleaningStopsOver30.map(s => `${s.durationMinutes} min (+${s.durationMinutes - 30}m)`).join(', ')} ⚠️
                         </span>
                       </div>
                     ) : cleaningStopsList.length > 0 ? (
@@ -2512,7 +2634,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                           </div>
                         </div>
 
-                        {/* Comparativo de Atingimento da Meta Diária da Erema com Abatimento Justo de Paradas (Somente Manutenção e Outros/Queda Energia) */}
+                        {/* Comparativo de Atingimento da Meta Diária da Erema com Abatimento Integral de Paradas (Sem regra de 30 min) */}
                         {(() => {
                           const eBaseGoal = Number(formData.eremaDailyGoal) || (getEremaStandardGoal() || DEFAULT_EREMA_STANDARD_GOAL);
                           const netVal = Number(formData.netWeight) || 0;
@@ -2523,11 +2645,11 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                           const outMin = outrosMinCalculado || 0;
                           const totalStopsMin = manutMin + procMin + outMin;
 
-                          // REGRA OPERACIONAL EREMA:
-                          // - Paradas por Manutenção e Outros (queda de energia, eventos externos não operacionais): ABATEM da meta (não descontam do operador).
-                          // - Paradas de Processo (troca de filtro, troca de faca, acertos): CONTAM como tempo produtivo normal (NÃO abatem da meta).
-                          const deductibleStopsMin = manutMin + outMin;
-                          const nonDeductibleProcessMin = procMin;
+                          // REGRA OPERACIONAL EREMA (a partir de 01/11/2026):
+                          // - TODAS as paradas (Manutenção, Processo e Outros) abatem 100% do tempo produtivo na meta.
+                          // - Regra dos 30 min de limpeza NÃO se aplica à Erema.
+                          const eremaFromNov = !formData.date || formData.date >= '2026-11-01';
+                          const deductibleStopsMin = eremaFromNov ? totalStopsMin : (manutMin + outMin);
 
                           const grossShiftHours = 12;
                           const grossShiftMinutes = 720; // 12h * 60 min
@@ -2535,9 +2657,10 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                           const deductibleStoppedHours = deductibleStopsMin / 60;
                           const netWorkingHours = Math.max(0, grossShiftHours - deductibleStoppedHours);
 
-                          // Abatimento proporcional da meta devido a paradas isentas (Manutenção + Outros)
+                          // Abatimento proporcional da meta devido a paradas
                           const deductedStoppageKg = Math.round(eBaseGoal * (deductibleStopsMin / grossShiftMinutes));
                           const maintenanceDeductedKg = Math.round(eBaseGoal * (manutMin / grossShiftMinutes));
+                          const processoDeductedKg = Math.round(eBaseGoal * (procMin / grossShiftMinutes));
                           const outrosDeductedKg = Math.round(eBaseGoal * (outMin / grossShiftMinutes));
                           const effectiveGoalKg = Math.max(0, eBaseGoal - deductedStoppageKg);
 
@@ -2548,8 +2671,8 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                           const hasBonusLinked = formData.hasBonusOccurrence && formData.bonusOccurrenceType === 'meta_maquina_nao_atingida';
 
                           const formattedReason = deductibleStopsMin > 0
-                            ? `Meta da Erema não atingida: ${formatWeight(netVal)} produzido vs ${formatWeight(effectiveGoalKg)} de meta ajustada (${netAttainmentPct}% atingido, com ${deductibleStopsMin} min de paradas isentas [Manut: ${manutMin} min, Outros: ${outMin} min] abatendo ${formatWeight(deductedStoppageKg)} da meta nominal de ${formatWeight(eBaseGoal)}).`
-                            : `Meta diária padrão da Erema não atingida: ${formatWeight(netVal)} produzido vs ${formatWeight(eBaseGoal)} de meta (${nominalAttainmentPct}% atingido em 12h sem paradas isentas).`;
+                            ? `Meta da Erema não atingida: ${formatWeight(netVal)} produzido vs ${formatWeight(effectiveGoalKg)} de meta ajustada (${netAttainmentPct}% atingido, com ${deductibleStopsMin} min de paradas [Manut: ${manutMin} min, Proc: ${procMin} min, Outros: ${outMin} min] abatendo ${formatWeight(deductedStoppageKg)} da meta nominal de ${formatWeight(eBaseGoal)}).`
+                            : `Meta diária padrão da Erema não atingida: ${formatWeight(netVal)} produzido vs ${formatWeight(eBaseGoal)} de meta (${nominalAttainmentPct}% atingido em 12h sem paradas).`;
 
                           return (
                             <div className="bg-white p-3.5 rounded-2xl border border-emerald-200 space-y-3 shadow-2xs">
@@ -2615,9 +2738,15 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                                       </span>
                                     )}
                                     {procMin > 0 && (
-                                      <span className="inline-flex items-center gap-1 font-bold text-blue-800 bg-blue-50 px-2 py-0.5 rounded border border-blue-200" title="Troca de filtro/faca faz parte do processo produtivo e não abate da meta">
-                                        <Layers size={10} /> Processo (Troca Filtro/Faca): <strong>{procMin} min</strong> (Conta na produção)
-                                      </span>
+                                      eremaFromNov ? (
+                                        <span className="inline-flex items-center gap-1 font-bold text-blue-800 bg-blue-100 px-2 py-0.5 rounded border border-blue-200">
+                                          <Layers size={10} /> Processo: <strong>{procMin} min</strong> (-{formatWeight(processoDeductedKg)} na meta)
+                                        </span>
+                                      ) : (
+                                        <span className="inline-flex items-center gap-1 font-bold text-blue-800 bg-blue-50 px-2 py-0.5 rounded border border-blue-200" title="Registro anterior a 01/11/2026: processo não abatia da meta">
+                                          <Layers size={10} /> Processo (Troca Filtro/Faca): <strong>{procMin} min</strong> (Pré-Nov)
+                                        </span>
+                                      )
                                     )}
                                   </div>
                                 </div>
@@ -3275,7 +3404,41 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                         </div>
                         
                         {manutencaoStops.length === 0 ? (
-                          <p className="text-[9px] font-bold text-slate-400 italic text-center py-1">Sem paradas de manutenção</p>
+                          formData.isMaintenanceEntry ? (
+                            <div className="p-2.5 bg-orange-50/70 border border-orange-200 rounded-xl space-y-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <label className="text-[9px] font-black uppercase text-orange-800">
+                                  ✍️ Motivo da Parada por Manutenção:
+                                </label>
+                                <span className="text-[8px] font-bold text-orange-600">
+                                  Informe o motivo e o tempo de parada
+                                </span>
+                              </div>
+                              <ReasonInputWithSave
+                                value=""
+                                onChange={(val) => {
+                                  if (!val) return;
+                                  setManutencaoStops([{
+                                    id: `stop-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+                                    de: '',
+                                    ate: '',
+                                    motivo: val,
+                                    explicacao: val,
+                                    justification: val,
+                                    isAvulso: false,
+                                    durationMinutes: 0
+                                  }]);
+                                }}
+                                category="paradas_manutencao"
+                                placeholder="Digite o motivo da parada por manutenção ou selecione da relação..."
+                                multiline={false}
+                                hideLabel={true}
+                                loggedUserName={formData.operator || 'Sistema'}
+                              />
+                            </div>
+                          ) : (
+                            <p className="text-[9px] font-bold text-slate-400 italic text-center py-1">Sem paradas de manutenção</p>
+                          )
                         ) : (
                           <div className="space-y-1.5">
                             {manutencaoStops.map((stop) => (
@@ -3489,9 +3652,9 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                                 defaultDiscount = 50;
                               } else if (val === 'saida_nao_comunicada') {
                                 defaultDiscount = 35;
-                              } else if (val === 'meta_maquina_nao_atingida' || val === 'limpeza_excessiva') {
+                              } else if (val === 'meta_maquina_nao_atingida') {
                                 defaultDiscount = 30;
-                              } else if (val === 'devolucao_externa' || val === 'reclamacao_interna' || val === 'materia_prima_molhada' || val === 'uso_celular' || val === 'fumar_trabalho' || val === 'nao_uso_epi' || val === 'partida_demorada' || val === 'atraso_injustificado') {
+                              } else if (val === 'limpeza_excessiva' || val === 'devolucao_externa' || val === 'reclamacao_interna' || val === 'materia_prima_molhada' || val === 'uso_celular' || val === 'fumar_trabalho' || val === 'nao_uso_epi' || val === 'partida_demorada' || val === 'atraso_injustificado') {
                                 defaultDiscount = 20;
                               } else if (val === 'mau_preenchimento' || val === 'saida_mais_cedo' || val === 'atraso_justificado') {
                                 defaultDiscount = 10;
@@ -3542,7 +3705,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                             <optgroup label="3. Operacional & Paradas de Máquina">
                               <option value="parada_limpeza_nao_realizada">🛑 Parada de Limpeza Não Realizada (50% Desc. no Ranking)</option>
                               <option value="informacao_falsa">🚨 Informação Falsa / Fraude (100% Desconto)</option>
-                              <option value="limpeza_excessiva">⏱️ Limpeza de Matriz &gt; 30 min (30% Desconto)</option>
+                              <option value="limpeza_excessiva">⏱️ Limpeza de Matriz &gt; 30 min (20% Desconto no Bônus)</option>
                               <option value="meta_maquina_nao_atingida">📉 Meta de Produção Não Atingida (30% Desconto)</option>
                               <option value="partida_demorada">⏳ Partida de Máquina Demorada (20% Desconto)</option>
                               <option value="outra">📝 Outra Ocorrência Personalizada...</option>
@@ -3608,7 +3771,14 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                         </div>
                       )}
 
-                      {isErema && formData.bonusOccurrenceType === 'meta_maquina_nao_atingida' && (
+                      {isErema && formData.bonusOccurrenceType === 'meta_maquina_nao_atingida' && (() => {
+                        const isFromNov = !formData.date || formData.date >= '2026-11-01';
+                        const eBase = Number(formData.eremaDailyGoal) || (getEremaStandardGoal() || DEFAULT_EREMA_STANDARD_GOAL);
+                        const abatedEremaMin = isFromNov
+                          ? (manutencaoMinCalculado + processoMinCalculado + outrosMinCalculado)
+                          : (manutencaoMinCalculado + outrosMinCalculado);
+                        const adjustedEremaGoal = Math.max(0, eBase - Math.round(eBase * (abatedEremaMin / 720)));
+                        return (
                         <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-[10px] text-amber-950 space-y-1.5">
                           <div className="flex items-center justify-between font-black uppercase text-amber-900 border-b border-amber-200 pb-1">
                             <span className="flex items-center gap-1.5">
@@ -3622,30 +3792,27 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                           <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[9px]">
                             <div className="bg-white p-1.5 rounded-lg border border-amber-200">
                               <span className="text-slate-400 block text-[7.5px] uppercase font-bold">Meta Base (12h):</span>
-                              <span className="font-black text-slate-800">
-                                {formatWeight(Number(formData.eremaDailyGoal) || (getEremaStandardGoal() || DEFAULT_EREMA_STANDARD_GOAL))}
-                              </span>
+                              <span className="font-black text-slate-800">{formatWeight(eBase)}</span>
                             </div>
                             <div className="bg-white p-1.5 rounded-lg border border-amber-200">
                               <span className="text-orange-600 block text-[7.5px] uppercase font-bold">Paradas Manutenção:</span>
                               <span className="font-black text-orange-800">{manutencaoMinCalculado} min</span>
                             </div>
                             <div className="bg-white p-1.5 rounded-lg border border-amber-200">
-                              <span className="text-amber-600 block text-[7.5px] uppercase font-bold">Isentas (Manut+Outros):</span>
-                              <span className="font-black text-amber-900">{manutencaoMinCalculado + outrosMinCalculado} min</span>
+                              <span className="text-amber-600 block text-[7.5px] uppercase font-bold">Total Abatido:</span>
+                              <span className="font-black text-amber-900">{abatedEremaMin} min</span>
                             </div>
                             <div className="bg-white p-1.5 rounded-lg border border-amber-200">
                               <span className="text-indigo-600 block text-[7.5px] uppercase font-bold">Meta Justa Ajustada:</span>
-                              <span className="font-black text-indigo-950">
-                                {formatWeight(Math.max(0, (Number(formData.eremaDailyGoal) || (getEremaStandardGoal() || DEFAULT_EREMA_STANDARD_GOAL)) - Math.round((Number(formData.eremaDailyGoal) || (getEremaStandardGoal() || DEFAULT_EREMA_STANDARD_GOAL)) * ((manutencaoMinCalculado + outrosMinCalculado) / 720))))}
-                              </span>
+                              <span className="font-black text-indigo-950">{formatWeight(adjustedEremaGoal)}</span>
                             </div>
                           </div>
                           <p className="text-[8.5px] text-amber-800 font-medium italic">
-                            * Apenas paradas de manutenção, outros (queda de energia) e intervalos abatem da meta. Paradas de processo (troca de filtro/faca) contam como tempo de produção e não abatem da meta.
+                            * Todas as paradas da Erema (Manutenção, Processo e Outros/Energia) abatem 100% do tempo produtivo na meta diária (regra dos 30 min de limpeza não se aplica).
                           </p>
                         </div>
-                      )}
+                        );
+                      })()}
 
                       {/* Rodapé informativo do slot */}
                       <div className="p-2 rounded-xl bg-amber-100/70 border border-amber-200/80 text-[9.5px] text-amber-900 flex items-center justify-between">
@@ -3668,7 +3835,14 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
 
           {/* Static bottom action buttons bar - always fixed at the bottom of the screen */}
           <div className="shrink-0 bg-white border-t border-slate-200 px-3 md:px-5 py-2.5 flex gap-3 z-30 shadow-lg">
-            <button type="button" onClick={onClose} className="flex-1 py-2.5 bg-white border border-slate-300 text-slate-700 rounded-xl font-black text-xs uppercase hover:bg-slate-50 transition-all cursor-pointer shadow-2xs">
+            <button
+              type="button"
+              onClick={() => {
+                clearLaunchDraft(formData.machine);
+                onClose();
+              }}
+              className="flex-1 py-2.5 bg-white border border-slate-300 text-slate-700 rounded-xl font-black text-xs uppercase hover:bg-slate-50 transition-all cursor-pointer shadow-2xs"
+            >
               {isReadOnly ? 'Fechar Visualização' : 'Cancelar'}
             </button>
             {isReadOnly ? (

@@ -228,7 +228,11 @@ export const StopItemCard: React.FC<StopItemCardProps> = ({
       {/* Justificativa Detalhada da Parada por Escrito (como e por que aconteceu) */}
       <div className="space-y-1.5 pt-2 border-t border-slate-200/80">
         <label className="text-[9px] font-black uppercase text-slate-700 flex items-center justify-between">
-          <span>✍️ Justificativa Detalhada da Parada:</span>
+          <span>
+            {type === 'manutencao'
+              ? '✍️ Motivo / Justificativa da Parada por Manutenção:'
+              : '✍️ Justificativa Detalhada da Parada:'}
+          </span>
           <span className="text-[8px] text-slate-400 font-bold lowercase">*descreva como e por que aconteceu</span>
         </label>
         <ReasonInputWithSave
@@ -239,7 +243,11 @@ export const StopItemCard: React.FC<StopItemCardProps> = ({
             onUpdate(stop.id, 'motivo', val);
           }}
           category={`paradas_${type}`}
-          placeholder="Digite a justificativa detalhada da parada ou selecione da relação..."
+          placeholder={
+            type === 'manutencao'
+              ? 'Digite o motivo da parada por manutenção ou selecione da relação...'
+              : 'Digite a justificativa detalhada da parada ou selecione da relação...'
+          }
           multiline={false}
           hideLabel={true}
         />

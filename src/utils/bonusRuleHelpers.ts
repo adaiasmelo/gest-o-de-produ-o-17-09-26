@@ -1,17 +1,31 @@
 /**
- * Utilitários e regras para Gestão de Metas e Bônus de Produção (Extrusão)
+ * Utilitários e regras para Gestão de Metas e Bônus de Produção
  * 
  * Regras Estritas:
- * 1. Perdas de Matéria-Prima:
+ * 1. Perdas de Matéria-Prima (Extrusão):
  *    - ECOBM (Eco B de Manutenção) é perda de manutenção e NÃO desconta da meta do operador.
- *    - Apenas perdas de produção (Eco A, Eco BP e Borra Total) contam para a tolerância de refugo.
+ *    - Apenas perdas de produção (Eco A > 8%, Eco BP marcado e Borra Total) contam para a tolerância de refugo.
  * 
- * 2. Paradas de Máquina:
- *    - Paradas de manutenção NÃO contam como perda de meta.
- *    - A ÚNICA parada que contabiliza como perda de meta são as paradas de LIMPEZA DA MÁQUINA / LIMPEZA DA MATRIZ.
- *    - O limite de 30 minutos NÃO é a soma de todas as paradas; é 30 MINUTOS POR PARADA INDIVIDUAL.
- *    - Se qualquer parada de limpeza de matriz/máquina exceder 30 minutos, contabiliza perda/penalidade.
+ * 2. Paradas de Máquina (Extrusão Cast - a partir de 01/11/2026):
+ *    - TODAS as paradas não-limpeza (manutenção, queda de energia, aquecimento de água, raio, processo, outros)
+ *      descontam 100% do tempo produtivo (12h) para recalcular a meta justa de produção do operador.
+ *    - A ÚNICA parada que penaliza a meta e gera desconto no bônus é a LIMPEZA DE MÁQUINA / MATRIZ que ultrapassar 30 minutos:
+ *      • Até 30 min por parada individual de limpeza: abate normalmente do tempo de produção (12h).
+ *      • Passou de 30 min na limpeza: o tempo excedente NÃO abate da meta e gera DESCONTO NO BÔNUS.
+ *
+ * 3. Paradas de Máquina (Corte de Fita e Erema - a partir de 01/11/2026):
+ *    - A regra dos 30 min de limpeza NÃO se aplica a Corte de Fita nem à Erema.
+ *    - TODAS as paradas registradas (Manutenção, Processo e Outros) descontam 100% do tempo produtivo,
+ *      reduzindo proporcionalmente a meta do turno (12h na Erema, 8,8h na Fita).
  */
+
+import {
+  calculateProportionalRibbonGoals,
+  getEremaStandardGoal,
+  DEFAULT_EREMA_STANDARD_GOAL,
+} from './ribbonStandardGoals';
+
+export const BONUS_RULES_EFFECTIVE_DATE = '2026-11-01';
 
 export interface ParsedStop {
   id: string;
@@ -151,7 +165,7 @@ export const evaluateCleaningStoppages = (allStops: ParsedStop[]): CleaningStops
     if (hasCleaningOver30) {
       const excesses = cleaningStopsOver30.map(s => `${s.durationMinutes} min (+${s.durationMinutes - 30}m)`).join(', ');
       statusText = `Excedeu 30 min por parada ⚠️ (${excesses}) [Desconto no Bônus]`;
-      details = `${cleaningStopsOver30.length} parada(s) de limpeza de máquina/matriz excederam o limite individual de 30 minutos: ${excesses}. Acarreta perda da meta de parada e desconto no bônus de produção.`;
+      details = `${cleaningStopsOver30.length} parada(s) de limpeza de máquina/matriz excederam o limite individual de 30 minutos: ${excesses}. O tempo excedente não abate a meta de produção e gera desconto no bônus.`;
     } else {
       statusText = `OK ≤ 30 min (${cleaningStops.length}x, máx ${maxCleaningRecorded}m) ✅`;
       details = `Todas as ${cleaningStops.length} parada(s) de limpeza de máquina/matriz foram realizadas dentro do limite de até 30 minutos por parada.`;
@@ -166,6 +180,64 @@ export const evaluateCleaningStoppages = (allStops: ParsedStop[]): CleaningStops
     totalCleaningMinutes,
     statusText,
     details
+  };
+};
+
+export interface ExtrusionStoppageAbatementResult {
+  totalStopMinutes: number;
+  nonCleaningMinutes: number;
+  cleaningTotalMinutes: number;
+  allowedCleaningMinutes: number;
+  excessCleaningMinutes: number;
+  totalAbatedMinutes: number;
+  effectiveOperatingHours: number;
+  cleaningEval: CleaningStopsEvaluation;
+}
+
+/**
+ * Calcula o tempo útil de produção (sobre jornada de 12h = 720 min) e a avaliação de limpeza:
+ * - Todas as paradas que NÃO são de limpeza (Manutenção, Processo, Outros — queda de energia, aquecimento de água, raio, etc.)
+ *   descontam 100% dos minutos da jornada de 12h.
+ * - Paradas de limpeza (matriz, cabeçote, rosca, rolo, tela, bico):
+ *   • Até 30 min por evento individual descontam do tempo de produção.
+ *   • O tempo que exceder 30 min em cada limpeza NÃO desconta da meta e aciona desconto no bônus.
+ */
+export const evaluateExtrusionStoppageAbatement = (
+  allStops: ParsedStop[],
+  shiftHours = 12
+): ExtrusionStoppageAbatementResult => {
+  const cleaningEval = evaluateCleaningStoppages(allStops);
+  let nonCleaningMinutes = 0;
+  let cleaningTotalMinutes = 0;
+  let allowedCleaningMinutes = 0;
+  let excessCleaningMinutes = 0;
+
+  allStops.forEach((s) => {
+    const dur = Math.max(0, Number(s.durationMinutes) || 0);
+    if (dur <= 0) return;
+    if (isCleaningStoppageReason(s.motivo)) {
+      cleaningTotalMinutes += dur;
+      const allowed = Math.min(30, dur);
+      allowedCleaningMinutes += allowed;
+      excessCleaningMinutes += Math.max(0, dur - 30);
+    } else {
+      nonCleaningMinutes += dur;
+    }
+  });
+
+  const totalStopMinutes = nonCleaningMinutes + cleaningTotalMinutes;
+  const totalAbatedMinutes = nonCleaningMinutes + allowedCleaningMinutes;
+  const effectiveOperatingHours = Math.max(0, shiftHours - totalAbatedMinutes / 60);
+
+  return {
+    totalStopMinutes,
+    nonCleaningMinutes,
+    cleaningTotalMinutes,
+    allowedCleaningMinutes,
+    excessCleaningMinutes,
+    totalAbatedMinutes,
+    effectiveOperatingHours,
+    cleaningEval,
   };
 };
 
@@ -213,8 +285,210 @@ export const calculateTapeLostM2 = (weightKg: number, jumboType?: string): numbe
   return (weightKg * 1000) / gr;
 };
 
+export interface RecalculatedRibbonTargetResult {
+  nominalBaseTargetM2: number;
+  targetDailyM2: number;
+  deductedStoppageTargetM2: number;
+  netWorkingHours: number;
+  availabilityFactor: number;
+  totalStopsMin: number;
+  wasRecalculated: boolean;
+}
+
+/**
+ * Recalcula automaticamente a meta justa do setor de Corte de Fita para apontamentos a partir de 01/11/2026,
+ * considerando TODAS as paradas (Manutenção + Processo + Outros) sem aplicar limite de 30 min de limpeza.
+ */
+export const recalculateNov2026RibbonTargets = (entry: {
+  date?: string;
+  machine?: string;
+  targetDailyM2?: number;
+  nominalBaseTargetM2?: number;
+  deductedStoppageTargetM2?: number;
+  netWorkingHours?: number;
+  availabilityFactor?: number;
+  manutencaoMin?: number;
+  processoMin?: number;
+  outrosMin?: number;
+  manutencaoMotivo?: string;
+  processoMotivo?: string;
+  outrosMotivo?: string;
+  stoppedMinutes?: number;
+  jumboItems?: any[];
+  isProportionalGoal?: boolean;
+  isNoWorkDay?: boolean;
+  isMaintenanceEntry?: boolean;
+}): RecalculatedRibbonTargetResult => {
+  const mach = (entry.machine || '').toLowerCase();
+  const defaultMachineTarget = mach.includes('lintech') ? 50000 : mach.includes('wutec') || mach.includes('wultec') ? 40000 : 60000;
+
+  const mMin = Number(entry.manutencaoMin) > 0
+    ? Number(entry.manutencaoMin)
+    : parseStopsFromField(entry.manutencaoMotivo, 0).reduce((s, p) => s + (p.durationMinutes || 0), 0);
+  const pMin = Number(entry.processoMin) > 0
+    ? Number(entry.processoMin)
+    : parseStopsFromField(entry.processoMotivo, 0).reduce((s, p) => s + (p.durationMinutes || 0), 0);
+  const oMin = Number(entry.outrosMin) > 0
+    ? Number(entry.outrosMin)
+    : parseStopsFromField(entry.outrosMotivo, 0).reduce((s, p) => s + (p.durationMinutes || 0), 0);
+
+  const categorizedSum = mMin + pMin + oMin;
+  const totalStopsMin = categorizedSum > 0 ? categorizedSum : (Number(entry.stoppedMinutes) || 0);
+
+  const storedTarget = Number(entry.targetDailyM2) || 0;
+  let nominalBase = Number(entry.nominalBaseTargetM2) || 0;
+  if (nominalBase <= 0) {
+    if (storedTarget > 0) {
+      if (Number(entry.deductedStoppageTargetM2) > 0) {
+        nominalBase = storedTarget + Number(entry.deductedStoppageTargetM2);
+      } else if (entry.availabilityFactor && entry.availabilityFactor > 0 && entry.availabilityFactor < 1) {
+        nominalBase = Math.round(storedTarget / entry.availabilityFactor);
+      } else {
+        nominalBase = storedTarget;
+      }
+    } else {
+      nominalBase = defaultMachineTarget;
+    }
+  }
+
+  const entryDate = entry.date || '';
+  const isFromNov2026 = !entryDate || entryDate >= BONUS_RULES_EFFECTIVE_DATE;
+
+  if (!isFromNov2026 || entry.isNoWorkDay || entry.isMaintenanceEntry) {
+    const netH = Number(entry.netWorkingHours) || Math.max(0, Number((8.8 - totalStopsMin / 60).toFixed(2)));
+    const avail = Number(entry.availabilityFactor) || (8.8 > 0 ? Math.min(1, Math.max(0, netH / 8.8)) : 1);
+    const effective = storedTarget || nominalBase;
+    return {
+      nominalBaseTargetM2: nominalBase,
+      targetDailyM2: effective,
+      deductedStoppageTargetM2: Math.max(0, nominalBase - effective),
+      netWorkingHours: netH,
+      availabilityFactor: avail,
+      totalStopsMin,
+      wasRecalculated: false,
+    };
+  }
+
+  if (entry.isProportionalGoal && Array.isArray(entry.jumboItems) && entry.jumboItems.length > 0) {
+    const prop = calculateProportionalRibbonGoals({
+      machine: entry.machine,
+      items: entry.jumboItems,
+      stoppedMinutes: totalStopsMin,
+      fallbackTargetM2: nominalBase,
+      defaultShiftHours: 8.8,
+    });
+    return {
+      nominalBaseTargetM2: prop.nominalBaseTargetM2 || nominalBase,
+      targetDailyM2: prop.totalCompositeTargetM2,
+      deductedStoppageTargetM2: prop.deductedStoppageTargetM2,
+      netWorkingHours: prop.netWorkingHours,
+      availabilityFactor: prop.availabilityFactor,
+      totalStopsMin,
+      wasRecalculated: true,
+    };
+  }
+
+  const grossShiftHours = 8.8;
+  const stoppedHours = Number((totalStopsMin / 60).toFixed(2));
+  const netWorkingHours = Math.max(0, Number((grossShiftHours - stoppedHours).toFixed(2)));
+  const availabilityFactor = grossShiftHours > 0 ? Math.min(1, Math.max(0, netWorkingHours / grossShiftHours)) : 1;
+  const adjustedTarget = Math.round(nominalBase * availabilityFactor);
+  const deducted = Math.max(0, nominalBase - adjustedTarget);
+
+  return {
+    nominalBaseTargetM2: nominalBase,
+    targetDailyM2: adjustedTarget,
+    deductedStoppageTargetM2: deducted,
+    netWorkingHours,
+    availabilityFactor: Number(availabilityFactor.toFixed(3)),
+    totalStopsMin,
+    wasRecalculated: true,
+  };
+};
+
+export interface EremaProductivityEvaluation {
+  baseGoalKg: number;
+  effectiveGoalKg: number;
+  deductedStoppageKg: number;
+  netWeightKg: number;
+  manutMin: number;
+  procMin: number;
+  outMin: number;
+  totalStopsMin: number;
+  deductibleStopsMin: number;
+  effectiveOperatingHours: number;
+  attainmentPercent: number;
+  isGoalMet: boolean;
+}
+
+/**
+ * Avalia a meta e o abatimento integral de paradas da Erema (Reciclagem):
+ * - A partir de 01/11/2026: TODAS as paradas (Manutenção + Processo + Outros) descontam 100% da jornada de 12h.
+ * - A regra dos 30 min de limpeza NÃO se aplica à Erema.
+ */
+export const evaluateEremaProductivityAndStops = (entry: {
+  date?: string;
+  eremaDailyGoal?: number;
+  kgPerHour?: number;
+  netWeight?: number;
+  manutencaoMin?: number;
+  processoMin?: number;
+  outrosMin?: number;
+  manutencaoMotivo?: string;
+  processoMotivo?: string;
+  outrosMotivo?: string;
+}): EremaProductivityEvaluation => {
+  const configuredDefault = getEremaStandardGoal() || DEFAULT_EREMA_STANDARD_GOAL;
+  const baseGoalKg =
+    Number(entry.eremaDailyGoal) > 0
+      ? Number(entry.eremaDailyGoal)
+      : (Number(entry.kgPerHour) > 0 ? Number(entry.kgPerHour) * 12 : configuredDefault);
+
+  const manutMin = Number(entry.manutencaoMin) > 0
+    ? Number(entry.manutencaoMin)
+    : parseStopsFromField(entry.manutencaoMotivo, 0).reduce((s, p) => s + (p.durationMinutes || 0), 0);
+  const procMin = Number(entry.processoMin) > 0
+    ? Number(entry.processoMin)
+    : parseStopsFromField(entry.processoMotivo, 0).reduce((s, p) => s + (p.durationMinutes || 0), 0);
+  const outMin = Number(entry.outrosMin) > 0
+    ? Number(entry.outrosMin)
+    : parseStopsFromField(entry.outrosMotivo, 0).reduce((s, p) => s + (p.durationMinutes || 0), 0);
+
+  const totalStopsMin = manutMin + procMin + outMin;
+  const entryDate = entry.date || '';
+  const isFromNov2026 = !entryDate || entryDate >= BONUS_RULES_EFFECTIVE_DATE;
+
+  const deductibleStopsMin = isFromNov2026 ? totalStopsMin : (manutMin + outMin);
+  const effectiveOperatingHours = Math.max(0, 12 - deductibleStopsMin / 60);
+  const deductedStoppageKg = Math.round(baseGoalKg * (deductibleStopsMin / 720));
+  const effectiveGoalKg = Math.max(0, baseGoalKg - deductedStoppageKg);
+
+  const netWeightKg = Number(entry.netWeight) || 0;
+  const attainmentPercent = effectiveGoalKg > 0 ? (netWeightKg / effectiveGoalKg) * 100 : (netWeightKg > 0 ? 100 : 0);
+  const isGoalMet = (effectiveGoalKg === 0 && netWeightKg >= 0) || (netWeightKg >= effectiveGoalKg && netWeightKg > 0);
+
+  return {
+    baseGoalKg,
+    effectiveGoalKg,
+    deductedStoppageKg,
+    netWeightKg,
+    manutMin,
+    procMin,
+    outMin,
+    totalStopsMin,
+    deductibleStopsMin,
+    effectiveOperatingHours,
+    attainmentPercent,
+    isGoalMet,
+  };
+};
+
 export interface TapeProductivityEvaluation {
   targetDailyM2: number;
+  nominalBaseTargetM2: number;
+  deductedStoppageTargetM2: number;
+  totalStopsMin: number;
+  netWorkingHours: number;
   producedM2: number;
   lossTipo1M2: number;
   lossTipo2M2: number;
@@ -230,10 +504,27 @@ export interface TapeProductivityEvaluation {
 }
 
 /**
- * Avalia o cumprimento da meta diária de fita (em m²) e o abatimento de perdas (Tipo 1, Tipo 2 e Lixo).
+ * Avalia o cumprimento da meta diária de fita (em m²) com recálculo retroativo das paradas (>= 01/11/2026)
+ * e o abatimento de perdas (Tipo 1, Tipo 2 e Lixo). Regra dos 30 min de limpeza NÃO se aplica.
  */
 export const evaluateTapeProductivityAndLosses = (entry: {
+  date?: string;
   targetDailyM2?: number;
+  nominalBaseTargetM2?: number;
+  deductedStoppageTargetM2?: number;
+  netWorkingHours?: number;
+  availabilityFactor?: number;
+  manutencaoMin?: number;
+  processoMin?: number;
+  outrosMin?: number;
+  manutencaoMotivo?: string;
+  processoMotivo?: string;
+  outrosMotivo?: string;
+  stoppedMinutes?: number;
+  jumboItems?: any[];
+  isProportionalGoal?: boolean;
+  isNoWorkDay?: boolean;
+  isMaintenanceEntry?: boolean;
   producedM2?: number;
   m2Tipo1?: number;
   m2Tipo2?: number;
@@ -241,13 +532,8 @@ export const evaluateTapeProductivityAndLosses = (entry: {
   jumboType?: string;
   machine?: string;
 }): TapeProductivityEvaluation => {
-  let target = Number(entry.targetDailyM2) || 0;
-  if (!target) {
-    const mach = (entry.machine || '').toLowerCase();
-    if (mach.includes('lintech')) target = 50000;
-    else if (mach.includes('wultec')) target = 40000;
-    else target = 60000; // Ghezzi ou padrão
-  }
+  const recalc = recalculateNov2026RibbonTargets(entry);
+  const target = recalc.targetDailyM2;
 
   const produced = Number(entry.producedM2) || 0;
   const lossTipo1 = Number(entry.m2Tipo1) || 0;
@@ -270,6 +556,10 @@ export const evaluateTapeProductivityAndLosses = (entry: {
 
   return {
     targetDailyM2: target,
+    nominalBaseTargetM2: recalc.nominalBaseTargetM2,
+    deductedStoppageTargetM2: recalc.deductedStoppageTargetM2,
+    totalStopsMin: recalc.totalStopsMin,
+    netWorkingHours: recalc.netWorkingHours,
     producedM2: produced,
     lossTipo1M2: lossTipo1,
     lossTipo2M2: lossTipo2,

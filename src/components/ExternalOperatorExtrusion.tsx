@@ -144,6 +144,8 @@ export const ExternalOperatorExtrusion: React.FC<ExternalOperatorExtrusionProps>
     registration: string;
     role: string;
     isEremaOperator: boolean;
+    loginAt?: string;
+    sessionVersion?: number;
   } | null>(() => {
     try {
       const saved = localStorage.getItem('manupackaging_operator_portal_user');
@@ -198,6 +200,62 @@ export const ExternalOperatorExtrusion: React.FC<ExternalOperatorExtrusionProps>
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [saveSuccessToast, setSaveSuccessToast] = useState<string | null>(null);
+
+  // Encerra imediatamente a sessão do portal externo de forma silenciosa (sem aviso)
+  // quando o administrador altera a senha ou aciona "Deslogar de todos os aparelhos".
+  const forceClearOperatorSession = () => {
+    setOperatorSession(null);
+    try {
+      localStorage.removeItem('manupackaging_operator_portal_user');
+      localStorage.removeItem('manupackaging_operator_portal_step');
+      localStorage.removeItem('manupackaging_operator_portal_machine');
+    } catch {}
+    setPassword('');
+    setNewPassword('');
+    setConfirmPassword('');
+    setSelectedMachine(null);
+    setCurrentStep('login');
+    setErrorMsg(null);
+  };
+
+  useEffect(() => {
+    if (!operatorSession || systemUsers.length === 0) return;
+    const freshUser = systemUsers.find(
+      (u) => String(u.registration || '').trim() === String(operatorSession.registration || '').trim()
+    );
+    if (!freshUser) return;
+
+    const remoteVersion = typeof freshUser.sessionVersion === 'number' ? freshUser.sessionVersion : 0;
+    const localVersion = typeof operatorSession.sessionVersion === 'number' ? operatorSession.sessionVersion : 0;
+    const remoteForceLogoutMs = freshUser.forceLogoutAt ? Date.parse(freshUser.forceLogoutAt) : NaN;
+    const localLoginMs = operatorSession.loginAt ? Date.parse(operatorSession.loginAt) : 0;
+
+    const invalidatedByVersion = remoteVersion > localVersion;
+    const invalidatedByTimestamp =
+      Number.isFinite(remoteForceLogoutMs) &&
+      (!Number.isFinite(localLoginMs) || localLoginMs === 0 || remoteForceLogoutMs > localLoginMs + 1000);
+
+    if (invalidatedByVersion || invalidatedByTimestamp) {
+      forceClearOperatorSession();
+    }
+  }, [operatorSession, systemUsers]);
+
+  useEffect(() => {
+    const onStorage = (ev: StorageEvent) => {
+      if (ev.key !== 'manupackaging_force_logout_event' || !ev.newValue || !operatorSession) return;
+      try {
+        const payload = JSON.parse(ev.newValue);
+        if (
+          payload?.registration &&
+          String(payload.registration).trim() === String(operatorSession.registration).trim()
+        ) {
+          forceClearOperatorSession();
+        }
+      } catch {}
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [operatorSession]);
 
   // Verificação estrita de autorização de operadores (Extrusão Cast vs Reciclagem Erema)
   const checkOperatorAuthorization = (mat: string): OperatorCheckResult => {
@@ -370,19 +428,38 @@ export const ExternalOperatorExtrusion: React.FC<ExternalOperatorExtrusionProps>
     setIsLoading(true);
 
     try {
-      // Login Mestre 1010
-      if (cleanMat === '1010' && cleanPass === '1010') {
-        const session = {
-          name: 'Supervisor / Operador Master',
-          registration: '1010',
-          role: 'Administrador',
-          isEremaOperator: false
-        };
-        setOperatorSession(session);
-        localStorage.setItem('manupackaging_operator_portal_user', JSON.stringify(session));
-        updateInitialShiftAndDate();
-        setCurrentStep('select_machine');
-        triggerHaptic('success');
+      // Login Mestre 1010 (respeita senha alterada no banco caso exista registro para 1010)
+      if (cleanMat === '1010') {
+        const expected1010Pass =
+          existingSystemUser && existingSystemUser.password && !existingSystemUser.isFirstAccess
+            ? existingSystemUser.password
+            : '1010';
+        const normalizeStr1010 = (s: string) =>
+          (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+        const is1010Match =
+          expected1010Pass === cleanPass ||
+          expected1010Pass.trim() === cleanPass ||
+          normalizeStr1010(expected1010Pass) === normalizeStr1010(cleanPass);
+
+        if (is1010Match) {
+          const session = {
+            name: existingSystemUser?.name || 'Supervisor / Operador Master',
+            registration: '1010',
+            role: existingSystemUser?.role || 'Administrador',
+            isEremaOperator: false,
+            loginAt: new Date().toISOString(),
+            sessionVersion: typeof existingSystemUser?.sessionVersion === 'number' ? existingSystemUser.sessionVersion : 0
+          };
+          setOperatorSession(session);
+          localStorage.setItem('manupackaging_operator_portal_user', JSON.stringify(session));
+          updateInitialShiftAndDate();
+          setCurrentStep('select_machine');
+          triggerHaptic('success');
+          setIsLoading(false);
+          return;
+        }
+        triggerHaptic('error');
+        setErrorMsg('Senha incorreta. Verifique sua senha e tente novamente.');
         setIsLoading(false);
         return;
       }
@@ -413,7 +490,9 @@ export const ExternalOperatorExtrusion: React.FC<ExternalOperatorExtrusionProps>
         name: authCheck.operatorName || existingSystemUser?.name || 'Operador',
         registration: cleanMat,
         role: existingSystemUser?.role || 'Operador',
-        isEremaOperator: authCheck.isEremaOperator
+        isEremaOperator: authCheck.isEremaOperator,
+        loginAt: new Date().toISOString(),
+        sessionVersion: typeof existingSystemUser?.sessionVersion === 'number' ? existingSystemUser.sessionVersion : 0
       };
 
       setOperatorSession(session);
@@ -464,7 +543,10 @@ export const ExternalOperatorExtrusion: React.FC<ExternalOperatorExtrusionProps>
         role: existingUser?.role || 'Operador',
         password: p1,
         isFirstAccess: false,
-        permissions: {
+        passwordChangedAt: new Date().toISOString(),
+        sessionVersion: typeof existingUser?.sessionVersion === 'number' ? existingUser.sessionVersion : 0,
+        forceLogoutAt: existingUser?.forceLogoutAt,
+        permissions: existingUser?.permissions || {
           canViewDashboard: false,
           canViewReports: false,
           canViewPersonnel: false,
@@ -480,8 +562,10 @@ export const ExternalOperatorExtrusion: React.FC<ExternalOperatorExtrusionProps>
       const session = {
         name: operatorName,
         registration: cleanMat,
-        role: 'Operador',
-        isEremaOperator: authCheck.isEremaOperator
+        role: existingUser?.role || 'Operador',
+        isEremaOperator: authCheck.isEremaOperator,
+        loginAt: new Date().toISOString(),
+        sessionVersion: typeof userPayload.sessionVersion === 'number' ? userPayload.sessionVersion : 0
       };
 
       setOperatorSession(session);

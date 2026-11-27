@@ -74,6 +74,9 @@
         "facePhoto": { "type": "string" },
         "faceRegisteredAt": { "type": "string" },
         "faceRegisteredDevice": { "type": "string" },
+        "passwordChangedAt": { "type": "string" },
+        "forceLogoutAt": { "type": "string" },
+        "sessionVersion": { "type": "number" },
         "permissions": { "type": "object" }
       }
     },

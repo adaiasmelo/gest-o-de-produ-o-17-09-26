@@ -263,6 +263,57 @@ export const MaintenanceTab: React.FC<MaintenanceTabProps> = ({
   const [formMachine, setFormMachine] = useState('');
   const [formReporter, setFormReporter] = useState(loggedUser?.name || '');
 
+  // Persistência contínua de rascunho de Solicitação de Manutenção para retomar após bloqueio por inatividade
+  useEffect(() => {
+    try {
+      const shouldResume = localStorage.getItem('manupackaging_resuming_maintenance_draft') === '1';
+      const draftRaw = localStorage.getItem('manupackaging_maintenance_create_draft');
+      if (shouldResume && draftRaw) {
+        localStorage.removeItem('manupackaging_resuming_maintenance_draft');
+        const draft = JSON.parse(draftRaw);
+        if (draft && draft.isAddModalOpen) {
+          if (draft.editingIssue) setEditingIssue(draft.editingIssue);
+          if (typeof draft.formTitle === 'string') setFormTitle(draft.formTitle);
+          if (typeof draft.formCause === 'string') setFormCause(draft.formCause);
+          if (draft.formPriority) setFormPriority(draft.formPriority);
+          if (typeof draft.formSector === 'string') setFormSector(draft.formSector);
+          if (typeof draft.formMachine === 'string') setFormMachine(draft.formMachine);
+          if (typeof draft.formReporter === 'string') setFormReporter(draft.formReporter);
+          setActiveSubTab('causes');
+          setIsAddModalOpen(true);
+        }
+      }
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    try {
+      if (isAddModalOpen) {
+        localStorage.setItem(
+          'manupackaging_maintenance_create_draft',
+          JSON.stringify({
+            isAddModalOpen: true,
+            editingIssue,
+            formTitle,
+            formCause,
+            formPriority,
+            formSector,
+            formMachine,
+            formReporter,
+            savedAt: Date.now()
+          })
+        );
+      }
+    } catch {}
+  }, [isAddModalOpen, editingIssue, formTitle, formCause, formPriority, formSector, formMachine, formReporter]);
+
+  const clearMaintenanceModalDraft = () => {
+    try {
+      localStorage.removeItem('manupackaging_maintenance_create_draft');
+      localStorage.removeItem('manupackaging_resuming_maintenance_draft');
+    } catch {}
+  };
+
   const [isImprovingText, setIsImprovingText] = useState(false);
   const [aiFeedback, setAiFeedback] = useState('');
 
@@ -292,12 +343,12 @@ export const MaintenanceTab: React.FC<MaintenanceTabProps> = ({
     }
   };
 
-  // Update formReporter if loggedUser changes
+  // Update formReporter if loggedUser changes (apenas quando não houver formulário em edição)
   useEffect(() => {
-    if (loggedUser?.name) {
+    if (loggedUser?.name && !isAddModalOpen) {
       setFormReporter(loggedUser.name);
     }
-  }, [loggedUser]);
+  }, [loggedUser, isAddModalOpen]);
 
   // Resolution Notes State
   const [resolutionNotes, setResolutionNotes] = useState('');
@@ -892,6 +943,7 @@ export const MaintenanceTab: React.FC<MaintenanceTabProps> = ({
       }
 
       // Reset form
+      clearMaintenanceModalDraft();
       setFormTitle('');
       setFormCause('');
       setFormPriority('Média');
@@ -3000,6 +3052,7 @@ export const MaintenanceTab: React.FC<MaintenanceTabProps> = ({
               </div>
               <button
                 onClick={() => {
+                  clearMaintenanceModalDraft();
                   setIsAddModalOpen(false);
                   setEditingIssue(null);
                 }}
@@ -3133,6 +3186,7 @@ export const MaintenanceTab: React.FC<MaintenanceTabProps> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    clearMaintenanceModalDraft();
                     setIsAddModalOpen(false);
                     setEditingIssue(null);
                   }}

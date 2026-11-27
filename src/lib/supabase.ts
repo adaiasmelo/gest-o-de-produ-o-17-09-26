@@ -1731,25 +1731,42 @@ export function mapSupabaseRowToSystemUser(row: any): any {
   const meta = rawPerms.__userMeta && typeof rawPerms.__userMeta === 'object' ? rawPerms.__userMeta : {};
   delete rawPerms.__userMeta;
 
+  const rawSessionVersion =
+    typeof meta.sessionVersion === 'number'
+      ? meta.sessionVersion
+      : typeof row.sessionVersion === 'number'
+        ? row.sessionVersion
+        : 0;
+
+  const isFirstAccess = meta.isFirstAccess !== undefined ? !!meta.isFirstAccess : !!row.isFirstAccess;
+  const metaPass = meta.password !== undefined && meta.password !== null ? String(meta.password) : '';
+  const rowPass = row.password !== undefined && row.password !== null ? String(row.password) : '';
+  const password = isFirstAccess ? '' : metaPass.length > 0 ? metaPass : rowPass;
+
   return {
     id: row.id,
     name: row.name || meta.name || '',
-    registration: meta.registration || (row.email ? String(row.email).replace(/@user\.local$/, '') : ''),
+    registration: String(
+      meta.registration || row.registration || (row.email ? String(row.email).replace(/@user\.local$/, '') : '')
+    ).trim(),
     role: row.role || 'Operador',
-    password: meta.password || '',
-    isFirstAccess: meta.isFirstAccess !== undefined ? !!meta.isFirstAccess : false,
-    biometricId: meta.biometricId,
-    passwordChangedAt: meta.passwordChangedAt,
+    password,
+    isFirstAccess,
+    biometricId: meta.biometricId ?? row.biometricId,
+    passwordChangedAt: meta.passwordChangedAt ?? row.passwordChangedAt ?? undefined,
+    forceLogoutAt: meta.forceLogoutAt ?? row.forceLogoutAt ?? undefined,
+    sessionVersion: rawSessionVersion,
     permissions: rawPerms
   };
 }
 
-export async function fetchSystemUsersFromSupabase(): Promise<any[]> {
+export async function fetchSystemUsersFromSupabase(forceRefresh = false): Promise<any[]> {
   const rows = await fetchTableSmartCachedFromSupabase('system_users', {
     orderBy: 'name',
     ascending: true,
     selectColumns: 'id, email, name, role, permissions, updated_at',
     hasUpdatedAt: true,
+    forceRefresh,
   });
   return rows.map(mapSupabaseRowToSystemUser).filter(Boolean);
 }
@@ -1761,6 +1778,9 @@ export async function saveSystemUserToSupabase(user: any): Promise<boolean> {
 
   const reg = String(user.registration || '').trim();
   const safeEmail = `${reg || user.id}_${user.id}@user.local`;
+  const sessionVersion = typeof user.sessionVersion === 'number' && Number.isFinite(user.sessionVersion)
+    ? user.sessionVersion
+    : 0;
 
   return upsertToSupabase('system_users', {
     id: String(user.id),
@@ -1774,7 +1794,9 @@ export async function saveSystemUserToSupabase(user: any): Promise<boolean> {
         password: user.password || '',
         isFirstAccess: !!user.isFirstAccess,
         biometricId: user.biometricId || null,
-        passwordChangedAt: user.passwordChangedAt || null
+        passwordChangedAt: user.passwordChangedAt || null,
+        forceLogoutAt: user.forceLogoutAt || null,
+        sessionVersion
       }
     },
     is_active: true,

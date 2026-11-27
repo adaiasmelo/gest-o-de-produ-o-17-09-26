@@ -517,9 +517,9 @@ export const exportBonusRulesPptx = async () => {
       x: 0.65, y: 1.82, w: 5.9, h: 2.75, rectRadius: 0.2,
       fill: { color: CARD_BG }, line: { color: BORDER_COLOR, width: 1.2 }
     });
-    slide.addText('APENAS LIMPEZA DE MATRIZ E MÁQUINA', { x: 0.95, y: 2.02, w: 5.3, h: 0.42, fontSize: 16, bold: true, color: AMBER });
-    slide.addText('Na Extrusão, paradas de manutenção mecânica, elétrica ou falta de energia NÃO tiram a meta do operador.\n\nA ÚNICA parada avaliada para perda de bônus é a parada para limpeza de matriz, cabeçote, roscas ou rolos.', {
-      x: 0.95, y: 2.52, w: 5.3, h: 1.9, fontSize: 14, color: TEXT_MUTED
+    slide.addText('TODAS AS OUTRAS PARADAS ABATEM A META', { x: 0.95, y: 2.02, w: 5.3, h: 0.42, fontSize: 16, bold: true, color: AMBER });
+    slide.addText('Na Extrusão, todas as paradas de máquina (manutenção, queda de energia, aquecimento de água, raio, processo ou outros) descontam 100% do tempo produtivo para ajustar a meta justa.\n\nA ÚNICA parada que penaliza e desconta do bônus é a limpeza de matriz/máquina acima de 30 min.', {
+      x: 0.95, y: 2.52, w: 5.3, h: 1.9, fontSize: 13.5, color: TEXT_MUTED
     });
 
     slide.addShape(pptx.ShapeType.roundRect, {
@@ -527,7 +527,7 @@ export const exportBonusRulesPptx = async () => {
       fill: { color: CARD_BG }, line: { color: BORDER_COLOR, width: 1.2 }
     });
     slide.addText('LIMITE: 30 MINUTOS (DESCONTO NO BÔNUS SE PASSAR)', { x: 7.08, y: 2.02, w: 5.3, h: 0.42, fontSize: 15, bold: true, color: ROSE });
-    slide.addText('O limite é 30 minutos no máximo por evento individual de limpeza. Se qualquer parada de limpeza exceder 30 minutos, o turno perde a meta de parada e sofre DESCONTO NO BÔNUS DE PRODUÇÃO!\nSe durar até 30 min, o operador está 100% aprovado.', {
+    slide.addText('Até 30 minutos por limpeza individual abate normalmente da meta. Se qualquer parada de limpeza exceder 30 minutos, o tempo excedente não abate da meta e sofre DESCONTO DIRETO NO BÔNUS DE PRODUÇÃO (-20%)!', {
       x: 7.08, y: 2.52, w: 5.3, h: 1.9, fontSize: 14, color: TEXT_MUTED
     });
 
@@ -570,9 +570,9 @@ export const exportBonusRulesPptx = async () => {
       x: 0.65, y: 4.75, w: 12.03, h: 2.3, rectRadius: 0.2,
       fill: { color: 'FAF5FF' }, line: { color: 'E9D5FF', width: 1.2 }
     });
-    slide.addText('ABATIMENTO DE PERDAS NO CORTE DE FITA:', { x: 0.95, y: 4.95, w: 11.4, h: 0.42, fontSize: 16, bold: true, color: '6B21A8' });
-    slide.addText('• Perda Tipo 1 (m²): Abate diretamente da metragem atingida no dia.\n• Perda Tipo 2 (m²): Abate diretamente da metragem atingida no dia.\n• Lixo / Refugo (kg ➔ m²): O peso em kg é convertido em m² pela gramatura do jumbo e abatido da meta.', {
-      x: 0.95, y: 5.45, w: 11.4, h: 1.45, fontSize: 14, color: TEXT_DARK
+    slide.addText('ABATIMENTO DE PERDAS E PARADAS (FITA & EREMA - DESDE 01/11/2026):', { x: 0.95, y: 4.95, w: 11.4, h: 0.42, fontSize: 16, bold: true, color: '6B21A8' });
+    slide.addText('• Perda Tipo 1 e Tipo 2 (m²): Abatem diretamente da metragem atingida no dia.\n• Lixo / Refugo (kg ➔ m²): O peso em kg é convertido em m² pela gramatura do jumbo e abatido da meta.\n• Paradas de Máquina (Fita e Erema): TODAS as paradas (Manutenção, Processo e Outros) descontam 100% do tempo na meta — a regra de 30 min de limpeza não se aplica.', {
+      x: 0.95, y: 5.45, w: 11.4, h: 1.45, fontSize: 13.5, color: TEXT_DARK
     });
   }
 
