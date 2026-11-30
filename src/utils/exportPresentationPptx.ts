@@ -137,7 +137,7 @@ export const exportBonusRulesPptx = async () => {
     });
 
     const pillars = [
-      { n: '1', t: 'Velocidade & Meta da Máquina', d: 'kg/h na Extrusão e m² no Corte de Fita.' },
+      { n: '1', t: 'Meta Proporcional & Produção', d: 'Meta ajustada às horas úteis (kg/h e m²) com desconto proporcional ao déficit.' },
       { n: '2', t: 'Controle Rígido de Refugo', d: 'Tolerância de perdas de 8% (Eco A, Eco BP, Borra).' },
       { n: '3', t: 'Agilidade em Limpeza de Matriz', d: 'Até 30 minutos por parada individual.' },
       { n: '4', t: 'Disciplina & Honestidade', d: 'Pontualidade e tolerância zero a fraudes.' }
@@ -286,7 +286,240 @@ export const exportBonusRulesPptx = async () => {
   }
 
   // ==========================================
-  // SLIDE 4: TOLERÂNCIA DE PERDAS (8%)
+  // SLIDE 4: META PROPORCIONAL DIÁRIA & O QUE FALTA NO DIA
+  // ==========================================
+  {
+    const slide = pptx.addSlide();
+    addSlideHeader(slide, 'Meta Proporcional Diária', 'Meta Ajustada Diária & O Que Falta no Dia', 'Como as Paradas Abatem a Meta do Turno e Como é Apurado o Déficit Diário (O Tanto que Falta)');
+
+    slide.addShape(pptx.ShapeType.roundRect, {
+      x: 0.65, y: 1.82, w: 12.03, h: 0.92, rectRadius: 0.15,
+      fill: { color: 'ECFEFF' }, line: { color: 'A5F3FC', width: 1.2 }
+    });
+    slide.addText('JUSTIÇA OPERACIONAL NO DIA: A empresa não cobra o tempo de máquina parada por manutenção, energia ou processo. Todo dia a Meta Nominal vira Meta Ajustada pelas horas úteis. Se produzir menos, apura-se Falta = Meta Ajustada - Produzido e % = Falta ÷ Meta Ajustada.', {
+      x: 0.9, y: 1.9, w: 11.5, h: 0.76, fontSize: 13.5, bold: true, color: '164E63'
+    });
+
+    const sectorCards = [
+      {
+        title: '1. EXTRUSÃO (CAST 1 e 2 · 12h)',
+        formula: 'Meta Ajustada = (kg/h × Horas Úteis) × 92%',
+        rule: 'Paradas de manutenção, energia e processo abatem 100%. Limpeza abate até 30 min por evento.',
+        exTitle: 'Exemplo no Dia (Cast 1 · 1.000 kg/h):',
+        exLines: '• 60m manut. + 25m limp. = 10,58h úteis\n• Meta Ajustada: 9.736 kg\n• Produzido Real: 8.762 kg\n➔ Faltaram 974 kg no dia (-10,0%)',
+        color: BLUE
+      },
+      {
+        title: '2. RECICLAGEM (EREMA 1 · 12h)',
+        formula: 'Meta = Base 12h × (1 - Parados ÷ 720)',
+        rule: 'Todas as paradas (Manutenção, Processo e Outros) abatem 100%. Regra dos 30 min não se aplica.',
+        exTitle: 'Exemplo no Dia (Base 6.000 kg):',
+        exLines: '• 90 min parados (60m man. + 30m proc.)\n• Meta Ajustada: 5.250 kg\n• Produzido Real: 4.987 kg\n➔ Faltaram 263 kg no dia (-5,0%)',
+        color: EMERALD
+      },
+      {
+        title: '3. CORTE DE FITA (8,8h / 528m)',
+        formula: 'Meta = Nominal × (Horas Úteis ÷ 8,8h)',
+        rule: 'Todas as paradas abatem 100% dos 528 min. Múltiplos jumbos são ponderados automaticamente.',
+        exTitle: 'Exemplo no Dia (Lintech · 50.000 m²):',
+        exLines: '• 52,8 min parados = 7,92h úteis (90%)\n• Meta Ajustada: 45.000 m²\n• Produzido Real: 42.750 m²\n➔ Faltaram 2.250 m² no dia (-5,0%)',
+        color: PURPLE
+      }
+    ];
+
+    sectorCards.forEach((sc, i) => {
+      const x = 0.65 + i * 4.1;
+      slide.addShape(pptx.ShapeType.roundRect, {
+        x, y: 2.86, w: 3.85, h: 3.22, rectRadius: 0.18,
+        fill: { color: CARD_BG }, line: { color: BORDER_COLOR, width: 1.2 }
+      });
+      slide.addText(sc.title, { x: x + 0.18, y: 2.98, w: 3.5, h: 0.34, fontSize: 13.5, bold: true, color: sc.color });
+      slide.addShape(pptx.ShapeType.roundRect, {
+        x: x + 0.18, y: 3.36, w: 3.5, h: 0.42, rectRadius: 0.1,
+        fill: { color: '0F172A' }
+      });
+      slide.addText(sc.formula, { x: x + 0.22, y: 3.38, w: 3.42, h: 0.38, fontSize: 10.5, bold: true, color: 'FCD34D', align: 'center', valign: 'middle' });
+      slide.addText(sc.rule, { x: x + 0.18, y: 3.84, w: 3.5, h: 0.65, fontSize: 11.5, color: TEXT_MUTED });
+
+      slide.addShape(pptx.ShapeType.roundRect, {
+        x: x + 0.18, y: 4.54, w: 3.5, h: 1.4, rectRadius: 0.12,
+        fill: { color: 'F8FAFC' }, line: { color: BORDER_COLOR, width: 0.8 }
+      });
+      slide.addText(sc.exTitle, { x: x + 0.28, y: 4.6, w: 3.3, h: 0.28, fontSize: 11.5, bold: true, color: TEXT_DARK });
+      slide.addText(sc.exLines, { x: x + 0.28, y: 4.9, w: 3.3, h: 0.98, fontSize: 11.5, bold: true, color: ROSE });
+    });
+
+    slide.addShape(pptx.ShapeType.roundRect, {
+      x: 0.65, y: 6.2, w: 12.03, h: 0.82, rectRadius: 0.15,
+      fill: { color: 'ECFDF5' }, line: { color: 'A7F3D0', width: 1.2 }
+    });
+    slide.addText('COMPENSAÇÃO DIÁRIA NO MÊS: Dias acima da meta compensam automaticamente dias abaixo! No fechamento do ciclo, somam-se todas as Metas Ajustadas e toda a Produção Real do mês para apurar o déficit final.', {
+      x: 0.9, y: 6.28, w: 11.5, h: 0.66, fontSize: 13, bold: true, color: '065F46'
+    });
+  }
+
+  // ==========================================
+  // SLIDE 5: DESCONTO PROPORCIONAL POR META NÃO BATIDA
+  // ==========================================
+  {
+    const slide = pptx.addSlide();
+    addSlideHeader(slide, 'Regra de Déficit de Produção', 'Desconto Proporcional Quando a Meta Não é Batida', 'Quanto Faltou (Kg ou m²) = Mesmo Percentual Descontado do Bônus • Proporcionalidade 1 para 1');
+
+    const topCards = [
+      { title: 'BATEU A META = 0% DESCONTO', desc: 'Se Produzido ≥ Meta Ajustada no ciclo, nenhum valor é descontado por meta (R$ 0,00).', bg: 'ECFDF5', line: 'A7F3D0', color: '065F46' },
+      { title: 'PROPORCIONAL AO QUE FALTOU', desc: 'Faltou 1%? Desconta 1%. Faltou 5%? Desconta 5%. Faltou 10%? Desconta 10% do bônus.', bg: 'FEF3C7', line: 'FDE68A', color: '92400E' },
+      { title: 'FÓRMULA DO DÉFICIT', desc: '1. Falta = Meta - Produzido\n2. % Desc = (Falta ÷ Meta) × 100\n3. Abate R$ = Base × % Desc', bg: '0F172A', line: '334155', color: 'FCD34D', isDark: true }
+    ];
+    topCards.forEach((c: any, i) => {
+      const x = 0.65 + i * 4.1;
+      slide.addShape(pptx.ShapeType.roundRect, {
+        x, y: 1.82, w: 3.85, h: 1.18, rectRadius: 0.15,
+        fill: { color: c.bg }, line: { color: c.line, width: 1.2 }
+      });
+      slide.addText(c.title, { x: x + 0.16, y: 1.89, w: 3.53, h: 0.3, fontSize: 12.5, bold: true, color: c.color });
+      slide.addText(c.desc, { x: x + 0.16, y: 2.2, w: 3.53, h: 0.74, fontSize: 11, bold: Boolean(c.isDark), color: c.isDark ? 'FFFFFF' : TEXT_DARK });
+    });
+
+    const goalTableHead = [
+      { text: 'Cenário / Setor', options: { bold: true, fill: { color: 'F1F5F9' }, color: TEXT_DARK } },
+      { text: 'Meta Ajustada', options: { bold: true, fill: { color: 'F1F5F9' }, color: TEXT_DARK, align: 'right' } },
+      { text: 'Produzido Real', options: { bold: true, fill: { color: 'F1F5F9' }, color: TEXT_DARK, align: 'right' } },
+      { text: 'O Tanto que Faltou', options: { bold: true, fill: { color: 'FEE2E2' }, color: '991B1B', align: 'right' } },
+      { text: '% Desconto', options: { bold: true, fill: { color: 'FEF3C7' }, color: '92400E', align: 'center' } },
+      { text: 'Abate Op. (R$ 300)', options: { bold: true, fill: { color: 'FEE2E2' }, color: '991B1B', align: 'right' } },
+      { text: 'Abate Aux. (R$ 250)', options: { bold: true, fill: { color: 'FEF3C7' }, color: '92400E', align: 'right' } },
+      { text: 'Bônus Op. (+Cesta R$ 236)', options: { bold: true, fill: { color: '059669' }, color: 'FFFFFF', align: 'right' } }
+    ];
+
+    const goalTableRows = [
+      goalTableHead,
+      [
+        { text: 'Extrusão — Superou a meta', options: { bold: true, color: EMERALD, fill: { color: 'ECFDF5' } } },
+        { text: '200.000 kg', options: { align: 'right', fill: { color: 'ECFDF5' } } },
+        { text: '204.500 kg', options: { bold: true, align: 'right', fill: { color: 'ECFDF5' } } },
+        { text: '0 kg (+4,5 t)', options: { bold: true, color: EMERALD, align: 'right', fill: { color: 'ECFDF5' } } },
+        { text: '0,0%', options: { bold: true, color: EMERALD, align: 'center', fill: { color: 'D1FAE5' } } },
+        { text: 'R$ 0,00', options: { bold: true, color: EMERALD, align: 'right', fill: { color: 'ECFDF5' } } },
+        { text: 'R$ 0,00', options: { bold: true, color: EMERALD, align: 'right', fill: { color: 'ECFDF5' } } },
+        { text: 'R$ 300,00 (VR: R$ 536)', options: { bold: true, color: '065F46', align: 'right', fill: { color: 'D1FAE5' } } }
+      ],
+      [
+        { text: 'Extrusão — Faltou 1.500 kg', options: { bold: true } },
+        { text: '150.000 kg', options: { align: 'right' } },
+        { text: '148.500 kg', options: { align: 'right' } },
+        { text: '1.500 kg', options: { bold: true, color: AMBER, align: 'right' } },
+        { text: '1,0%', options: { bold: true, color: AMBER, align: 'center', fill: { color: 'FFFBEB' } } },
+        { text: '- R$ 3,00', options: { bold: true, color: ROSE, align: 'right' } },
+        { text: '- R$ 2,50', options: { bold: true, color: AMBER, align: 'right' } },
+        { text: 'R$ 297,00 (VR: R$ 533)', options: { bold: true, align: 'right' } }
+      ],
+      [
+        { text: 'Corte de Fita — Faltaram 30.000 m²', options: { bold: true } },
+        { text: '600.000 m²', options: { align: 'right' } },
+        { text: '570.000 m²', options: { align: 'right' } },
+        { text: '30.000 m²', options: { bold: true, color: AMBER, align: 'right' } },
+        { text: '5,0%', options: { bold: true, color: AMBER, align: 'center', fill: { color: 'FFFBEB' } } },
+        { text: '- R$ 15,00', options: { bold: true, color: ROSE, align: 'right' } },
+        { text: '- R$ 12,50', options: { bold: true, color: AMBER, align: 'right' } },
+        { text: 'R$ 285,00 (VR: R$ 521)', options: { bold: true, align: 'right' } }
+      ],
+      [
+        { text: 'Extrusão — Faltaram 12.000 kg', options: { bold: true } },
+        { text: '120.000 kg', options: { align: 'right' } },
+        { text: '108.000 kg', options: { align: 'right' } },
+        { text: '12.000 kg', options: { bold: true, color: ROSE, align: 'right' } },
+        { text: '10,0%', options: { bold: true, color: ROSE, align: 'center', fill: { color: 'FFFBEB' } } },
+        { text: '- R$ 30,00', options: { bold: true, color: ROSE, align: 'right' } },
+        { text: '- R$ 25,00', options: { bold: true, color: AMBER, align: 'right' } },
+        { text: 'R$ 270,00 (VR: R$ 506)', options: { bold: true, align: 'right' } }
+      ],
+      [
+        { text: 'Extrusão — Faltaram 30.000 kg', options: { bold: true } },
+        { text: '150.000 kg', options: { align: 'right' } },
+        { text: '120.000 kg', options: { align: 'right' } },
+        { text: '30.000 kg', options: { bold: true, color: ROSE, align: 'right' } },
+        { text: '20,0%', options: { bold: true, color: ROSE, align: 'center', fill: { color: 'FFFBEB' } } },
+        { text: '- R$ 60,00', options: { bold: true, color: ROSE, align: 'right' } },
+        { text: '- R$ 50,00', options: { bold: true, color: AMBER, align: 'right' } },
+        { text: 'R$ 240,00 (VR: R$ 476)', options: { bold: true, align: 'right' } }
+      ],
+      [
+        { text: 'Déficit Alto — Metade da meta', options: { bold: true, color: ROSE, fill: { color: 'FEF2F2' } } },
+        { text: '120.000 kg', options: { align: 'right', fill: { color: 'FEF2F2' } } },
+        { text: '60.000 kg', options: { align: 'right', fill: { color: 'FEF2F2' } } },
+        { text: '60.000 kg', options: { bold: true, color: ROSE, align: 'right', fill: { color: 'FEF2F2' } } },
+        { text: '50,0%', options: { bold: true, color: ROSE, align: 'center', fill: { color: 'FEE2E2' } } },
+        { text: '- R$ 150,00', options: { bold: true, color: ROSE, align: 'right', fill: { color: 'FEF2F2' } } },
+        { text: '- R$ 125,00', options: { bold: true, color: ROSE, align: 'right', fill: { color: 'FEF2F2' } } },
+        { text: 'R$ 150,00 (VR: R$ 386)', options: { bold: true, color: '991B1B', align: 'right', fill: { color: 'FEE2E2' } } }
+      ]
+    ];
+
+    slide.addTable(goalTableRows as any, {
+      x: 0.65, y: 3.14, w: 12.03, h: 3.35,
+      fontSize: 11,
+      border: { pt: 0.8, color: BORDER_COLOR },
+      fill: { color: CARD_BG }
+    });
+
+    slide.addText('* Unidades mistas (Kg + m² no mesmo mês) ponderam pelos dias de cada setor. A Cesta Básica de R$ 236,00 é fixa e nunca sofre desconto.', {
+      x: 0.65, y: 6.62, w: 12.03, h: 0.38, fontSize: 11.5, bold: true, color: TEXT_MUTED, align: 'center'
+    });
+  }
+
+  // ==========================================
+  // SLIDE 6: REGRA DOS AUXILIARES & FÓRMULA COMPLETA DO MÊS
+  // ==========================================
+  {
+    const slide = pptx.addSlide();
+    addSlideHeader(slide, 'Equipe de Apoio & Fechamento', 'Auxiliares (Base R$ 250) & Fórmula Completa do Mês', 'Vínculo Automático por Máquina e Turno + Soma dos 3 Pilares (% Meta + % Perdas + % Ocorrências)');
+
+    // Left Card: Auxiliares
+    slide.addShape(pptx.ShapeType.roundRect, {
+      x: 0.65, y: 1.82, w: 5.9, h: 5.2, rectRadius: 0.2,
+      fill: { color: CARD_BG }, line: { color: BORDER_COLOR, width: 1.2 }
+    });
+    slide.addText('REGRA DOS AUXILIARES (BASE R$ 250,00)', { x: 0.9, y: 2.0, w: 5.4, h: 0.38, fontSize: 15, bold: true, color: AMBER });
+    slide.addText('• Como nos apontamentos vai o nome do operador titular, o sistema vincula o Auxiliar automaticamente pela Máquina e Turno do Quadro Geral de Pessoal.\n• Soma-se toda a Meta Ajustada e Produção da máquina/turno no ciclo.\n• Se faltar volume, o mesmo % faltante incide sobre os R$ 250,00.', {
+      x: 0.9, y: 2.45, w: 5.4, h: 2.05, fontSize: 13, color: TEXT_MUTED
+    });
+
+    slide.addShape(pptx.ShapeType.roundRect, {
+      x: 0.9, y: 4.6, w: 5.4, h: 2.2, rectRadius: 0.15,
+      fill: { color: 'FFFBEB' }, line: { color: 'FDE68A', width: 1.2 }
+    });
+    slide.addText('EXEMPLO REAL — AUXILIAR CAST 2 (NOTURNO)', { x: 1.1, y: 4.72, w: 5.0, h: 0.34, fontSize: 13, bold: true, color: '92400E' });
+    slide.addText('• Meta Ajustada Cast 2 (Noite): 180.000 kg\n• Produção Real no Ciclo: 162.000 kg\n• Déficit: Faltaram 18.000 kg (18.000 ÷ 180.000 = 10,0%)\n➔ Bônus: R$ 250 - 10% (R$ 25) = R$ 225 (+ R$ 236 Cesta = R$ 461 VR)', {
+      x: 1.1, y: 5.1, w: 5.0, h: 1.58, fontSize: 12.5, bold: true, color: TEXT_DARK
+    });
+
+    // Right Card: Closing Formula & End-to-End Simulation
+    slide.addShape(pptx.ShapeType.roundRect, {
+      x: 6.78, y: 1.82, w: 5.9, h: 5.2, rectRadius: 0.2,
+      fill: { color: CARD_BG }, line: { color: BORDER_COLOR, width: 1.2 }
+    });
+    slide.addText('FÓRMULA FINAL DO FECHAMENTO MENSAL', { x: 7.05, y: 2.0, w: 5.4, h: 0.38, fontSize: 15, bold: true, color: '0F766E' });
+
+    slide.addShape(pptx.ShapeType.roundRect, {
+      x: 7.05, y: 2.48, w: 5.36, h: 0.98, rectRadius: 0.14,
+      fill: { color: '0F172A' }
+    });
+    slide.addText('Desconto Total (%) = mín(100%, % Meta + % Perdas + % Ocorrências)\nValor Final = Valor Base - (Valor Base × Desconto Total %)', {
+      x: 7.2, y: 2.55, w: 5.06, h: 0.84, fontSize: 12, bold: true, color: 'FCD34D', valign: 'middle'
+    });
+
+    slide.addShape(pptx.ShapeType.roundRect, {
+      x: 7.05, y: 3.64, w: 5.36, h: 3.16, rectRadius: 0.15,
+      fill: { color: 'F8FAFC' }, line: { color: BORDER_COLOR, width: 1 }
+    });
+    slide.addText('SIMULAÇÃO COMPLETA — OPERADOR (BASE R$ 300,00)', { x: 7.25, y: 3.76, w: 4.96, h: 0.34, fontSize: 13, bold: true, color: TEXT_DARK });
+    slide.addText('1) Meta: 190.000 / 200.000 kg (faltaram 10.000 kg): -5,0% (- R$ 15,00)\n2) Perda Média: 8,40% (4 décimos > 8% × R$ 5): -6,7% (- R$ 20,00)\n3) Ocorrência: 1 saída comunicada: -10,0% (- R$ 30,00)\n----------------------------------------------------\nDesconto Total: 5,0% + 6,7% + 10,0% = 21,7% (- R$ 65,00)\n➔ Bônus Líquido: R$ 235,00 (+ R$ 236 Cesta = R$ 471,00 VR)', {
+      x: 7.25, y: 4.16, w: 4.96, h: 2.5, fontSize: 12.5, bold: true, color: '065F46'
+    });
+  }
+
+  // ==========================================
+  // SLIDE 7: TOLERÂNCIA DE PERDAS (8%)
   // ==========================================
   {
     const slide = pptx.addSlide();
@@ -317,11 +550,11 @@ export const exportBonusRulesPptx = async () => {
   }
 
   // ==========================================
-  // SLIDE 5: DESCONTO LINEAR POR DÉCIMO EXCEDENTE (ACIMA DE 8,0%)
+  // SLIDE 8: DESCONTO LINEAR POR DÉCIMO EXCEDENTE (ACIMA DE 8,0%)
   // ==========================================
   {
     const slide = pptx.addSlide();
-    addSlideHeader(slide, 'Regra dos Décimos Excedentes', 'Desconto Linear por Décimo Excedente (Acima de 8,0%)', 'Isenção Total até 8,00% de Perda • Desconto de R$ 5,00 por Cada 0,10% (Décimo) que Ultrapassar a Meta');
+    addSlideHeader(slide, 'Regra dos Décimos Excedentes (Refugo)', 'Desconto Linear por Décimo Excedente (Acima de 8,0%)', 'Pilar 2 (Perdas) • Isenção Total até 8,00% • Desconto de R$ 5,00 por Cada 0,10% (Décimo) Excedente');
 
     // 3 Summary Cards across the top
     const ruleCards = [
@@ -545,11 +778,11 @@ export const exportBonusRulesPptx = async () => {
   }
 
   // ==========================================
-  // SLIDE 8: CORTE DE FITA
+  // SLIDE 11: CORTE DE FITA
   // ==========================================
   {
     const slide = pptx.addSlide();
-    addSlideHeader(slide, 'Setor de Corte de Fita', 'Regras do Setor de Corte de Fita (Rebobinadeiras)', 'Metas Expressas em Metros Quadrados (m²) com Abatimento de Tipo 1, Tipo 2 e Lixo');
+    addSlideHeader(slide, 'Setor de Corte de Fita', 'Regras do Setor de Corte de Fita (Rebobinadeiras)', 'Metas em m² (Turno 8,8h) com Abatimento de Tipo 1, Tipo 2, Lixo e Paradas 100%');
 
     const machs = [
       { m: 'Ghezzi', g: '60.000 m²', d: 'Meta diária padrão de referência por turno.' },
@@ -774,14 +1007,14 @@ export const exportBonusRulesPptx = async () => {
   }
 
   // ==========================================
-  // SLIDE 13: CONCLUSÃO & 5 CHAVES (CENTRALIZADAS NO MEIO DA TELA)
+  // SLIDE 16: CONCLUSÃO & 5 CHAVES (CENTRALIZADAS NO MEIO DA TELA)
   // ==========================================
   {
     const slide = pptx.addSlide();
     addSlideHeader(slide, 'Compromisso com o Sucesso', 'Conclusão: As 5 Chaves do Operador Nota 10', 'Resumo das Melhores Práticas para Garantir a Bonificação Máxima Todos os Meses');
 
     const keys = [
-      { n: '1', t: 'Velocidade', d: 'Manter a máquina rodando nos kg/h recomendados para o material.' },
+      { n: '1', t: 'Meta & Ritmo', d: 'Atingir 100% da meta proporcional ajustada (kg/h ou m²) para evitar descontos por déficit.' },
       { n: '2', t: 'Refugo Baixo', d: 'Operar com atenção para manter perdas abaixo do teto de tolerância fixado em 8% (Eco A ≤ 8%).' },
       { n: '3', t: 'Limpeza Ágil', d: 'Cumprir paradas obrigatórias sem nunca passar de 30 min por evento.' },
       { n: '4', t: 'Pontualidade', d: 'Cumprir a jornada integral, zelar por EPIs e comunicar a liderança.' },

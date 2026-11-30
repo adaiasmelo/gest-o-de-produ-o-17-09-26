@@ -1,8 +1,6 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import {
-  calcJumboUnits,
-  formatJumboUnits,
   getRibbonMachineGoal,
   getRibbonTotalGoal,
 } from './ribbonGoalsUtils';
@@ -154,10 +152,6 @@ export const generateWeeklyExecutiveBoardReportPDF = async (
     eremaGoals,
     extrusionWasteLimit,
     extrusionWasteLimits,
-    employees,
-    vacations,
-    stockEntries,
-    operatorPenalties,
     maintenanceIssues,
     loggedUser,
     systemLogo,
@@ -440,13 +434,12 @@ export const generateWeeklyExecutiveBoardReportPDF = async (
 
   const ribNetTotal = ribCurr.Ghezzi.net + ribCurr.Lintech.net + ribCurr.Wultec.net;
   const ribGrossTotal = ribCurr.Ghezzi.gross + ribCurr.Lintech.gross + ribCurr.Wultec.gross;
-  const ribJumboTotal = ribCurr.Ghezzi.jumboM2 + ribCurr.Lintech.jumboM2 + ribCurr.Wultec.jumboM2;
   const ribRollsTotal = ribCurr.Ghezzi.rolls + ribCurr.Lintech.rolls + ribCurr.Wultec.rolls;
   const ribStopTotalMin = ribCurr.Ghezzi.stopMin + ribCurr.Lintech.stopMin + ribCurr.Wultec.stopMin;
   const ribPrevNetTotal = ribPrevTotals.Ghezzi + ribPrevTotals.Lintech + ribPrevTotals.Wultec;
   const ribYieldPct = ribGrossTotal > 0 ? (ribNetTotal / ribGrossTotal) * 100 : 100;
 
-  // ==================== OEE, MAINTENANCE, STOCK & HR ====================
+  // ==================== OEE & MAINTENANCE ====================
   const weeklyOee = calculateOeeMetrics({
     productionData: extWeek,
     ribbonEntries: ribWeek,
@@ -456,64 +449,10 @@ export const generateWeeklyExecutiveBoardReportPDF = async (
   const findOee = (name: string) =>
     weeklyOee.machines.find((m) => m.name.toLowerCase().includes(name.toLowerCase()));
 
-  const weekMaintOpened = (maintenanceIssues || []).filter((iss) => {
-    const dt = (iss.createdAt || '').slice(0, 10);
-    return dt >= weekStart && dt <= weekEnd;
-  });
   const pendingMaint = (maintenanceIssues || []).filter((i) => i.status !== 'Resolvido');
   const criticalMaint = pendingMaint.filter(
     (i) => i.priority === 'Alta' || i.priority === 'Crítica'
   );
-
-  const sortedStock = [...(stockEntries || [])].sort((a, b) =>
-    (b.date || '').localeCompare(a.date || '')
-  );
-  const weekStock = sortedStock.find((s) => s.date <= weekEnd) || sortedStock[0] || null;
-  const stockFabricaKg = weekStock
-    ? weekStock.items
-        .filter(
-          (i) =>
-            (i.location || '').toLowerCase().includes('fábrica') ||
-            (i.location || '').toLowerCase().includes('fabrica')
-        )
-        .reduce((a, b) => a + Number(b.quantity || 0), 0)
-    : 0;
-  const stockGalpaoKg = weekStock
-    ? weekStock.items
-        .filter(
-          (i) =>
-            (i.location || '').toLowerCase().includes('galpão') ||
-            (i.location || '').toLowerCase().includes('galpao')
-        )
-        .reduce((a, b) => a + Number(b.quantity || 0), 0)
-    : 0;
-
-  let hrActive = 0;
-  let hrExt = 0;
-  let hrRib = 0;
-  let hrRec = 0;
-  let hrOthers = 0;
-  let hrFerias = 0;
-  let hrAtestado = 0;
-  (employees || []).forEach((emp) => {
-    if (emp.status === 'Desligado' || emp.status === 'Vaga Excluída' || emp.isSilenced) return;
-    if (emp.status === 'Férias') hrFerias += 1;
-    else if (emp.status === 'Atestado') hrAtestado += 1;
-    else if (emp.status !== 'Em Contratação') {
-      hrActive += 1;
-      const sec = (emp.sector || '').toLowerCase();
-      if (sec.includes('fita') || sec.includes('corte')) hrRib += 1;
-      else if (sec.includes('recicl') || sec.includes('erema')) hrRec += 1;
-      else if (sec.includes('extrus')) hrExt += 1;
-      else hrOthers += 1;
-    }
-  });
-  const weekVacationsCount = (vacations || []).filter(
-    (v) => v.startDate <= weekEnd && v.endDate >= weekStart
-  ).length;
-  const weekPenaltiesCount = (operatorPenalties || []).filter(
-    (p) => p.date >= weekStart && p.date <= weekEnd
-  ).length;
 
   const topStopMotives = Object.values(stopMotivesMap)
     .filter((m) => m.minutes > 0)
@@ -586,7 +525,7 @@ export const generateWeeklyExecutiveBoardReportPDF = async (
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.5);
   doc.setTextColor(37, 99, 235);
-  doc.text('RESUMO EXECUTIVO SEMANAL — DIRETORIA (TODOS OS SETORES)', 14, 22.5);
+  doc.text('RESUMO EXECUTIVO SEMANAL', 14, 22.5);
 
   const logoSize = 11.5;
   const logoX = pageWidth - 14 - logoSize;
@@ -880,82 +819,22 @@ export const generateWeeklyExecutiveBoardReportPDF = async (
     },
   });
 
-  yPos = (doc as any).lastAutoTable.finalY + 4.5;
+  yPos = (doc as any).lastAutoTable.finalY + 5;
 
   // ==================== BLOCO 3: 2 GRÁFICOS EXECUTIVOS LADO A LADO ====================
   const chartGap = 4;
   const chartW = (contentW - chartGap) / 2;
-  const chartH = 52;
+  const chartH = 54;
   doc.addImage(chartLeft, 'JPEG', 14, yPos, chartW, chartH);
   doc.addImage(chartRight, 'JPEG', 14 + chartW + chartGap, yPos, chartW, chartH);
-  yPos += chartH + 4.5;
+  yPos += chartH + 6;
 
-  // ==================== BLOCO 4: SETORES DE APOIO (MANUTENÇÃO, ESTOQUE & RH) ====================
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.2);
-  doc.setTextColor(15, 23, 42);
-  doc.text('2. SÍNTESE EXECUTIVA DOS SETORES DE APOIO (MANUTENÇÃO, ESTOQUE & PESSOAL)', 14, yPos);
-  yPos += 2;
-
+  // ==================== BLOCO 4: SÍNTESE EXECUTIVA & PONTOS DE ATENÇÃO ====================
   const topMotTxt =
     topStopMotives.length > 0
       ? `${topStopMotives[0].label} (${topStopMotives[0].sector}: ${formatHoursMin(topStopMotives[0].minutes)})`
       : 'Sem paradas críticas detalhadas';
 
-  const stockSummaryText = weekStock
-    ? `Inventário ${formatDateBR(weekStock.date)}: ${formatKg(weekStock.totalWeight)} (${formatTons(weekStock.totalWeight)})`
-    : 'Sem inventário de estoque registrado';
-  const stockDetailText = weekStock
-    ? `Fábrica: ${formatKg(stockFabricaKg)}  |  Galpão: ${formatKg(stockGalpaoKg)}  |  Consumo Jumbos: ${formatJumboUnits(calcJumboUnits(ribJumboTotal))}`
-    : `Consumo Jumbos Corte de Fita: ${formatJumboUnits(calcJumboUnits(ribJumboTotal))}`;
-
-  const supportRows = [
-    [
-      'MANUTENÇÃO & PARADAS',
-      `Abertos na semana: ${weekMaintOpened.length}  |  Pendentes ativos: ${pendingMaint.length} (${criticalMaint.length} Alta/Crítica)`,
-      `Maior gargalo: ${topMotTxt}`,
-    ],
-    [
-      'ESTOQUE & INSUMOS',
-      stockSummaryText,
-      stockDetailText,
-    ],
-    [
-      'GESTÃO DE PESSOAL (RH)',
-      `Efetivo Ativo: ${hrActive} (Ext: ${hrExt} · Fita: ${hrRib} · Rec: ${hrRec} · Outros: ${hrOthers})`,
-      `Férias: ${hrFerias} (${weekVacationsCount} prog. sem.)  |  Atestados: ${hrAtestado}  |  Ocorr. Bônus: ${weekPenaltiesCount}`,
-    ],
-  ];
-
-  autoTable(doc, {
-    startY: yPos,
-    margin: { left: 14, right: 14 },
-    head: [['ÁREA DE APOIO', 'INDICADOR CHAVE DA SEMANA', 'DETALHAMENTO EXECUTIVO']],
-    body: supportRows,
-    theme: 'grid',
-    headStyles: {
-      fillColor: [51, 65, 85],
-      textColor: [255, 255, 255],
-      fontSize: 6.4,
-      fontStyle: 'bold',
-      halign: 'left',
-      cellPadding: 1.6,
-    },
-    styles: {
-      fontSize: 6.5,
-      cellPadding: 1.7,
-      textColor: [30, 41, 59],
-    },
-    columnStyles: {
-      0: { fontStyle: 'bold', cellWidth: 38, textColor: [15, 23, 42] },
-      1: { cellWidth: 69 },
-      2: { cellWidth: 75 },
-    },
-  });
-
-  yPos = (doc as any).lastAutoTable.finalY + 4.5;
-
-  // ==================== BLOCO 5: PONTOS DE ATENÇÃO PARA A DIRETORIA ====================
   const bullets: string[] = [];
 
   bullets.push(
@@ -977,12 +856,12 @@ export const generateWeeklyExecutiveBoardReportPDF = async (
     `Eficiência & Gargalos: OEE médio da planta em ${formatPct(weeklyOee.plantAverage.oeePct)} (Disponibilidade ${formatPct(weeklyOee.plantAverage.availabilityPct)}). Somatório de paradas foi de ${formatHoursMin(totalPlantStopMin)}, com maior impacto em ${topMotTxt}.`
   );
 
-  bullets.push(
-    `Manutenção & Recursos: ${criticalMaint.length > 0 ? `${criticalMaint.length} solicitação(ões) de manutenção de prioridade Alta/Crítica aguardando resolução.` : 'Sem pendências críticas de manutenção.'} Quadro com ${hrActive} colaboradores ativos${hrFerias + hrAtestado > 0 ? ` (${hrFerias} férias / ${hrAtestado} atestado)` : ''}${weekStock ? ` e estoque total de ${formatTons(weekStock.totalWeight)}.` : '.'}`
-  );
+  const wrappedBullets = bullets.map((b) => doc.splitTextToSize(`• ${b}`, contentW - 7));
+  const totalBulletLines = wrappedBullets.reduce((acc, lines) => acc + lines.length, 0);
+  const neededBoxHeight = 13 + totalBulletLines * 3.5 + (wrappedBullets.length - 1) * 2.2 + 4;
+  const boxHeight = Math.max(36, neededBoxHeight);
 
-  const boxHeight = Math.max(32, Math.min(44, pageHeight - 13 - yPos));
-  if (yPos + 28 > pageHeight - 12) {
+  if (yPos + boxHeight > pageHeight - 13) {
     doc.addPage();
     yPos = 18;
   }
@@ -993,18 +872,17 @@ export const generateWeeklyExecutiveBoardReportPDF = async (
   doc.roundedRect(14, yPos, contentW, boxHeight, 2, 2, 'FD');
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7.8);
+  doc.setFontSize(8.2);
   doc.setTextColor(15, 23, 42);
-  doc.text('3. SÍNTESE EXECUTIVA & PONTOS DE ATENÇÃO PARA A DIRETORIA', 17.5, yPos + 5.2);
+  doc.text('2. SÍNTESE EXECUTIVA & PONTOS DE ATENÇÃO', 17.5, yPos + 5.8);
 
-  let bY = yPos + 9.5;
-  bullets.forEach((b) => {
+  let bY = yPos + 11.2;
+  wrappedBullets.forEach((wrapped) => {
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(6.8);
+    doc.setFontSize(7.3);
     doc.setTextColor(30, 41, 59);
-    const wrapped = doc.splitTextToSize(`• ${b}`, contentW - 7);
     doc.text(wrapped, 17.5, bY);
-    bY += wrapped.length * 3.1 + 1.2;
+    bY += wrapped.length * 3.5 + 2.2;
   });
 
   // ==================== RODAPÉ ====================
@@ -1019,7 +897,7 @@ export const generateWeeklyExecutiveBoardReportPDF = async (
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(100, 116, 139);
     doc.text(
-      `Manupackaging • Relatório Semanal Executivo (Diretoria) • Seg–Dom: ${refPeriod} • Emitido por: ${emitter}`,
+      `Manupackaging • Relatório Semanal Executivo • Seg–Dom: ${refPeriod} • Emitido por: ${emitter}`,
       14,
       pageHeight - 7
     );

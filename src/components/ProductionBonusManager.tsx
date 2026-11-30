@@ -22,6 +22,7 @@ import { BiAnalyticsView } from './BiAnalyticsView';
 import { BonusRulesPresentationModal } from './BonusRulesPresentationModal';
 import { BonusTechnicalManualModal } from './BonusTechnicalManualModal';
 import { downloadBonusTechnicalManualDocx } from '../utils/bonusManualDocx';
+import { generateConsolidatedBonusReportPDF } from '../utils/consolidatedBonusReportPdf';
 import { 
   parseStopsFromField, 
   evaluateCleaningStoppages, 
@@ -210,6 +211,24 @@ const normalizeTextSimple = (val?: string | null): string => {
     .replace(/\s+/g, ' ')
     .trim()
     .toLowerCase();
+};
+
+const isLeadershipEmployee = (e?: Partial<Employee> | null): boolean => {
+  if (!e) return false;
+  const secNorm = normalizeTextSimple(e.sector);
+  if (secNorm === 'lideranca' || secNorm.includes('lideran') || secNorm === 'gestao') {
+    return true;
+  }
+  const roleNorm = normalizeTextSimple(e.role);
+  if (
+    roleNorm.includes('lider') ||
+    roleNorm.includes('supervisor') ||
+    roleNorm.includes('coordenador') ||
+    roleNorm.includes('gerente')
+  ) {
+    return true;
+  }
+  return false;
 };
 
 const normalizeSectorCategory = (sector?: string | null, machine?: string | null): string => {
@@ -631,6 +650,221 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
     return map;
   }, [processedDataFiltered, selectedCycle]);
 
+  // Deduplicated active production employees + excluded leadership lookup
+  const { activeEmployees, leadershipExclusionLookup } = useMemo<{
+    activeEmployees: ConsolidatedEmployee[];
+    leadershipExclusionLookup: {
+      ids: Set<string>;
+      regs: Set<string>;
+      names: Set<string>;
+      rawNames: string[];
+    };
+  }>(() => {
+    const scoreEmployee = (e: Employee): number => {
+      let score = 0;
+      if (normalizeRegistration(e.registration)) score += 10;
+      if (e.collaboratorId && String(e.collaboratorId).trim()) score += 5;
+      if (e.machine && e.machine.trim() && e.machine.trim() !== '-' && e.machine.trim() !== '—') score += 4;
+      if (e.shift && e.shift.trim() && e.shift.trim() !== '-' && e.shift.trim() !== '—') score += 4;
+      if (e.sector && e.sector.trim()) score += 3;
+      if (e.role && e.role.trim()) score += 2;
+      return score;
+    };
+
+    const validCandidates = (employees || [])
+      .filter(e => {
+        if (!e || e.status !== 'Ativo' || e.isSilenced) return false;
+        const normName = normalizePersonName(e.name);
+        if (isPlaceholderEmployeeName(normName)) return false;
+        return true;
+      })
+      .sort((a, b) => {
+        const scoreDiff = scoreEmployee(b) - scoreEmployee(a);
+        if (scoreDiff !== 0) return scoreDiff;
+        return String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''));
+      });
+
+    type Group = {
+      primary: Employee;
+      latestRecord: Employee;
+      regKeys: Set<string>;
+      collabKeys: Set<string>;
+      nameKeys: Set<string>;
+      mergedIds: Set<string>;
+      mergedRegistrations: Set<string>;
+      mergedNames: Set<string>;
+      mergedMachines: Set<string>;
+      mergedShifts: Set<string>;
+    };
+
+    const groups: Group[] = [];
+
+    const mergeRecordIntoGroup = (target: Group, emp: Employee) => {
+      const empTs = String(emp.updatedAt || '');
+      const latestTs = String(target.latestRecord.updatedAt || '');
+      if (empTs > latestTs || (empTs === latestTs && isLeadershipEmployee(emp))) {
+        target.latestRecord = emp;
+      }
+
+      if (emp.id) target.mergedIds.add(emp.id);
+      const regKey = normalizeRegistration(emp.registration);
+      if (regKey) {
+        target.regKeys.add(regKey);
+        target.mergedRegistrations.add(String(emp.registration).trim());
+      }
+      const collabKey = String(emp.collaboratorId || '').trim().toLowerCase();
+      if (collabKey) target.collabKeys.add(collabKey);
+
+      const cleanName = String(emp.name || '').replace(/\s+/g, ' ').trim();
+      const nameKey = normalizePersonName(cleanName);
+      if (nameKey) {
+        target.nameKeys.add(nameKey);
+        target.mergedNames.add(cleanName);
+      }
+
+      if (emp.machine && emp.machine.trim() && emp.machine.trim() !== '-' && emp.machine.trim() !== '—') {
+        target.mergedMachines.add(emp.machine.trim());
+      }
+      if (emp.shift && emp.shift.trim() && emp.shift.trim() !== '-' && emp.shift.trim() !== '—') {
+        target.mergedShifts.add(emp.shift.trim());
+      }
+
+      // Fill missing fields on primary without overwriting complete values
+      if (!normalizeRegistration(target.primary.registration) && regKey) {
+        target.primary = { ...target.primary, registration: String(emp.registration).trim() };
+      }
+      if (!target.primary.collaboratorId && emp.collaboratorId) {
+        target.primary = { ...target.primary, collaboratorId: emp.collaboratorId };
+      }
+      if ((!target.primary.machine || target.primary.machine === '—') && emp.machine) {
+        target.primary = { ...target.primary, machine: emp.machine };
+      }
+      if ((!target.primary.shift || target.primary.shift === '—') && emp.shift) {
+        target.primary = { ...target.primary, shift: emp.shift };
+      }
+      if (!target.primary.sector && emp.sector) {
+        target.primary = { ...target.primary, sector: emp.sector };
+      }
+      if (!target.primary.role && emp.role) {
+        target.primary = { ...target.primary, role: emp.role };
+      }
+    };
+
+    for (const emp of validCandidates) {
+      const regKey = normalizeRegistration(emp.registration);
+      const collabKey = String(emp.collaboratorId || '').trim().toLowerCase();
+      const nameKey = normalizePersonName(emp.name);
+
+      const matchingIndices: number[] = [];
+      for (let i = 0; i < groups.length; i++) {
+        const g = groups[i];
+        const matches =
+          (emp.id && g.mergedIds.has(emp.id)) ||
+          (regKey && g.regKeys.has(regKey)) ||
+          (collabKey && g.collabKeys.has(collabKey)) ||
+          (nameKey && g.nameKeys.has(nameKey));
+        if (matches) matchingIndices.push(i);
+      }
+
+      if (matchingIndices.length === 0) {
+        const cleanPrimary: Employee = {
+          ...emp,
+          name: String(emp.name || '').replace(/\s+/g, ' ').trim(),
+          registration: String(emp.registration || '').trim()
+        };
+        const newGroup: Group = {
+          primary: cleanPrimary,
+          latestRecord: cleanPrimary,
+          regKeys: new Set(),
+          collabKeys: new Set(),
+          nameKeys: new Set(),
+          mergedIds: new Set(),
+          mergedRegistrations: new Set(),
+          mergedNames: new Set(),
+          mergedMachines: new Set(),
+          mergedShifts: new Set()
+        };
+        mergeRecordIntoGroup(newGroup, cleanPrimary);
+        groups.push(newGroup);
+      } else {
+        const baseGroup = groups[matchingIndices[0]];
+        mergeRecordIntoGroup(baseGroup, emp);
+
+        // Merge any additional transitively-matched groups into baseGroup (from back to front)
+        for (let m = matchingIndices.length - 1; m >= 1; m--) {
+          const otherIdx = matchingIndices[m];
+          const otherGroup = groups[otherIdx];
+          otherGroup.regKeys.forEach(k => baseGroup.regKeys.add(k));
+          otherGroup.collabKeys.forEach(k => baseGroup.collabKeys.add(k));
+          otherGroup.nameKeys.forEach(k => baseGroup.nameKeys.add(k));
+          otherGroup.mergedIds.forEach(k => baseGroup.mergedIds.add(k));
+          otherGroup.mergedRegistrations.forEach(k => baseGroup.mergedRegistrations.add(k));
+          otherGroup.mergedNames.forEach(k => baseGroup.mergedNames.add(k));
+          otherGroup.mergedMachines.forEach(k => baseGroup.mergedMachines.add(k));
+          otherGroup.mergedShifts.forEach(k => baseGroup.mergedShifts.add(k));
+          mergeRecordIntoGroup(baseGroup, otherGroup.primary);
+          mergeRecordIntoGroup(baseGroup, otherGroup.latestRecord);
+          groups.splice(otherIdx, 1);
+        }
+      }
+    }
+
+    const excludedIds = new Set<string>();
+    const excludedRegs = new Set<string>();
+    const excludedNames = new Set<string>();
+    const excludedRawNames = new Set<string>();
+
+    const eligibleGroups: Group[] = [];
+    groups.forEach(g => {
+      const hasValidSector = Boolean(normalizeTextSimple(g.primary.sector));
+      const isLead = isLeadershipEmployee(g.primary) || isLeadershipEmployee(g.latestRecord);
+      if (isLead || !hasValidSector) {
+        if (isLead) {
+          g.mergedIds.forEach(id => excludedIds.add(id));
+          g.regKeys.forEach(r => excludedRegs.add(r));
+          g.nameKeys.forEach(n => excludedNames.add(n));
+          g.mergedNames.forEach(rn => excludedRawNames.add(rn));
+        }
+        return;
+      }
+      eligibleGroups.push(g);
+    });
+
+    // Include any non-active/silenced leadership records in exclusion lookup as safeguard for historical incidents
+    (employees || []).forEach(e => {
+      if (!e || !isLeadershipEmployee(e)) return;
+      if (e.id) excludedIds.add(e.id);
+      const rk = normalizeRegistration(e.registration);
+      if (rk) excludedRegs.add(rk);
+      const nk = normalizePersonName(e.name);
+      if (nk && !eligibleGroups.some(eg => eg.nameKeys.has(nk))) {
+        excludedNames.add(nk);
+        if (e.name) excludedRawNames.add(e.name);
+      }
+    });
+
+    const activeList = eligibleGroups
+      .map(g => ({
+        ...g.primary,
+        mergedIds: Array.from(g.mergedIds),
+        mergedRegistrations: Array.from(g.mergedRegistrations),
+        mergedNames: Array.from(g.mergedNames),
+        mergedMachines: Array.from(g.mergedMachines),
+        mergedShifts: Array.from(g.mergedShifts)
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' }));
+
+    return {
+      activeEmployees: activeList,
+      leadershipExclusionLookup: {
+        ids: excludedIds,
+        regs: excludedRegs,
+        names: excludedNames,
+        rawNames: Array.from(excludedRawNames)
+      }
+    };
+  }, [employees]);
+
   // Operator Consistency database (grouped by accent/case/whitespace-normalized operator name)
   const operatorMetrics = useMemo(() => {
     const acc: Record<string, Record<string, {
@@ -651,7 +885,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
       if (m !== selectedCycle) return;
       const cleanName = String(e.operator).replace(/\s+/g, ' ').trim();
       const opKey = normalizePersonName(cleanName);
-      if (!opKey) return;
+      if (!opKey || leadershipExclusionLookup.names.has(opKey)) return;
       if (!displayNames[opKey]) {
         displayNames[opKey] = cleanName;
       }
@@ -764,7 +998,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
     });
 
     return list.sort((a,b) => b.totalProd - a.totalProd);
-  }, [processedDataFiltered, selectedCycle]);
+  }, [processedDataFiltered, selectedCycle, leadershipExclusionLookup]);
 
   const filteredOperators = useMemo(() => {
     if (!operatorSearch.trim()) return operatorMetrics;
@@ -855,160 +1089,6 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
     return machineGoals.filter(g => g.cyclePeriod === selectedCycle);
   }, [machineGoals, selectedCycle]);
 
-  // Active production employees (deduplicated across registration, collaboratorId, and accent-insensitive name)
-  const activeEmployees = useMemo<ConsolidatedEmployee[]>(() => {
-    const scoreEmployee = (e: Employee): number => {
-      let score = 0;
-      if (normalizeRegistration(e.registration)) score += 10;
-      if (e.collaboratorId && String(e.collaboratorId).trim()) score += 5;
-      if (e.machine && e.machine.trim() && e.machine.trim() !== '-' && e.machine.trim() !== '—') score += 4;
-      if (e.shift && e.shift.trim() && e.shift.trim() !== '-' && e.shift.trim() !== '—') score += 4;
-      if (e.sector && e.sector.trim()) score += 3;
-      if (e.role && e.role.trim()) score += 2;
-      return score;
-    };
-
-    const validCandidates = (employees || [])
-      .filter(e => {
-        if (!e || e.status !== 'Ativo' || e.isSilenced) return false;
-        const normName = normalizePersonName(e.name);
-        if (isPlaceholderEmployeeName(normName)) return false;
-        return true;
-      })
-      .sort((a, b) => {
-        const scoreDiff = scoreEmployee(b) - scoreEmployee(a);
-        if (scoreDiff !== 0) return scoreDiff;
-        return String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''));
-      });
-
-    type Group = {
-      primary: Employee;
-      regKeys: Set<string>;
-      collabKeys: Set<string>;
-      nameKeys: Set<string>;
-      mergedIds: Set<string>;
-      mergedRegistrations: Set<string>;
-      mergedNames: Set<string>;
-      mergedMachines: Set<string>;
-      mergedShifts: Set<string>;
-    };
-
-    const groups: Group[] = [];
-
-    const mergeRecordIntoGroup = (target: Group, emp: Employee) => {
-      if (emp.id) target.mergedIds.add(emp.id);
-      const regKey = normalizeRegistration(emp.registration);
-      if (regKey) {
-        target.regKeys.add(regKey);
-        target.mergedRegistrations.add(String(emp.registration).trim());
-      }
-      const collabKey = String(emp.collaboratorId || '').trim().toLowerCase();
-      if (collabKey) target.collabKeys.add(collabKey);
-
-      const cleanName = String(emp.name || '').replace(/\s+/g, ' ').trim();
-      const nameKey = normalizePersonName(cleanName);
-      if (nameKey) {
-        target.nameKeys.add(nameKey);
-        target.mergedNames.add(cleanName);
-      }
-
-      if (emp.machine && emp.machine.trim() && emp.machine.trim() !== '-' && emp.machine.trim() !== '—') {
-        target.mergedMachines.add(emp.machine.trim());
-      }
-      if (emp.shift && emp.shift.trim() && emp.shift.trim() !== '-' && emp.shift.trim() !== '—') {
-        target.mergedShifts.add(emp.shift.trim());
-      }
-
-      // Fill missing fields on primary without overwriting complete values
-      if (!normalizeRegistration(target.primary.registration) && regKey) {
-        target.primary = { ...target.primary, registration: String(emp.registration).trim() };
-      }
-      if (!target.primary.collaboratorId && emp.collaboratorId) {
-        target.primary = { ...target.primary, collaboratorId: emp.collaboratorId };
-      }
-      if ((!target.primary.machine || target.primary.machine === '—') && emp.machine) {
-        target.primary = { ...target.primary, machine: emp.machine };
-      }
-      if ((!target.primary.shift || target.primary.shift === '—') && emp.shift) {
-        target.primary = { ...target.primary, shift: emp.shift };
-      }
-      if (!target.primary.sector && emp.sector) {
-        target.primary = { ...target.primary, sector: emp.sector };
-      }
-      if (!target.primary.role && emp.role) {
-        target.primary = { ...target.primary, role: emp.role };
-      }
-    };
-
-    for (const emp of validCandidates) {
-      const regKey = normalizeRegistration(emp.registration);
-      const collabKey = String(emp.collaboratorId || '').trim().toLowerCase();
-      const nameKey = normalizePersonName(emp.name);
-
-      const matchingIndices: number[] = [];
-      for (let i = 0; i < groups.length; i++) {
-        const g = groups[i];
-        const matches =
-          (emp.id && g.mergedIds.has(emp.id)) ||
-          (regKey && g.regKeys.has(regKey)) ||
-          (collabKey && g.collabKeys.has(collabKey)) ||
-          (nameKey && g.nameKeys.has(nameKey));
-        if (matches) matchingIndices.push(i);
-      }
-
-      if (matchingIndices.length === 0) {
-        const cleanPrimary: Employee = {
-          ...emp,
-          name: String(emp.name || '').replace(/\s+/g, ' ').trim(),
-          registration: String(emp.registration || '').trim()
-        };
-        const newGroup: Group = {
-          primary: cleanPrimary,
-          regKeys: new Set(),
-          collabKeys: new Set(),
-          nameKeys: new Set(),
-          mergedIds: new Set(),
-          mergedRegistrations: new Set(),
-          mergedNames: new Set(),
-          mergedMachines: new Set(),
-          mergedShifts: new Set()
-        };
-        mergeRecordIntoGroup(newGroup, cleanPrimary);
-        groups.push(newGroup);
-      } else {
-        const baseGroup = groups[matchingIndices[0]];
-        mergeRecordIntoGroup(baseGroup, emp);
-
-        // Merge any additional transitively-matched groups into baseGroup (from back to front)
-        for (let m = matchingIndices.length - 1; m >= 1; m--) {
-          const otherIdx = matchingIndices[m];
-          const otherGroup = groups[otherIdx];
-          otherGroup.regKeys.forEach(k => baseGroup.regKeys.add(k));
-          otherGroup.collabKeys.forEach(k => baseGroup.collabKeys.add(k));
-          otherGroup.nameKeys.forEach(k => baseGroup.nameKeys.add(k));
-          otherGroup.mergedIds.forEach(k => baseGroup.mergedIds.add(k));
-          otherGroup.mergedRegistrations.forEach(k => baseGroup.mergedRegistrations.add(k));
-          otherGroup.mergedNames.forEach(k => baseGroup.mergedNames.add(k));
-          otherGroup.mergedMachines.forEach(k => baseGroup.mergedMachines.add(k));
-          otherGroup.mergedShifts.forEach(k => baseGroup.mergedShifts.add(k));
-          mergeRecordIntoGroup(baseGroup, otherGroup.primary);
-          groups.splice(otherIdx, 1);
-        }
-      }
-    }
-
-    return groups
-      .map(g => ({
-        ...g.primary,
-        mergedIds: Array.from(g.mergedIds),
-        mergedRegistrations: Array.from(g.mergedRegistrations),
-        mergedNames: Array.from(g.mergedNames),
-        mergedMachines: Array.from(g.mergedMachines),
-        mergedShifts: Array.from(g.mergedShifts)
-      }))
-      .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' }));
-  }, [employees]);
-
   // Format currency
   const formatBRL = (val: number | null | undefined) => {
     const num = Number(val) || 0;
@@ -1034,6 +1114,13 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
       const opName = String(e.operator || '').replace(/\s+/g, ' ').trim();
       const opNorm = normalizePersonName(opName);
       const opReg = normalizeRegistration(e.operatorRegistration);
+
+      if (
+        (opReg && leadershipExclusionLookup.regs.has(opReg)) ||
+        (opNorm && leadershipExclusionLookup.names.has(opNorm))
+      ) {
+        return;
+      }
 
       const matchedEmp = activeEmployees.find(emp =>
         (opReg && emp.mergedRegistrations.some(r => normalizeRegistration(r) === opReg)) ||
@@ -1079,7 +1166,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
     });
 
     return generated;
-  }, [processedDataFiltered, activeEmployees, cycleIncidents, selectedCycle]);
+  }, [processedDataFiltered, activeEmployees, cycleIncidents, selectedCycle, leadershipExclusionLookup]);
 
   const normalizeMachineKeyForBonus = (machineName?: string | null): string => {
     const m = normalizeTextSimple(machineName);
@@ -1436,8 +1523,17 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
   }, [payrollData, selectedCycle]);
 
   const combinedIncidents = useMemo(() => {
-    return [...cycleIncidents, ...autoCleaningIncidents, ...autoGoalDeficitIncidents, ...autoPerformanceIncidents];
-  }, [cycleIncidents, autoCleaningIncidents, autoGoalDeficitIncidents, autoPerformanceIncidents]);
+    const filteredCycleIncidents = cycleIncidents.filter(inc => {
+      if (isLeadershipEmployee({ sector: inc.sector })) return false;
+      if (inc.employeeId && leadershipExclusionLookup.ids.has(inc.employeeId)) return false;
+      const incReg = normalizeRegistration(inc.registration);
+      if (incReg && leadershipExclusionLookup.regs.has(incReg)) return false;
+      const incName = normalizePersonName(inc.employeeName);
+      if (incName && leadershipExclusionLookup.names.has(incName)) return false;
+      return true;
+    });
+    return [...filteredCycleIncidents, ...autoCleaningIncidents, ...autoGoalDeficitIncidents, ...autoPerformanceIncidents];
+  }, [cycleIncidents, autoCleaningIncidents, autoGoalDeficitIncidents, autoPerformanceIncidents, leadershipExclusionLookup]);
 
   // Available distinct roles shown in the "Função" column
   const availableRoleOptions = useMemo(() => {
@@ -1901,43 +1997,37 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
     doc.save(`Extrato_Bonus_${emp.name.replace(/\s+/g, '_')}_${selectedCycle}.pdf`);
   };
 
-  // Full Month Summary PDF
-  const generateMonthSummaryPDF = () => {
-    const doc = new jsPDF({ orientation: 'landscape' });
-
-    doc.setFillColor(30, 41, 59);
-    doc.rect(0, 0, 297, 24, 'F');
-    doc.setTextColor(255, 255, 255);
-    doc.setFontSize(14);
-    doc.setFont('helvetica', 'bold');
-    doc.text('RELATÓRIO GERAL DE FECHAMENTO DE BÔNUS DE PRODUÇÃO', 14, 16);
-
-    doc.setFontSize(9);
-    doc.setFont('helvetica', 'normal');
-    doc.text(`Período de Referência: ${selectedCycle} | Emitido em: ${new Date().toLocaleDateString('pt-BR')}`, 190, 16);
-
+  // Full Month Summary PDF (Layout Normativo Oficial Manupackaging — padrão Manual Técnico)
+  const generateMonthSummaryPDF = async () => {
     const sortedRows = [...filteredPayroll].sort(comparePayrollRowsForReport);
-    const rows = sortedRows.map(d => [
-      d.employee.registration,
-      d.employee.name,
-      d.employee.role,
-      normalizeSectorCategory(d.employee.sector, d.employee.machine) || d.employee.sector,
-      d.employee.machine || '—',
-      d.employee.shift || '—',
-      formatBRL(d.baseAmount),
-      `${d.totalDeductionPercent.toFixed(1)}%`,
-      `- ${formatBRL(d.deductionAmount)}`,
-      formatBRL(d.finalAmount),
-      d.status === 'full' ? 'Integral' : d.status === 'partial' ? 'Parcial' : 'Sem Bônus'
-    ]);
+    const activeFilters: string[] = [];
+    if (sectorFilter !== 'all') activeFilters.push(`Setor: ${sectorFilter}`);
+    if (shiftFilter !== 'all') activeFilters.push(`Turno: ${shiftFilter}`);
+    if (roleFilter !== 'all') {
+      const roleLabel =
+        roleFilter === 'group_operadores_auxiliares'
+          ? 'Operadores + Auxiliares'
+          : roleFilter === 'group_operadores'
+            ? 'Operadores'
+            : roleFilter === 'group_auxiliares'
+              ? 'Auxiliares'
+              : roleFilter;
+      activeFilters.push(`Cargo: ${roleLabel}`);
+    }
+    if (statusFilter !== 'all') {
+      const statusLabel =
+        statusFilter === 'full' ? 'Integral' : statusFilter === 'partial' ? 'Parcial' : 'Sem Bônus';
+      activeFilters.push(`Situação: ${statusLabel}`);
+    }
+    if (searchFilter.trim()) activeFilters.push(`Busca: "${searchFilter.trim()}"`);
 
-    autoTable(doc, {
-      startY: 32,
-      head: [['Matrícula', 'Colaborador', 'Cargo', 'Setor', 'Máq', 'Turno', 'Base', 'Desc %', 'Desc R$', 'Final R$', 'Situação']],
-      body: rows,
-      theme: 'grid',
-      headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 8 },
-      styles: { fontSize: 7 }
+    const doc = await generateConsolidatedBonusReportPDF({
+      rows: sortedRows,
+      selectedCycle,
+      effectiveWasteLimit,
+      normalizeSector: normalizeSectorCategory,
+      emitterName: loggedUser?.name || loggedUser?.username || 'Gestão Industrial / RH',
+      activeFiltersSummary: activeFilters.length > 0 ? activeFilters.join(' · ') : undefined,
     });
 
     doc.save(`Fechamento_Geral_Bonus_${selectedCycle}.pdf`);
@@ -2252,6 +2342,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
             targetMonth={selectedCycle}
             isBonusManagerView={true}
             wasteLimit={effectiveWasteLimit}
+            excludedOperatorNames={leadershipExclusionLookup.rawNames}
           />
         </motion.div>
       )}

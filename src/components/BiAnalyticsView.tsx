@@ -24,6 +24,7 @@ interface BiAnalyticsViewProps {
   targetMonth?: string;
   isBonusManagerView?: boolean;
   wasteLimit?: number;
+  excludedOperatorNames?: string[];
 }
 
 // Helper formats
@@ -74,7 +75,8 @@ export const BiAnalyticsView: React.FC<BiAnalyticsViewProps> = ({
   dashboardMonth,
   targetMonth,
   isBonusManagerView,
-  wasteLimit
+  wasteLimit,
+  excludedOperatorNames
 }) => {
   const effectiveWasteLimit = wasteLimit !== undefined ? wasteLimit : 8.0;
   const activeRefMonth = targetMonth || dashboardMonth;
@@ -582,6 +584,12 @@ export const BiAnalyticsView: React.FC<BiAnalyticsViewProps> = ({
     const minMonth = periodA <= periodB ? periodA : periodB;
     const maxMonth = periodA >= periodB ? periodA : periodB;
 
+    const excludedKeys = new Set(
+      (isBonusManagerView && Array.isArray(excludedOperatorNames) ? excludedOperatorNames : [])
+        .map(normalizeOpKey)
+        .filter(Boolean)
+    );
+
     processedDataFiltered.forEach(e => {
       if (!e.operator || (e.machine || '').toLowerCase().includes('erema')) return;
       const m = e.date.substring(0, 7);
@@ -592,7 +600,7 @@ export const BiAnalyticsView: React.FC<BiAnalyticsViewProps> = ({
       }
       const cleanName = String(e.operator).replace(/\s+/g, ' ').trim();
       const opKey = normalizeOpKey(cleanName);
-      if (!opKey) return;
+      if (!opKey || excludedKeys.has(opKey)) return;
       if (!displayNames[opKey]) {
         displayNames[opKey] = cleanName;
       }
@@ -728,7 +736,7 @@ export const BiAnalyticsView: React.FC<BiAnalyticsViewProps> = ({
     }
 
     return list.sort((a,b) => b.totalProd - a.totalProd);
-  }, [processedDataFiltered, periodA, periodB, activeRefMonth, isBonusManagerView]);
+  }, [processedDataFiltered, periodA, periodB, activeRefMonth, isBonusManagerView, excludedOperatorNames]);
 
   const filteredOperators = useMemo(() => {
     if (!operatorSearch.trim()) return operatorMetrics;

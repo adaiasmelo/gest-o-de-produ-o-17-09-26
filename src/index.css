@@ -261,3 +261,86 @@ html, body {
   background: #ffffff;
   box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
 }
+
+/* Decoração Natalina Corporativa Manupackaging */
+@keyframes christmas-twinkle {
+  0%, 100% {
+    opacity: 0.25;
+    transform: scale(0.78);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.22);
+  }
+}
+
+@keyframes christmas-sway {
+  0%, 100% {
+    transform: rotate(-2.2deg);
+  }
+  50% {
+    transform: rotate(2.2deg);
+  }
+}
+
+@keyframes christmas-aura-breathe {
+  0%, 100% {
+    opacity: 0.65;
+    transform: scale(0.97);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+}
+
+@keyframes christmas-snow-fall {
+  0% {
+    transform: translate3d(0, -10vh, 0);
+    opacity: 0;
+  }
+  12% {
+    opacity: var(--snow-opacity, 0.45);
+  }
+  88% {
+    opacity: var(--snow-opacity, 0.45);
+  }
+  100% {
+    transform: translate3d(var(--snow-drift, 18px), 108vh, 0);
+    opacity: 0;
+  }
+}
+
+.animate-christmas-twinkle {
+  animation: christmas-twinkle 2.6s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.animate-christmas-sway {
+  transform-origin: top center;
+  animation: christmas-sway 5.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-christmas-aura {
+  animation: christmas-aura-breathe 4s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.animate-christmas-snow {
+  animation: christmas-snow-fall var(--snow-duration, 16s) linear infinite;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-christmas-twinkle,
+  .animate-christmas-sway,
+  .animate-christmas-aura,
+  .animate-christmas-snow {
+    animation: none !important;
+  }
+  .animate-christmas-snow {
+    display: none !important;
+  }
+}
+

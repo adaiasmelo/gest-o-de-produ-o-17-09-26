@@ -6,7 +6,8 @@ import {
   X, Scale, Gauge, Flame, Wrench, Sparkles, AlertOctagon,
   Check, Play, Pause, RotateCcw, MonitorPlay, Download,
   Smartphone, HardHat, Ban, FileSpreadsheet, UserX, Droplets,
-  CreditCard, ShoppingBasket, TrendingUp, LogOut, Calculator
+  CreditCard, ShoppingBasket, TrendingUp, LogOut, Calculator,
+  Target, Users, Percent
 } from 'lucide-react';
 import { exportBonusRulesPptx } from '../utils/exportPresentationPptx';
 
@@ -98,8 +99,8 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
                 1
               </div>
               <div>
-                <div className="text-sm xl:text-base font-bold text-slate-900">Velocidade & Meta da Máquina</div>
-                <div className="text-xs xl:text-sm text-slate-600 mt-0.5">kg/h na Extrusão e m² no Corte de Fita.</div>
+                <div className="text-sm xl:text-base font-bold text-slate-900">Meta Proporcional &amp; Produção</div>
+                <div className="text-xs xl:text-sm text-slate-600 mt-0.5">Meta ajustada às horas úteis (kg/h e m²) com desconto proporcional ao déficit.</div>
               </div>
             </div>
 
@@ -333,7 +334,7 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
           <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-2xs flex flex-col sm:flex-row items-center justify-between gap-2 text-sm text-slate-700 font-medium">
             <span className="flex items-center gap-2">
               <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
-              O valor do kg/h é informado no lançamento de produção e refletido no extrato do colaborador.
+              Quando há paradas justificadas, a meta líquida do turno é recalculada proporcionalmente às horas úteis (Meta Ajustada).
             </span>
             <span className="font-mono text-slate-600 font-bold">12 Horas por Turno (Diurno / Noturno)</span>
           </div>
@@ -341,9 +342,343 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
       )
     },
 
-    // SLIDE 4: TOLERÂNCIA DE PERDAS NA EXTRUSÃO
+    // SLIDE 4: META PROPORCIONAL DIÁRIA & O QUE FALTA NO DIA
     {
       id: 4,
+      category: 'Meta Proporcional Diária',
+      badgeColor: 'bg-cyan-100 text-cyan-800 border-cyan-300',
+      title: 'Meta Ajustada Diária & O Que Falta no Dia',
+      subtitle: 'Como as Paradas Abatem a Meta do Turno e Como é Apurado o Déficit Diário (O Tanto que Falta)',
+      content: (
+        <div className="space-y-3.5 xl:space-y-4 w-full py-1">
+          {/* Banner de Conceito */}
+          <div className="p-4 rounded-2xl bg-cyan-50 border border-cyan-300 flex items-start gap-3.5 shadow-2xs">
+            <Target className="w-6 h-6 text-cyan-700 shrink-0 mt-0.5" />
+            <div className="text-xs sm:text-sm xl:text-base text-cyan-950 leading-relaxed font-medium">
+              <strong>Justiça Operacional no Dia:</strong> A empresa não cobra o tempo em que a máquina ficou parada por manutenção, queda de energia ou processo. Todo dia, a Meta Nominal vira <strong>Meta Ajustada</strong> pelas horas úteis. Se produzir menos que a Meta Ajustada, apura-se exatamente <strong>o tanto que faltou</strong> (<code className="bg-white px-1.5 py-0.5 rounded border border-cyan-200 font-bold">Falta = Meta Ajustada - Produzido</code>) e o percentual correspondente (<code className="bg-white px-1.5 py-0.5 rounded border border-cyan-200 font-bold">% = Falta ÷ Meta Ajustada</code>).
+            </div>
+          </div>
+
+          {/* 3 Cards de Setores com Exemplos Diários */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 xl:gap-4">
+            {/* Extrusão Cast */}
+            <div className="p-4 xl:p-5 rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-2.5 flex flex-col justify-between">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-black uppercase text-blue-700 tracking-wider">1. Extrusão (Cast 1 e 2)</span>
+                  <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-800 text-[11px] font-bold">12h • Kg</span>
+                </div>
+                <div className="p-2 rounded-xl bg-slate-900 text-amber-300 font-mono text-[11px] xl:text-xs font-bold">
+                  Meta Ajustada = (kg/h × Horas Úteis) × 92%
+                </div>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Paradas de manutenção, energia e processo abatem 100%. Limpeza abate até <strong>30 min</strong> por evento.
+                </p>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1">
+                <div className="font-black text-slate-800">Exemplo no Dia (Cast 1 · 1.000 kg/h):</div>
+                <div className="text-slate-600">• 60m manut. + 25m limp. = <strong>10,58h úteis</strong></div>
+                <div className="text-slate-700">• Meta Ajustada: <strong>9.736 kg</strong></div>
+                <div className="text-slate-700">• Produzido Real: <strong>8.762 kg</strong></div>
+                <div className="text-rose-700 font-black border-t border-slate-200 pt-1">
+                  ➔ Faltaram 974 kg no dia (-10,0%)
+                </div>
+              </div>
+            </div>
+
+            {/* Reciclagem Erema */}
+            <div className="p-4 xl:p-5 rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-2.5 flex flex-col justify-between">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-black uppercase text-emerald-700 tracking-wider">2. Reciclagem (Erema 1)</span>
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 text-[11px] font-bold">12h (720m) • Kg</span>
+                </div>
+                <div className="p-2 rounded-xl bg-slate-900 text-emerald-300 font-mono text-[11px] xl:text-xs font-bold">
+                  Meta Ajustada = Base 12h × (1 - Parados ÷ 720)
+                </div>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Todas as paradas (Manutenção, Processo, Outros) abatem 100% da meta. Regra dos 30 min <strong>não se aplica</strong>.
+                </p>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1">
+                <div className="font-black text-slate-800">Exemplo no Dia (Base 6.000 kg):</div>
+                <div className="text-slate-600">• 90 min parados (60m man. + 30m proc.)</div>
+                <div className="text-slate-700">• Meta Ajustada: <strong>5.250 kg</strong></div>
+                <div className="text-slate-700">• Produzido Real: <strong>4.987 kg</strong></div>
+                <div className="text-rose-700 font-black border-t border-slate-200 pt-1">
+                  ➔ Faltaram 263 kg no dia (-5,0%)
+                </div>
+              </div>
+            </div>
+
+            {/* Corte de Fita */}
+            <div className="p-4 xl:p-5 rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-2.5 flex flex-col justify-between">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-black uppercase text-purple-700 tracking-wider">3. Corte de Fita</span>
+                  <span className="px-2 py-0.5 rounded-full bg-purple-50 text-purple-800 text-[11px] font-bold">8,8h (528m) • m²</span>
+                </div>
+                <div className="p-2 rounded-xl bg-slate-900 text-purple-300 font-mono text-[11px] xl:text-xs font-bold">
+                  Meta Ajustada = Meta Nominal × (Horas Úteis ÷ 8,8h)
+                </div>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Todas as paradas abatem 100% dos 528 min. Se houver vários jumbos no turno, o sistema pondera automaticamente.
+                </p>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1">
+                <div className="font-black text-slate-800">Exemplo no Dia (Lintech · 50.000 m²):</div>
+                <div className="text-slate-600">• 52,8 min parados = <strong>7,92h úteis (90%)</strong></div>
+                <div className="text-slate-700">• Meta Ajustada: <strong>45.000 m²</strong></div>
+                <div className="text-slate-700">• Produzido Real: <strong>42.750 m²</strong></div>
+                <div className="text-rose-700 font-black border-t border-slate-200 pt-1">
+                  ➔ Faltaram 2.250 m² no dia (-5,0%)
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Rodapé Explicativo: Compensação no Ciclo */}
+          <div className="p-3.5 xl:p-4 rounded-2xl bg-emerald-50 border border-emerald-300 flex items-center gap-3 shadow-2xs text-xs sm:text-sm text-emerald-950 font-medium">
+            <TrendingUp className="w-5 h-5 text-emerald-700 shrink-0" />
+            <span>
+              <strong>Compensação Diária Dentro do Mês:</strong> O saldo positivo dos dias em que você <strong>supera a meta</strong> compensa automaticamente eventuais dias abaixo! No fechamento, o sistema soma <strong>todas as Metas Ajustadas</strong> e <strong>toda a Produção Real</strong> do mês para calcular se faltou volume.
+            </span>
+          </div>
+        </div>
+      )
+    },
+
+    // SLIDE 5: DESCONTO PROPORCIONAL POR META NÃO BATIDA
+    {
+      id: 5,
+      category: 'Regra de Déficit de Produção',
+      badgeColor: 'bg-amber-100 text-amber-800 border-amber-300',
+      title: 'Desconto Proporcional Quando a Meta Não é Batida',
+      subtitle: 'Quanto Faltou (Kg ou m²) = Mesmo Percentual Descontado do Bônus • Proporcionalidade 1 para 1',
+      content: (
+        <div className="space-y-3.5 xl:space-y-4 w-full py-1">
+          {/* Banner Superior: Regras + Fórmula */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-stretch">
+            <div className="lg:col-span-8 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-300 space-y-1">
+                <div className="text-xs xl:text-sm font-black text-emerald-800 flex items-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>Bateu a Meta = 0%</span>
+                </div>
+                <p className="text-[11px] xl:text-xs text-emerald-950 leading-relaxed font-medium">
+                  Se <strong>Produzido Total ≥ Meta Ajustada Total</strong>, não há nenhum desconto de meta (<strong>R$ 0,00</strong> abatido).
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-300 space-y-1">
+                <div className="text-xs xl:text-sm font-black text-amber-900 flex items-center gap-1.5">
+                  <Percent className="w-4 h-4 shrink-0" />
+                  <span>Desconto Proporcional</span>
+                </div>
+                <p className="text-[11px] xl:text-xs text-amber-950 leading-relaxed font-medium">
+                  Faltou <strong>1%</strong> da meta? Desconta <strong>1%</strong> do bônus. Faltou <strong>5%</strong>? Desconta <strong>5%</strong>. Faltou <strong>10%</strong>? Desconta <strong>10%</strong>.
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-2xl bg-blue-50 border border-blue-300 space-y-1">
+                <div className="text-xs xl:text-sm font-black text-blue-900 flex items-center gap-1.5">
+                  <ShoppingBasket className="w-4 h-4 shrink-0" />
+                  <span>Misto &amp; Cesta Protegida</span>
+                </div>
+                <p className="text-[11px] xl:text-xs text-blue-950 leading-relaxed font-medium">
+                  Se atuar em <strong>Kg e m²</strong> no mês, pondera pelos dias de cada setor. A <strong>Cesta de R$ 236</strong> não sofre desconto.
+                </p>
+              </div>
+            </div>
+
+            <div className="lg:col-span-4 p-3.5 xl:p-4 rounded-2xl bg-slate-900 text-white shadow-2xs flex flex-col justify-between space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] font-mono font-bold text-amber-400">
+                <span>FÓRMULA DE CÁLCULO</span>
+                <span>PASSO A PASSO</span>
+              </div>
+              <div className="space-y-1 font-mono text-[11px] xl:text-xs bg-slate-800/80 p-2.5 rounded-xl border border-slate-700">
+                <div className="text-slate-200">1. Falta = Meta Ajustada - Produzido</div>
+                <div className="text-amber-300 font-bold">2. % Desc = (Falta ÷ Meta Ajustada) × 100</div>
+                <div className="text-emerald-400 font-bold">3. Abate R$ = Valor Base × % Desc</div>
+              </div>
+            </div>
+          </div>
+
+          {/* Tabela Prática de Exemplos (Kg e m², Operador R$ 300 e Auxiliar R$ 250) */}
+          <div className="overflow-hidden rounded-2xl bg-white border border-slate-200 shadow-2xs">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs xl:text-sm">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 font-black uppercase tracking-wider text-slate-700 text-[10px] xl:text-xs">
+                    <th className="py-2.5 px-3">Cenário / Setor</th>
+                    <th className="py-2.5 px-3 text-right">Meta Ajustada</th>
+                    <th className="py-2.5 px-3 text-right">Produzido Real</th>
+                    <th className="py-2.5 px-3 text-right text-rose-800">O Tanto que Faltou</th>
+                    <th className="py-2.5 px-3 text-center bg-amber-50 text-amber-900">% Desconto</th>
+                    <th className="py-2.5 px-3 text-right text-rose-700">Abate Op. (R$ 300)</th>
+                    <th className="py-2.5 px-3 text-right text-amber-800">Abate Aux. (R$ 250)</th>
+                    <th className="py-2.5 px-3 text-right bg-emerald-50 text-emerald-900 font-black">Bônus Op. (+Cesta R$ 236)</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-[11px] xl:text-xs font-medium">
+                  <tr className="bg-emerald-50/50">
+                    <td className="py-2.5 px-3 font-black text-emerald-800">Extrusão — Superou a meta</td>
+                    <td className="py-2.5 px-3 text-right">200.000 kg</td>
+                    <td className="py-2.5 px-3 text-right font-bold">204.500 kg</td>
+                    <td className="py-2.5 px-3 text-right font-bold text-emerald-700">0 kg (+4,5 t)</td>
+                    <td className="py-2.5 px-3 text-center font-black text-emerald-700 bg-emerald-100/50">0,0%</td>
+                    <td className="py-2.5 px-3 text-right font-bold text-emerald-700">R$ 0,00</td>
+                    <td className="py-2.5 px-3 text-right font-bold text-emerald-700">R$ 0,00</td>
+                    <td className="py-2.5 px-3 text-right font-black text-emerald-800 bg-emerald-100/40">R$ 300,00 (VR: R$ 536)</td>
+                  </tr>
+                  <tr className="hover:bg-slate-50">
+                    <td className="py-2.5 px-3 font-bold text-slate-800">Extrusão — Faltou 1.500 kg</td>
+                    <td className="py-2.5 px-3 text-right">150.000 kg</td>
+                    <td className="py-2.5 px-3 text-right">148.500 kg</td>
+                    <td className="py-2.5 px-3 text-right font-bold text-amber-700">1.500 kg</td>
+                    <td className="py-2.5 px-3 text-center font-black text-amber-800 bg-amber-50/70">1,0%</td>
+                    <td className="py-2.5 px-3 text-right font-bold text-rose-700">- R$ 3,00</td>
+                    <td className="py-2.5 px-3 text-right font-bold text-amber-800">- R$ 2,50</td>
+                    <td className="py-2.5 px-3 text-right font-black text-slate-900 bg-emerald-50/30">R$ 297,00 (VR: R$ 533)</td>
+                  </tr>
+                  <tr className="hover:bg-slate-50">
+                    <td className="py-2.5 px-3 font-bold text-slate-800">Corte de Fita — Faltaram 30.000 m²</td>
+                    <td className="py-2.5 px-3 text-right">600.000 m²</td>
+                    <td className="py-2.5 px-3 text-right">570.000 m²</td>
+                    <td className="py-2.5 px-3 text-right font-bold text-amber-700">30.000 m²</td>
+                    <td className="py-2.5 px-3 text-center font-black text-amber-800 bg-amber-50/70">5,0%</td>
+                    <td className="py-2.5 px-3 text-right font-bold text-rose-700">- R$ 15,00</td>
+                    <td className="py-2.5 px-3 text-right font-bold text-amber-800">- R$ 12,50</td>
+                    <td className="py-2.5 px-3 text-right font-black text-slate-900 bg-emerald-50/30">R$ 285,00 (VR: R$ 521)</td>
+                  </tr>
+                  <tr className="hover:bg-slate-50">
+                    <td className="py-2.5 px-3 font-bold text-slate-800">Extrusão — Faltaram 12.000 kg</td>
+                    <td className="py-2.5 px-3 text-right">120.000 kg</td>
+                    <td className="py-2.5 px-3 text-right">108.000 kg</td>
+                    <td className="py-2.5 px-3 text-right font-bold text-rose-700">12.000 kg</td>
+                    <td className="py-2.5 px-3 text-center font-black text-rose-700 bg-amber-50/70">10,0%</td>
+                    <td className="py-2.5 px-3 text-right font-bold text-rose-700">- R$ 30,00</td>
+                    <td className="py-2.5 px-3 text-right font-bold text-amber-800">- R$ 25,00</td>
+                    <td className="py-2.5 px-3 text-right font-black text-slate-900 bg-emerald-50/30">R$ 270,00 (VR: R$ 506)</td>
+                  </tr>
+                  <tr className="hover:bg-slate-50">
+                    <td className="py-2.5 px-3 font-bold text-slate-800">Extrusão — Faltaram 30.000 kg</td>
+                    <td className="py-2.5 px-3 text-right">150.000 kg</td>
+                    <td className="py-2.5 px-3 text-right">120.000 kg</td>
+                    <td className="py-2.5 px-3 text-right font-bold text-rose-700">30.000 kg</td>
+                    <td className="py-2.5 px-3 text-center font-black text-rose-700 bg-amber-50/70">20,0%</td>
+                    <td className="py-2.5 px-3 text-right font-bold text-rose-700">- R$ 60,00</td>
+                    <td className="py-2.5 px-3 text-right font-bold text-amber-800">- R$ 50,00</td>
+                    <td className="py-2.5 px-3 text-right font-black text-slate-900 bg-emerald-50/30">R$ 240,00 (VR: R$ 476)</td>
+                  </tr>
+                  <tr className="bg-rose-50/40 hover:bg-rose-50/60">
+                    <td className="py-2.5 px-3 font-bold text-rose-900">Déficit Alto — Metade da meta</td>
+                    <td className="py-2.5 px-3 text-right">120.000 kg</td>
+                    <td className="py-2.5 px-3 text-right">60.000 kg</td>
+                    <td className="py-2.5 px-3 text-right font-black text-rose-700">60.000 kg</td>
+                    <td className="py-2.5 px-3 text-center font-black text-rose-800 bg-rose-100/70">50,0%</td>
+                    <td className="py-2.5 px-3 text-right font-black text-rose-700">- R$ 150,00</td>
+                    <td className="py-2.5 px-3 text-right font-black text-rose-700">- R$ 125,00</td>
+                    <td className="py-2.5 px-3 text-right font-black text-rose-900 bg-rose-50/70">R$ 150,00 (VR: R$ 386)</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="p-3 rounded-xl bg-slate-100 border border-slate-200 text-xs text-slate-700 text-center font-medium">
+            * O desconto por meta não batida soma-se ao desconto de perdas (&gt; 8%) e às ocorrências do mês, limitado a 100% do valor base do bônus.
+          </div>
+        </div>
+      )
+    },
+
+    // SLIDE 6: REGRA DOS AUXILIARES & FÓRMULA FINAL DE FECHAMENTO
+    {
+      id: 6,
+      category: 'Equipe de Apoio & Fechamento',
+      badgeColor: 'bg-teal-100 text-teal-800 border-teal-300',
+      title: 'Auxiliares (Base R$ 250) & Fórmula Completa do Mês',
+      subtitle: 'Vínculo Automático por Máquina e Turno + Soma dos 3 Pilares (% Meta + % Perdas + % Ocorrências)',
+      content: (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch w-full py-1">
+          {/* Coluna Esquerda: Auxiliares */}
+          <div className="lg:col-span-6 bg-white p-5 xl:p-6 rounded-3xl border border-slate-200 shadow-2xs flex flex-col justify-between space-y-3">
+            <div className="space-y-2.5">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-50 border border-amber-300 text-amber-900 text-xs font-black uppercase tracking-wider">
+                <Users className="w-4 h-4 text-amber-700" />
+                Regra dos Auxiliares (Base R$ 250,00)
+              </div>
+              <p className="text-xs xl:text-sm text-slate-700 leading-relaxed font-medium">
+                Como nos apontamentos diários normalmente consta o nome do operador titular, o sistema vincula o Auxiliar automaticamente à <strong>Máquina e Turno</strong> em que está alocado no <strong>Quadro Geral de Pessoal</strong>.
+              </p>
+              <ul className="text-xs xl:text-sm text-slate-700 space-y-1.5 list-disc pl-5 font-medium">
+                <li><strong>Meta da Equipe:</strong> Soma as Metas Ajustadas e a Produção daquela máquina/turno no mês.</li>
+                <li><strong>Bateu a meta (≥ 100%):</strong> Desconto por meta é <strong>0%</strong> (bônus integral).</li>
+                <li><strong>Faltou volume:</strong> Aplica o mesmo <strong>% faltante</strong> sobre os <strong>R$ 250,00</strong>.</li>
+              </ul>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-amber-50/80 border border-amber-300 space-y-1.5 text-xs xl:text-sm">
+              <div className="font-black text-amber-950 uppercase text-xs">Exemplo Real — Auxiliar na Cast 2 (Noturno)</div>
+              <div className="text-slate-800">• Meta Ajustada da Cast 2 (Noite): <strong>180.000 kg</strong></div>
+              <div className="text-slate-800">• Produção Realizada no Ciclo: <strong>162.000 kg</strong></div>
+              <div className="text-rose-700 font-bold">• Déficit: Faltaram 18.000 kg (18.000 ÷ 180.000 = <strong>10,0%</strong>)</div>
+              <div className="border-t border-amber-300 pt-1.5 font-black text-emerald-900">
+                ➔ Bônus: R$ 250,00 - 10% (R$ 25,00) = R$ 225,00 (+ R$ 236 Cesta = R$ 461 VR)
+              </div>
+            </div>
+          </div>
+
+          {/* Coluna Direita: Fórmula Final Ponta a Ponta */}
+          <div className="lg:col-span-6 bg-white p-5 xl:p-6 rounded-3xl border border-slate-200 shadow-2xs flex flex-col justify-between space-y-3">
+            <div className="space-y-2.5">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-teal-50 border border-teal-300 text-teal-900 text-xs font-black uppercase tracking-wider">
+                <Calculator className="w-4 h-4 text-teal-700" />
+                Fórmula Final do Fechamento Mensal
+              </div>
+
+              <div className="p-3.5 rounded-2xl bg-slate-900 text-white font-mono text-xs xl:text-sm space-y-1">
+                <div className="text-amber-300 font-bold">
+                  Desconto Total (%) = mín(100%, % Meta + % Perdas + % Ocorrências)
+                </div>
+                <div className="text-emerald-400 font-bold">
+                  Valor Final = Valor Base - (Valor Base × Desconto Total %)
+                </div>
+              </div>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2 text-xs xl:text-sm">
+              <div className="font-black text-slate-900 uppercase text-xs">Simulação Completa — Operador (Base R$ 300,00)</div>
+              <div className="flex justify-between text-slate-700">
+                <span>1) Meta: 190.000 / 200.000 kg (faltaram 10.000 kg):</span>
+                <span className="font-bold text-rose-700">- 5,0% (- R$ 15,00)</span>
+              </div>
+              <div className="flex justify-between text-slate-700">
+                <span>2) Perda Média: 8,40% (4 décimos &gt; 8% × R$ 5,00):</span>
+                <span className="font-bold text-rose-700">- 6,7% (- R$ 20,00)</span>
+              </div>
+              <div className="flex justify-between text-slate-700">
+                <span>3) Ocorrência: 1 saída mais cedo comunicada:</span>
+                <span className="font-bold text-rose-700">- 10,0% (- R$ 30,00)</span>
+              </div>
+              <div className="flex justify-between font-black text-slate-900 border-t border-slate-300 pt-2">
+                <span>Desconto Total (5,0% + 6,7% + 10,0% = 21,7%):</span>
+                <span className="text-rose-700">- R$ 65,00</span>
+              </div>
+              <div className="flex justify-between font-black text-emerald-800 text-sm xl:text-base bg-emerald-50 p-2 rounded-xl border border-emerald-200">
+                <span>Bônus Líquido (+ R$ 236 Cesta):</span>
+                <span>R$ 235,00 (VR: R$ 471,00)</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )
+    },
+
+    // SLIDE 7: TOLERÂNCIA DE PERDAS NA EXTRUSÃO
+    {
+      id: 7,
       category: 'Regra de Refugo',
       badgeColor: 'bg-emerald-100 text-emerald-800 border-emerald-300',
       title: 'Tolerância de Perdas de Produção',
@@ -414,13 +749,13 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
       )
     },
 
-    // SLIDE 5: DESCONTO LINEAR POR DÉCIMO EXCEDENTE (ACIMA DE 8,0%)
+    // SLIDE 8: DESCONTO LINEAR POR DÉCIMO EXCEDENTE (ACIMA DE 8,0%)
     {
-      id: 5,
-      category: 'Regra dos Décimos Excedentes',
+      id: 8,
+      category: 'Regra dos Décimos Excedentes (Refugo)',
       badgeColor: 'bg-rose-100 text-rose-800 border-rose-300',
       title: 'Desconto Linear por Décimo Excedente (Acima de 8,0%)',
-      subtitle: 'Isenção Total até 8,00% de Perda • Desconto de R$ 5,00 por Cada 0,10% (Décimo) que Ultrapassar a Meta',
+      subtitle: 'Pilar 2 (Perdas) • Isenção Total até 8,00% • Desconto de R$ 5,00 por Cada 0,10% (Décimo) Excedente',
       content: (
         <div className="space-y-3.5 xl:space-y-4 w-full py-1">
           {/* Banner de Destaque das 3 Regras Mestras */}
@@ -621,9 +956,9 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
       )
     },
 
-    // SLIDE 6: ISENÇÃO DO ECOBM (MANUTENÇÃO)
+    // SLIDE 9: ISENÇÃO DO ECOBM (MANUTENÇÃO)
     {
-      id: 6,
+      id: 9,
       category: 'Regra de Ouro da Extrusão',
       badgeColor: 'bg-emerald-100 text-emerald-800 border-emerald-300',
       title: 'Isenção de ECOBM (Manutenção)',
@@ -685,9 +1020,9 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
       )
     },
 
-    // SLIDE 7: PARADAS DE MÁQUINA E LIMPEZA OBRIGATÓRIA
+    // SLIDE 10: PARADAS DE MÁQUINA E LIMPEZA OBRIGATÓRIA
     {
-      id: 7,
+      id: 10,
       category: 'Paradas na Extrusão',
       badgeColor: 'bg-amber-100 text-amber-800 border-amber-300',
       title: 'Paradas de Máquina & Limpeza Obrigatória',
@@ -761,13 +1096,13 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
       )
     },
 
-    // SLIDE 8: CORTE DE FITA (METAS EM M² E ABATIMENTO DE PERDAS)
+    // SLIDE 11: CORTE DE FITA (METAS EM M² E ABATIMENTO DE PERDAS)
     {
-      id: 8,
+      id: 11,
       category: 'Setor de Corte de Fita',
       badgeColor: 'bg-purple-100 text-purple-800 border-purple-300',
       title: 'Regras do Setor de Corte de Fita (Rebobinadeiras)',
-      subtitle: 'Metas Expressas em Metros Quadrados (m²) com Abatimento de Tipo 1, Tipo 2 e Lixo',
+      subtitle: 'Metas em m² (Turno 8,8h) com Abatimento de Tipo 1, Tipo 2, Lixo e Paradas 100%',
       content: (
         <div className="space-y-4 xl:space-y-6 w-full flex-1 flex flex-col justify-between">
           <div className="p-4 xl:p-5 rounded-2xl bg-purple-50 border border-purple-200 flex items-start gap-3">
@@ -825,9 +1160,9 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
       )
     },
 
-    // SLIDE 9: CRITÉRIOS DE FECHAMENTO MENSAL - QUALIDADE & APONTAMENTOS
+    // SLIDE 12: CRITÉRIOS DE FECHAMENTO MENSAL - QUALIDADE & APONTAMENTOS
     {
-      id: 9,
+      id: 12,
       category: '2. Qualidade',
       badgeColor: 'bg-indigo-100 text-indigo-800 border-indigo-300',
       title: 'Critérios de Qualidade & Apontamentos',
@@ -908,9 +1243,9 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
       )
     },
 
-    // SLIDE 10: CRITÉRIOS DE FECHAMENTO MENSAL - ASSIDUIDADE & PONTUALIDADE
+    // SLIDE 13: CRITÉRIOS DE FECHAMENTO MENSAL - ASSIDUIDADE & PONTUALIDADE
     {
-      id: 10,
+      id: 13,
       category: '3. Assiduidade & Horários',
       badgeColor: 'bg-rose-100 text-rose-800 border-rose-300',
       title: 'Assiduidade, Faltas, Advertências e Horários',
@@ -1012,9 +1347,9 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
       )
     },
 
-    // SLIDE 11: CRITÉRIOS DE FECHAMENTO MENSAL - COMPORTAMENTO & SEGURANÇA
+    // SLIDE 14: CRITÉRIOS DE FECHAMENTO MENSAL - COMPORTAMENTO & SEGURANÇA
     {
-      id: 11,
+      id: 14,
       category: '4. Comportamento & Segurança',
       badgeColor: 'bg-amber-100 text-amber-800 border-amber-300',
       title: 'Comportamento no Trabalho & Normas de Segurança',
@@ -1092,9 +1427,9 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
       )
     },
 
-    // SLIDE 12: TOLERÂNCIA ZERO - INFORMAÇÃO FALSA (-100%)
+    // SLIDE 15: TOLERÂNCIA ZERO - INFORMAÇÃO FALSA (-100%)
     {
-      id: 12,
+      id: 15,
       category: 'Ética & Fraude',
       badgeColor: 'bg-rose-100 text-rose-800 border-rose-300',
       title: 'Tolerância Zero: Informação Falsa / Fraude',
@@ -1152,9 +1487,9 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
       )
     },
 
-    // SLIDE 13: CONCLUSÃO & DIRETRIZES FINAIS
+    // SLIDE 16: CONCLUSÃO & DIRETRIZES FINAIS
     {
-      id: 13,
+      id: 16,
       category: 'Compromisso com o Sucesso',
       badgeColor: 'bg-emerald-100 text-emerald-800 border-emerald-300',
       title: 'Conclusão: As 5 Chaves do Operador Nota 10',
@@ -1167,9 +1502,9 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
               <div className="w-8 h-8 rounded-lg bg-amber-500 text-slate-950 flex items-center justify-center font-black text-sm">
                 1
               </div>
-              <div className="text-sm xl:text-base font-bold text-slate-900">Velocidade</div>
+              <div className="text-sm xl:text-base font-bold text-slate-900">Meta &amp; Ritmo</div>
               <div className="text-xs xl:text-sm text-slate-600 leading-relaxed font-medium">
-                Manter a máquina rodando na rotação e kg/h recomendados para o material do turno.
+                Atingir 100% da meta proporcional ajustada (kg/h ou m²) para evitar descontos por déficit.
               </div>
             </div>
 
