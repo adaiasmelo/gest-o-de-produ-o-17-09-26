@@ -235,21 +235,12 @@ import {
   mapSupabaseRowToSystemUser,
   getOfflineOutboxCount,
   flushOfflineOutboxToSupabase,
-  isFirebaseFailoverActive,
+  isSupabaseOfflineActive,
   readSupabaseTableCacheRows,
   fetchCollectionSmartFromSupabase,
   fetchMaintenanceIssuesFromSupabase,
   resetSupabaseCircuitBreaker
 } from './lib/supabase';
-import {
-  syncAllSystemDataToFirestore,
-  fetchAllFromFirestore,
-  subscribeSystemUsersFromFirestore,
-  auth,
-  subscribeToFirebaseAuth,
-  signInWithGoogleForFirebase,
-  getFirebaseAuthState
-} from './lib/firebase';
 
 const MANUAL_MAP: Record<string, { registration: string; name: string }> = {
   "marcelo": { registration: "1611", name: "MARCELO DA SILVA CASTRO" },
@@ -2550,50 +2541,12 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     }
   }, [systemLogo, settingsLoaded, loggedUser]);
 
-  // Sincronização contínua bi-direcional automática via servidor, Supabase e contingência Firebase
+  // Sincronização contínua bi-direcional automática via servidor e Supabase
   const [isCrossDeviceSyncing, setIsCrossDeviceSyncing] = useState(false);
   const [pendingOutboxCount, setPendingOutboxCount] = useState<number>(() => getOfflineOutboxCount());
   const [isFlushingOutbox, setIsFlushingOutbox] = useState(false);
-  const [isFirebaseFailoverMode, setIsFirebaseFailoverMode] = useState<boolean>(() => isFirebaseFailoverActive());
-  const [isSyncingToFirebase, setIsSyncingToFirebase] = useState<boolean>(false);
-  const [firebaseSyncProgressLabel, setFirebaseSyncProgressLabel] = useState<string>('');
-  const [firebaseAuthEmail, setFirebaseAuthEmail] = useState<string | null>(() => getFirebaseAuthState().email);
-  const [firebasePermissionDenied, setFirebasePermissionDenied] = useState<boolean>(() => getFirebaseAuthState().permissionDenied);
-  const [isConnectingFirebaseGoogle, setIsConnectingFirebaseGoogle] = useState<boolean>(false);
-  const [firebaseReloadNonce, setFirebaseReloadNonce] = useState<number>(0);
   const lastAutoSyncMsRef = useRef<number>(0);
   const hasSyncedLocalServerRef = useRef<boolean>(false);
-  const prevFirebaseUidRef = useRef<string | null>(auth.currentUser?.uid || null);
-
-  const handleConnectFirebaseGoogle = useCallback(async () => {
-    if (isConnectingFirebaseGoogle) return false;
-    setIsConnectingFirebaseGoogle(true);
-    try {
-      const res = await signInWithGoogleForFirebase();
-      if (res.user) {
-        setFirebaseAuthEmail(res.user.email || 'Conta Google conectada');
-        setFirebasePermissionDenied(false);
-        setFirebaseReloadNonce((n) => n + 1);
-        addNotification(`Conta Google conectada (${res.user.email || 'Firebase'}). Carregando dados do Firebase...`);
-        return true;
-      }
-      if (res.error) {
-        addNotification(res.error);
-      }
-      return false;
-    } finally {
-      setIsConnectingFirebaseGoogle(false);
-    }
-  }, [isConnectingFirebaseGoogle]);
-
-  const handleReloadFromFirebase = useCallback(async () => {
-    if (!auth.currentUser) {
-      await handleConnectFirebaseGoogle();
-      return;
-    }
-    setFirebaseReloadNonce((n) => n + 1);
-    addNotification('Recarregando quadro de pessoal e dados do Firebase...');
-  }, [handleConnectFirebaseGoogle]);
 
   const handleFlushOfflineOutbox = useCallback(async (showFeedback = false) => {
     if (getOfflineOutboxCount() === 0) {
@@ -2605,7 +2558,6 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       resetSupabaseCircuitBreaker();
       const res = await flushOfflineOutboxToSupabase();
       setPendingOutboxCount(res.remaining);
-      setIsFirebaseFailoverMode(isFirebaseFailoverActive());
       if (res.synced > 0) {
         addNotification(
           res.remaining === 0
@@ -2613,7 +2565,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
             : `${res.synced} registro(s) enviado(s). Ainda restam ${res.remaining} pendente(s).`
         );
       } else if (showFeedback && res.blocked) {
-        addNotification('O Supabase ainda está bloqueado. O sistema continua operando normalmente via Firebase.');
+        addNotification('Não foi possível conectar ao Supabase neste momento. Os dados seguem protegidos na fila local.');
       }
       return res;
     } finally {
@@ -2622,47 +2574,16 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
   }, []);
 
   useEffect(() => {
-    const unsubFbAuth = subscribeToFirebaseAuth((user) => {
-      const nextUid = user?.uid || null;
-      setFirebaseAuthEmail(user?.email || null);
-      if (user) {
-        setFirebasePermissionDenied(false);
-      }
-      if (nextUid && nextUid !== prevFirebaseUidRef.current) {
-        prevFirebaseUidRef.current = nextUid;
-        setFirebaseReloadNonce((n) => n + 1);
-      } else if (!nextUid) {
-        prevFirebaseUidRef.current = null;
-      }
-    });
-
-    const handleFirebaseAuthEvent = (ev: Event) => {
-      const custom = ev as CustomEvent<{ email?: string | null; permissionDenied?: boolean }>;
-      const state = getFirebaseAuthState();
-      setFirebaseAuthEmail(custom.detail?.email !== undefined ? custom.detail.email : state.email);
-      setFirebasePermissionDenied(
-        typeof custom.detail?.permissionDenied === 'boolean' ? custom.detail.permissionDenied : state.permissionDenied
-      );
-    };
-
     const handleOutboxEvent = (ev: Event) => {
       const custom = ev as CustomEvent<{ count?: number }>;
       setPendingOutboxCount(typeof custom.detail?.count === 'number' ? custom.detail.count : getOfflineOutboxCount());
-    };
-    const handleSupabaseStatusEvent = (ev: Event) => {
-      const custom = ev as CustomEvent<{ failoverActive?: boolean }>;
-      setIsFirebaseFailoverMode(
-        typeof custom.detail?.failoverActive === 'boolean' ? custom.detail.failoverActive : isFirebaseFailoverActive()
-      );
     };
     const handleOnlineFlush = () => {
       if (getOfflineOutboxCount() > 0) {
         handleFlushOfflineOutbox(false);
       }
     };
-    window.addEventListener('firebase_auth_status_changed', handleFirebaseAuthEvent);
     window.addEventListener('supabase_outbox_changed', handleOutboxEvent);
-    window.addEventListener('supabase_status_changed', handleSupabaseStatusEvent);
     window.addEventListener('online', handleOnlineFlush);
 
     // Retentativa automática leve a cada 10 min SOMENTE quando houver pendências na fila (0 requisições quando vazio)
@@ -2674,10 +2595,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     }, 600000);
 
     return () => {
-      unsubFbAuth();
-      window.removeEventListener('firebase_auth_status_changed', handleFirebaseAuthEvent);
       window.removeEventListener('supabase_outbox_changed', handleOutboxEvent);
-      window.removeEventListener('supabase_status_changed', handleSupabaseStatusEvent);
       window.removeEventListener('online', handleOnlineFlush);
       clearInterval(retryTimer);
     };
@@ -2934,11 +2852,13 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       }
     };
 
+    const needsPostOutageResync = typeof window !== 'undefined' && localStorage.getItem('sb_post_outage_full_resync_v1') !== '1';
+
     const loadProductionAndDeleted = async () => {
       lastAutoSyncMsRef.current = Date.now();
       try {
         const cached = loadProductionCache();
-        const hasValidCache = cached.entries.length > 0 && cached.lastSyncTime && !isNaN(Date.parse(cached.lastSyncTime));
+        const hasValidCache = !needsPostOutageResync && cached.entries.length > 0 && cached.lastSyncTime && !isNaN(Date.parse(cached.lastSyncTime));
         const sinceIso = hasValidCache
           ? new Date(Date.parse(cached.lastSyncTime!) - 120000).toISOString()
           : null;
@@ -2949,9 +2869,9 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
         ]);
         if (isDisposed) return;
 
-        // Durante contingência Firebase ou cache vazio, mescla também a base do servidor local (/api/sync/production)
+        // Durante modo offline ou cache vazio, mescla também a base do servidor local (/api/sync/production)
         let serverEntries: any[] = [];
-        if (isFirebaseFailoverActive() || !hasValidCache || supEntries.length === 0) {
+        if (isSupabaseOfflineActive() || !hasValidCache || supEntries.length === 0) {
           try {
             const srvRes = await fetch('/api/sync/production', { cache: 'no-store' });
             if (srvRes.ok) {
@@ -2981,17 +2901,20 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
           }));
 
         const syncTimestamp = new Date().toISOString();
-        const baseEntries = hasValidCache
+        const baseEntries = cached.entries.length > 0
           ? cached.entries.filter((e: any) => e && e.id && !delSet.has(e.id))
           : [];
         const updatedEntries = deduplicateProductionEntries([...sanitizedDelta, ...baseEntries]);
 
         if (updatedEntries.length > 0) {
-          saveProductionCache(updatedEntries, syncTimestamp);
+          saveProductionCache(
+            updatedEntries,
+            isSupabaseOfflineActive() ? (cached.lastSyncTime || '') : syncTimestamp
+          );
           setProductionData(updatedEntries);
           setProductionSyncStatus({
-            lastSyncTime: syncTimestamp,
-            isLoadedFromCache: false,
+            lastSyncTime: isSupabaseOfflineActive() ? (cached.lastSyncTime || syncTimestamp) : syncTimestamp,
+            isLoadedFromCache: isSupabaseOfflineActive(),
             isSyncing: false
           });
           if (!hasValidCache || sanitizedDelta.length > 0) {
@@ -3009,7 +2932,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
           }));
         }
       } catch (err) {
-        console.warn('Erro ao carregar produção do Supabase, usando Firebase/servidor/cache:', err);
+        console.warn('Erro ao carregar produção do Supabase, usando servidor/cache:', err);
         setProductionSyncStatus(prev => ({ ...prev, isSyncing: false }));
         fetch('/api/sync/production')
           .then(res => res.json())
@@ -3031,7 +2954,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
         orderBy: 'name',
         ascending: true,
         hasUpdatedAt: true,
-        forceRefresh: firebaseReloadNonce > 0
+        forceRefresh: needsPostOutageResync
       });
       if (isDisposed) return;
       const data = rows.map(row => {
@@ -3042,7 +2965,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       if (data.length > 0) {
         setEmployees(data);
         try { localStorage.setItem('manupackaging_employees', JSON.stringify(data)); } catch {}
-      } else if (!isFirebaseFailoverActive() && employeesRef.current.length === 0) {
+      } else if (!isSupabaseOfflineActive() && employeesRef.current.length === 0) {
         const fallback = INITIAL_EMPLOYEES.map(e => upgradeEmployee({ ...e, shift: sanitizeShift(e.shift, e.sector || e.machine) }));
         setEmployees(fallback);
       }
@@ -3053,7 +2976,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
         orderBy: 'name',
         ascending: true,
         hasUpdatedAt: true,
-        forceRefresh: firebaseReloadNonce > 0
+        forceRefresh: needsPostOutageResync
       });
       if (isDisposed) return;
       const seenRegs = new Set<string>();
@@ -3084,7 +3007,8 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       const rows = await fetchTableSmartCachedFromSupabase('training_records', {
         orderBy: 'id',
         ascending: true,
-        hasUpdatedAt: true
+        hasUpdatedAt: true,
+        forceRefresh: needsPostOutageResync
       });
       if (isDisposed) return;
       const data = rows.map(row => {
@@ -3095,7 +3019,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
         if (upgradedName !== cleaned.instructor) cleaned.instructor = upgradedName;
         return { ...cleaned, participants: upgradedParticipants };
       });
-      if (data.length > 0 || !isFirebaseFailoverActive()) {
+      if (data.length > 0 || !isSupabaseOfflineActive()) {
         setTrainingRecords(data.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')));
       }
     };
@@ -3104,17 +3028,18 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       const rows = await fetchTableSmartCachedFromSupabase('operator_training_sheets', {
         orderBy: 'id',
         ascending: true,
-        hasUpdatedAt: true
+        hasUpdatedAt: true,
+        forceRefresh: needsPostOutageResync
       });
       if (isDisposed) return;
       const data = rows.map(row => ({ ...mapRawRow<OperatorTrainingSheet>(row), id: row.id }));
-      if (data.length > 0 || !isFirebaseFailoverActive()) {
+      if (data.length > 0 || !isSupabaseOfflineActive()) {
         setOperatorTrainingSheets(data.sort((a, b) => (b.lastUpdated || '').localeCompare(a.lastUpdated || '')));
       }
     };
 
     const loadTrainingTemplate = async () => {
-      const data = await fetchSettingsKeyCachedFromSupabase<TrainingTemplate>('training_template');
+      const data = await fetchSettingsKeyCachedFromSupabase<TrainingTemplate>('training_template', needsPostOutageResync);
       if (!isDisposed && data) setTrainingTemplate(data);
     };
 
@@ -3122,7 +3047,8 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       const rows = await fetchTableSmartCachedFromSupabase('personnel_logs', {
         orderBy: 'date',
         ascending: false,
-        hasUpdatedAt: true
+        hasUpdatedAt: true,
+        forceRefresh: needsPostOutageResync
       });
       if (isDisposed) return;
       const data = rows.map(row => {
@@ -3131,7 +3057,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
         const upgradedName = upgradeName(cleaned.employeeName);
         return upgradedName ? { ...cleaned, employeeName: upgradedName } : cleaned;
       });
-      if (data.length > 0 || !isFirebaseFailoverActive()) {
+      if (data.length > 0 || !isSupabaseOfflineActive()) {
         setPersonnelLogs(data.sort((a, b) => (b.date || '').localeCompare(a.date || '')));
       }
     };
@@ -3141,7 +3067,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
         orderBy: 'id',
         ascending: true,
         hasUpdatedAt: true,
-        forceRefresh: firebaseReloadNonce > 0
+        forceRefresh: needsPostOutageResync
       });
       if (isDisposed) return;
       const data = rows.map(row => ({ ...mapRawRow<Shift>(row), id: row.id }));
@@ -3155,7 +3081,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
         hasUpdatedAt: false,
         selectColumns: 'id, raw_data',
         ttlMs: 600000,
-        forceRefresh: firebaseReloadNonce > 0
+        forceRefresh: needsPostOutageResync
       });
       if (isDisposed) return;
       const data = rows.map(row => ({ ...mapRawRow<CustomSector>(row), id: row.id }));
@@ -3166,7 +3092,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     };
 
     const loadSystemUsers = async () => {
-      const rows = await fetchSystemUsersFromSupabase();
+      const rows = await fetchSystemUsersFromSupabase(needsPostOutageResync);
       if (isDisposed) return;
       const data = rows.map((raw: SystemUser) => {
         const normName = (raw.name || '').trim().toLowerCase();
@@ -3177,14 +3103,14 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
         }
         return raw;
       });
-      if (data.length > 0 || !isFirebaseFailoverActive()) {
+      if (data.length > 0 || !isSupabaseOfflineActive()) {
         setSystemUsers(data);
       }
       setIsInitializing(false);
     };
 
     const loadGlobalSettings = async () => {
-      const data = await fetchSettingsKeyCachedFromSupabase<any>('global');
+      const data = await fetchSettingsKeyCachedFromSupabase<any>('global', needsPostOutageResync);
       if (isDisposed) return;
       if (data) applyGlobalSettingsData(data);
       setSettingsLoaded(true);
@@ -3196,18 +3122,19 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
         ascending: false,
         hasUpdatedAt: false,
         selectColumns: 'id, raw_data',
-        ttlMs: 600000
+        ttlMs: 600000,
+        forceRefresh: needsPostOutageResync
       });
       if (isDisposed) return;
       const data = rows.map(row => ({ ...mapRawRow<StockEntry>(row), id: row.id }));
-      if (data.length > 0 || !isFirebaseFailoverActive()) {
+      if (data.length > 0 || !isSupabaseOfflineActive()) {
         setStockEntries(data.sort((a, b) => (b.date || '').localeCompare(a.date || '')));
       }
     };
 
     const loadRibbonEntries = async () => {
       const cached = loadRibbonCache();
-      const hasValidCache = cached.entries.length > 0 && cached.lastSyncTime && !isNaN(Date.parse(cached.lastSyncTime));
+      const hasValidCache = !needsPostOutageResync && cached.entries.length > 0 && cached.lastSyncTime && !isNaN(Date.parse(cached.lastSyncTime));
       const sinceIso = hasValidCache
         ? new Date(Date.parse(cached.lastSyncTime!) - 120000).toISOString()
         : null;
@@ -3217,7 +3144,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
 
       const syncTs = new Date().toISOString();
       const map = new Map<string, RibbonCuttingEntry>();
-      if (hasValidCache) {
+      if (cached.entries.length > 0) {
         cached.entries.forEach((item: RibbonCuttingEntry) => {
           if (item && item.id) map.set(item.id, item);
         });
@@ -3226,9 +3153,9 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
         if (item && item.id) map.set(item.id, item);
       });
       const sorted = Array.from(map.values()).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-      if (sorted.length > 0 || !isFirebaseFailoverActive()) {
+      if (sorted.length > 0 || !isSupabaseOfflineActive()) {
         setRibbonEntries(sorted);
-        saveRibbonCache(sorted, syncTs);
+        saveRibbonCache(sorted, isSupabaseOfflineActive() ? (cached.lastSyncTime || '') : syncTs);
       }
     };
 
@@ -3236,11 +3163,12 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       const rows = await fetchTableSmartCachedFromSupabase('vacations', {
         orderBy: 'id',
         ascending: true,
-        hasUpdatedAt: true
+        hasUpdatedAt: true,
+        forceRefresh: needsPostOutageResync
       });
       if (isDisposed) return;
       const mapped = rows.map(row => ({ ...mapRawRow<Vacation>(row), id: row.id }));
-      if (mapped.length > 0 || !isFirebaseFailoverActive()) {
+      if (mapped.length > 0 || !isSupabaseOfflineActive()) {
         setVacations(mapped);
       }
     };
@@ -3261,11 +3189,12 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
         ascending: false,
         hasUpdatedAt: false,
         selectColumns: 'id, raw_data',
-        ttlMs: 600000
+        ttlMs: 600000,
+        forceRefresh: needsPostOutageResync
       });
       if (isDisposed) return;
       const data = rows.map(row => ({ ...mapRawRow<OperatorPenalty>(row), id: row.id }));
-      if (data.length > 0 || !isFirebaseFailoverActive()) {
+      if (data.length > 0 || !isSupabaseOfflineActive()) {
         setOperatorPenalties(data);
         try { localStorage.setItem('manupackaging_operator_penalties', JSON.stringify(data)); } catch {}
       }
@@ -3299,6 +3228,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     const isLightweightExternal = isTvOrCalcOnly || isOperatorOnly;
 
     const runInitialSync = async () => {
+      resetSupabaseCircuitBreaker();
       // 1. Se houver registros salvos offline na fila local, sobe TUDO antes de baixar dados da nuvem
       if (getOfflineOutboxCount() > 0) {
         const flushRes = await flushOfflineOutboxToSupabase();
@@ -3338,6 +3268,9 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
 
       await Promise.allSettled(initialLoadTasks);
       if (!isDisposed) {
+        if (!isSupabaseOfflineActive()) {
+          try { localStorage.setItem('sb_post_outage_full_resync_v1', '1'); } catch {}
+        }
         setSettingsLoaded(true);
         setIsInitializing(false);
       }
@@ -3723,7 +3656,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       if (unsubActivities) unsubActivities();
       if (unsubRealtime) unsubRealtime();
     };
-  }, [hasActiveSessionOrExternal, isExternalTvView, firebaseReloadNonce]);
+  }, [hasActiveSessionOrExternal, isExternalTvView]);
 
   // Auto-migrar funcionários existentes para colaboradores se não existirem (Supabase)
   const migrationRef = useRef(false);
@@ -3841,224 +3774,17 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     return `${parts[0]} ${parts[parts.length - 1]}`;
   };
 
-  const isUsingFallbackInitialEmployees = (list: Employee[]): boolean => {
-    if (!Array.isArray(list) || list.length === 0) return true;
-    const initialIds = new Set(INITIAL_EMPLOYEES.map((e) => e.id));
-    return (
-      list.length === INITIAL_EMPLOYEES.length &&
-      list.every((e) => initialIds.has(e.id) && e.updatedAt === '2024-01-30T12:00:00Z')
-    );
-  };
-
-  const handleSyncAllToFirebase = async (silent = false) => {
-    if (isSyncingToFirebase) return;
-    if (!auth.currentUser) {
-      if (silent) return;
-      const connected = await handleConnectFirebaseGoogle();
-      if (!connected || !auth.currentUser) return;
-    }
-    try {
-      setIsSyncingToFirebase(true);
-      setFirebaseSyncProgressLabel('Coletando dados do sistema');
-
-      // 1. Mescla lançamentos em memória + servidor local (/api/sync/production)
-      let mergedProduction = [...productionData];
-      let serverOvertimeEntries: any[] = [];
-      try {
-        const [prodRes, otRes] = await Promise.all([
-          fetch('/api/sync/production', { cache: 'no-store' }).catch(() => null),
-          fetch('/api/sync/overtime', { cache: 'no-store' }).catch(() => null),
-        ]);
-        if (prodRes && prodRes.ok) {
-          const prodJson = await prodRes.json();
-          if (Array.isArray(prodJson?.entries) && prodJson.entries.length > 0) {
-            const delSet = new Set(getLocalDeletedProductionIds());
-            mergedProduction = deduplicateProductionEntries([
-              ...mergedProduction,
-              ...prodJson.entries.filter((e: any) => e && e.id && !delSet.has(e.id)),
-            ]);
-          }
-        }
-        if (otRes && otRes.ok) {
-          const otJson = await otRes.json();
-          if (Array.isArray(otJson?.entries)) {
-            serverOvertimeEntries = otJson.entries;
-          }
-        }
-      } catch {}
-
-      // 2. Coleta módulos auxiliares do cache local e coleções inteligentes
-      const mergeById = (a: any[], b: any[]) => {
-        const map = new Map<string, any>();
-        [...a, ...b].forEach((item) => {
-          const raw = mapRawRow<any>(item);
-          if (raw && raw.id) map.set(String(raw.id), raw);
-        });
-        return Array.from(map.values());
-      };
-
-      const cachedOvertime = readSupabaseTableCacheRows('overtime_entries');
-      const overtimeEntriesMerged = mergeById(cachedOvertime, serverOvertimeEntries);
-
-      // Quando o Supabase estiver acessível, busca os registros mais recentes de manutenção e tabelas auxiliares antes de espelhar no Firebase
-      const [
-        liveMaintenanceRows,
-        liveOvertimeReqRows,
-        liveLunchRows,
-        liveReasonsRows,
-      ] = !isFirebaseFailoverActive()
-        ? await Promise.all([
-            fetchTableSmartCachedFromSupabase('maintenance_requests', { orderBy: 'created_at', ascending: false, hasUpdatedAt: true, forceRefresh: true }).catch(() => []),
-            fetchTableSmartCachedFromSupabase('overtime_requests', { orderBy: 'id', ascending: true, hasUpdatedAt: true, forceRefresh: true }).catch(() => []),
-            fetchTableSmartCachedFromSupabase('lunch_schedules', { orderBy: 'id', ascending: true, hasUpdatedAt: false, forceRefresh: true }).catch(() => []),
-            fetchTableSmartCachedFromSupabase('reasons_library', { orderBy: 'id', ascending: true, hasUpdatedAt: false, forceRefresh: true }).catch(() => []),
-          ])
-        : [[], [], [], []];
-
-      const overtimeRequests = mergeById(readSupabaseTableCacheRows('overtime_requests'), liveOvertimeReqRows);
-      const maintenanceRequests = mergeById(readSupabaseTableCacheRows('maintenance_requests'), liveMaintenanceRows);
-      const lunchSchedules = mergeById(readSupabaseTableCacheRows('lunch_schedules'), liveLunchRows);
-      const reasonsLibrary = mergeById(readSupabaseTableCacheRows('reasons_library'), liveReasonsRows);
-
-      const [bonusIncidents, machineGoalConfigs] = await Promise.all([
-        fetchCollectionSmartFromSupabase('bonus_incidents').catch(() => []),
-        fetchCollectionSmartFromSupabase('machine_goal_configs').catch(() => []),
-      ]);
-
-      // PROTEÇÃO CRÍTICA: nunca sobrescreve funcionários reais do Firebase com o array inicial de 2024
-      let employeesToPush: Employee[] | undefined = employees;
-      if (isUsingFallbackInitialEmployees(employees)) {
-        const existingFbEmps = await fetchAllFromFirestore('employees').catch(() => []);
-        if (existingFbEmps.length > 0) {
-          employeesToPush = undefined;
-          const restored = existingFbEmps.map((row) => {
-            const raw = mapRawRow<Employee>(row);
-            return upgradeEmployee({ ...raw, shift: sanitizeShift(raw.shift, raw.sector || raw.machine), id: row.id });
-          });
-          setEmployees(restored);
-          try { localStorage.setItem('manupackaging_employees', JSON.stringify(restored)); } catch {}
-        }
-      }
-
-      const operatorsToSave = Array.from(new Set([...(operators || []), ...(activeOperators || [])])).filter(Boolean);
-
-      const res = await syncAllSystemDataToFirestore(
-        {
-          productionEntries: mergedProduction,
-          ribbonEntries,
-          employees: employeesToPush,
-          collaborators: collaborators.length > 0 ? collaborators : undefined,
-          systemUsers,
-          personnelLogs,
-          stockEntries,
-          vacations,
-          operatorPenalties,
-          companyNotices,
-          trainingRecords,
-          operatorTrainingSheets,
-          shifts: availableShifts.filter((s) => !String(s.id).startsWith('default_')),
-          customSectors,
-          overtimeEntries: overtimeEntriesMerged,
-          overtimeRequests,
-          maintenanceRequests,
-          lunchSchedules,
-          bonusIncidents,
-          machineGoalConfigs,
-          reasonsLibrary,
-          deletedProductionIds: getLocalDeletedProductionIds(),
-          globalSettings: {
-            operators: operatorsToSave,
-            availableRoles,
-            goals,
-            ribbonGoals,
-            eremaGoals,
-            extrusionWasteLimits,
-            extrusionWasteLimit,
-            ecoBalanceSettings,
-            systemName,
-            loginSystemName,
-            loginSystemSubtitle,
-            systemLogo,
-            systemCoverImage,
-            chartPdfLogo,
-            dashboardMonth,
-            lastSynced: new Date().toISOString(),
-          },
-          trainingTemplate,
-        },
-        (label) => setFirebaseSyncProgressLabel(label)
-      );
-
-      if (!silent) {
-        if (res.totalDocs > 0) {
-          openConfirm(
-            'Banco Enviado para o Firebase',
-            `${res.totalDocs} registro(s) distribuídos em ${res.collectionsSynced} módulo(s) (operadores, equipe, lançamentos, configurações e históricos) foram salvos no Firebase Firestore com sucesso.${
-              res.errors.length > 0 ? `\n\nAvisos: ${res.errors.join('; ')}` : ''
-            }`,
-            () => {},
-            'info'
-          );
-        } else {
-          openConfirm(
-            'Falha ao Enviar para o Firebase',
-            `Não foi possível gravar os dados no Firebase agora.${res.errors.length > 0 ? ` Detalhes: ${res.errors.join('; ')}` : ''}`,
-            () => {},
-            'warning'
-          );
-        }
-      } else if (res.totalDocs > 0) {
-        addNotification(`Backup espelhado no Firebase com sucesso (${res.totalDocs} registros).`);
-      }
-    } catch (err: any) {
-      console.error('Firebase full sync error:', err);
-      if (!silent) {
-        openConfirm(
-          'Erro ao Sincronizar com o Firebase',
-          `Ocorreu um erro ao enviar os dados para o Firebase: ${err?.message || 'erro desconhecido'}.`,
-          () => {},
-          'warning'
-        );
-      }
-    } finally {
-      setIsSyncingToFirebase(false);
-      setFirebaseSyncProgressLabel('');
-    }
-  };
-
-  // Espelhamento automático 1:1 Supabase -> Firebase quando o Supabase estiver ONLINE e o usuário conectado ao Google
-  const hasAutoMirroredSupabaseToFirebaseRef = useRef<boolean>(false);
-  useEffect(() => {
-    if (hasAutoMirroredSupabaseToFirebaseRef.current) return;
-    if (!settingsLoaded || isInitializing || isExternalTvView || isExternalTvRoute() || isExternalCalculatorRoute()) return;
-    if (isFirebaseFailoverMode) return;
-    if (!firebaseAuthEmail || !auth.currentUser) return;
-    if (isUsingFallbackInitialEmployees(employees)) return;
-    try {
-      if (sessionStorage.getItem('supabase_to_firebase_mirror_done_v2') === 'true') {
-        hasAutoMirroredSupabaseToFirebaseRef.current = true;
-        return;
-      }
-      sessionStorage.setItem('supabase_to_firebase_mirror_done_v2', 'true');
-    } catch {}
-    hasAutoMirroredSupabaseToFirebaseRef.current = true;
-    handleSyncAllToFirebase(true);
-  }, [settingsLoaded, isInitializing, isFirebaseFailoverMode, firebaseAuthEmail, employees.length]);
-
   const handleSyncLocalToCloud = async () => {
     try {
       setIsInitializing(true);
       resetSupabaseCircuitBreaker();
       const flushRes = await flushOfflineOutboxToSupabase();
       setPendingOutboxCount(flushRes.remaining);
-      setIsFirebaseFailoverMode(isFirebaseFailoverActive());
       if (flushRes.blocked) {
         openConfirm(
           'Supabase Temporariamente Indisponível',
-          `O Supabase ainda não aceitou a conexão. O sistema está operando pelo banco de contingência Firebase e seus ${flushRes.remaining || 'registros'} dados continuam protegidos. Deseja enviar toda a base local agora para o Firebase?`,
-          () => {
-            handleSyncAllToFirebase(false);
-          },
+          `Não foi possível conectar ao Supabase neste momento. Seus ${flushRes.remaining || 'registros'} dados continuam protegidos na fila local e serão reenviados automaticamente.`,
+          () => {},
           'warning'
         );
         return;
@@ -4107,22 +3833,18 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       if (!seedOk || !settingsOk) {
         openConfirm(
           'Supabase Temporariamente Indisponível',
-          'Não foi possível gravar no Supabase neste momento (serviço bloqueado ou sem conexão). Deseja enviar os dados para o Firebase agora?',
-          () => {
-            handleSyncAllToFirebase(false);
-          },
+          'Não foi possível gravar todos os dados no Supabase neste momento. Os itens pendentes seguem salvos localmente na fila de reenvio.',
+          () => {},
           'warning'
         );
         return;
       }
 
-      // Espelha também no Firebase quando a sincronização com o Supabase concluir
-      await handleSyncAllToFirebase(true);
       setPendingOutboxCount(getOfflineOutboxCount());
-      openConfirm('Sincronização Concluída', 'Todos os seus dados locais (Extrusão, Corte de Fita, Estoque, Pessoal e Configurações) foram enviados para o Supabase e espelhados no Firebase com sucesso.', () => {}, 'info');
+      openConfirm('Sincronização Concluída', 'Todos os seus dados locais (Extrusão, Corte de Fita, Estoque, Pessoal e Configurações) foram enviados para o Supabase com sucesso.', () => {}, 'info');
     } catch (error) {
       console.error('Sync error:', error);
-      openConfirm('Erro de Sincronização', 'Não foi possível enviar os dados ao Supabase agora. Eles continuam salvos localmente e no Firebase.', () => {}, 'warning');
+      openConfirm('Erro de Sincronização', 'Não foi possível enviar os dados ao Supabase agora. Eles continuam salvos localmente na fila de reenvio.', () => {}, 'warning');
     } finally {
       setIsInitializing(false);
     }
@@ -5112,29 +4834,6 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     }
   };
 
-  // Escuta em tempo real a coleção `system_users` no Firebase Firestore (quando autenticado)
-  // para propagar imediatamente alterações de senha e o comando "Deslogar de todos os aparelhos".
-  useEffect(() => {
-    if (!firebaseAuthEmail || !auth.currentUser) return;
-    const unsubscribe = subscribeSystemUsersFromFirestore((rows) => {
-      const mapped = rows
-        .map(mapSupabaseRowToSystemUser)
-        .filter(Boolean)
-        .map((raw: SystemUser) => {
-          const normName = (raw.name || '').trim().toLowerCase();
-          const foundKey = findManualMapKey(normName);
-          if (foundKey) {
-            const updated = MANUAL_MAP[foundKey];
-            return { ...raw, name: updated.name, registration: updated.registration };
-          }
-          return raw;
-        });
-      if (mapped.length > 0) {
-        setSystemUsers(mapped);
-      }
-    });
-    return () => unsubscribe();
-  }, [firebaseAuthEmail]);
 
   // Atualização periódica e ao retornar foco para validar sessões em todos os aparelhos (PC e Mobile/PWA)
   useEffect(() => {
@@ -16665,7 +16364,7 @@ Atenciosamente,
                             ? 'bg-amber-400/25 text-amber-100 border border-amber-300/40' 
                             : 'bg-emerald-500/25 text-emerald-100 border border-emerald-400/40'
                       }`}
-                      title={productionSyncStatus.lastSyncTime ? `Última sincronização com Firestore: ${new Date(productionSyncStatus.lastSyncTime).toLocaleTimeString('pt-BR')}` : 'Cache local ativo com carregamento instantâneo'}
+                      title={productionSyncStatus.lastSyncTime ? `Última sincronização com Supabase: ${new Date(productionSyncStatus.lastSyncTime).toLocaleTimeString('pt-BR')}` : 'Cache local ativo com carregamento instantâneo'}
                     >
                       <span className={`w-1.5 h-1.5 rounded-full ${
                         !isOnline 
@@ -25977,33 +25676,6 @@ Atenciosamente,
               </div>
             </div>
 
-            {(isFirebaseFailoverMode || firebasePermissionDenied) && !firebaseAuthEmail && (
-              <div className="no-print bg-amber-50 border border-amber-200 rounded-[2rem] p-5 flex flex-col sm:flex-row items-center justify-between gap-4 shadow-sm">
-                <div className="flex items-center gap-3.5">
-                  <div className="w-11 h-11 rounded-2xl bg-amber-500 text-white flex items-center justify-center shrink-0 shadow-sm">
-                    <Database size={22} />
-                  </div>
-                  <div>
-                    <p className="text-xs font-black uppercase tracking-wider text-amber-950">
-                      Conectar ao Firebase para Restaurar o Quadro Geral de Pessoal
-                    </p>
-                    <p className="text-[11px] font-semibold text-amber-900/80 mt-0.5">
-                      O Supabase está temporariamente bloqueado. Conecte sua conta Google para carregar imediatamente os operadores, lideranças, turnos e setores salvos no Firebase Firestore.
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleConnectFirebaseGoogle}
-                  disabled={isConnectingFirebaseGoogle}
-                  className="px-4 py-3 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-[11px] font-black uppercase tracking-wider flex items-center gap-2 shrink-0 shadow-md transition-all active:scale-95 cursor-pointer"
-                >
-                  <RefreshCw size={14} className={isConnectingFirebaseGoogle ? 'animate-spin' : ''} />
-                  {isConnectingFirebaseGoogle ? 'Conectando...' : 'Conectar Google (Firebase)'}
-                </button>
-              </div>
-            )}
-
             <div ref={personnelRef} id="personnel-board-container" data-ref-personnel-root className="space-y-8">
               <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-5">
                 {renderPersonnelStat('Colaboradores', totalAtivos, 'Ativos', <Users size={20} className="sm:w-6 sm:h-6"/>, 'text-blue-400', () => setPersonnelStatModalType('colaboradores'))}
@@ -26806,14 +26478,6 @@ Atenciosamente,
         downloadBackup={downloadBackup}
         handleRestoreData={handleRestoreData}
         handleSyncLocalToCloud={handleSyncLocalToCloud}
-        handleSyncAllToFirebase={() => handleSyncAllToFirebase(false)}
-        isSyncingToFirebase={isSyncingToFirebase}
-        firebaseSyncProgressLabel={firebaseSyncProgressLabel}
-        isFirebaseFailoverMode={isFirebaseFailoverMode}
-        firebaseAuthEmail={firebaseAuthEmail}
-        onConnectFirebaseGoogle={handleConnectFirebaseGoogle}
-        onReloadFromFirebase={handleReloadFromFirebase}
-        isConnectingFirebaseGoogle={isConnectingFirebaseGoogle}
         openConfirm={openConfirm}
         isInitializing={isInitializing}
         fileInputRef={fileInputRef}
@@ -27754,77 +27418,31 @@ Atenciosamente,
         canManage={canManagePersonnel}
       />
 
-      {/* Contingência Firebase / Fila Offline: aparece quando o Supabase está bloqueado ou há registros pendentes */}
-      {(pendingOutboxCount > 0 || isFirebaseFailoverMode || firebasePermissionDenied) && !isExternalTvView && !isExternalTvRoute() && (
-        <div className="fixed bottom-4 right-4 z-[240] max-w-sm bg-slate-900/95 text-amber-50 border border-orange-500/50 rounded-2xl shadow-2xl p-3.5 backdrop-blur-md">
+      {/* Fila Offline Supabase: aparece apenas quando houver registros locais pendentes de reenvio */}
+      {pendingOutboxCount > 0 && !isExternalTvView && !isExternalTvRoute() && (
+        <div className="fixed bottom-4 right-4 z-[240] max-w-sm bg-slate-900/95 text-amber-50 border border-amber-500/50 rounded-2xl shadow-2xl p-3.5 backdrop-blur-md">
           <div className="flex items-start gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-orange-500/20 text-orange-300 flex items-center justify-center shrink-0 mt-0.5">
+            <div className="w-8 h-8 rounded-xl bg-amber-500/20 text-amber-300 flex items-center justify-center shrink-0 mt-0.5">
               <Database size={16} />
             </div>
             <div className="flex-1 min-w-0">
-              <p className="text-xs font-black uppercase tracking-wide text-orange-300">
-                {!firebaseAuthEmail
-                  ? 'Conectar Firebase (Google)'
-                  : isFirebaseFailoverMode
-                  ? 'Modo Contingência Firebase Ativo'
-                  : `${pendingOutboxCount} ${pendingOutboxCount === 1 ? 'registro pendente (Supabase)' : 'registros pendentes (Supabase)'}`}
+              <p className="text-xs font-black uppercase tracking-wide text-amber-300">
+                {`${pendingOutboxCount} ${pendingOutboxCount === 1 ? 'registro pendente (Supabase)' : 'registros pendentes (Supabase)'}`}
               </p>
               <p className="text-[11px] text-slate-200/90 leading-snug mt-0.5">
-                {!firebaseAuthEmail
-                  ? 'O Supabase está bloqueado. Conecte sua conta Google para liberar a leitura e gravação dos seus dados no Firebase Firestore.'
-                  : isFirebaseFailoverMode
-                  ? `Conectado ao Firebase (${firebaseAuthEmail}). Leituras e gravações operando normalmente.${
-                      pendingOutboxCount > 0 ? ` (${pendingOutboxCount} aguardando Supabase)` : ''
-                    }`
-                  : 'Aguardando liberação do Supabase para reenvio automático. Os dados já estão espelhados no Firebase.'}
+                Registros aguardando envio automático para o Supabase.
               </p>
               <div className="flex flex-wrap items-center gap-2 mt-2.5">
-                {!firebaseAuthEmail ? (
-                  <button
-                    type="button"
-                    onClick={handleConnectFirebaseGoogle}
-                    disabled={isConnectingFirebaseGoogle}
-                    className="px-2.5 py-1.5 rounded-lg bg-orange-500 hover:bg-orange-400 disabled:opacity-60 text-slate-950 text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer"
-                  >
-                    <RefreshCw size={12} className={isConnectingFirebaseGoogle ? 'animate-spin' : ''} />
-                    {isConnectingFirebaseGoogle ? 'Conectando...' : 'Conectar Google'}
-                  </button>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      onClick={handleReloadFromFirebase}
-                      className="px-2.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer"
-                      title="Recarregar equipe, operadores e dados do Firebase"
-                    >
-                      <RefreshCw size={12} />
-                      Recarregar Firebase
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleSyncAllToFirebase(false)}
-                      disabled={isSyncingToFirebase}
-                      className="px-2.5 py-1.5 rounded-lg bg-orange-500 hover:bg-orange-400 disabled:opacity-60 text-slate-950 text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer"
-                    >
-                      <Upload size={12} className={isSyncingToFirebase ? 'animate-spin' : ''} />
-                      {isSyncingToFirebase
-                        ? (firebaseSyncProgressLabel ? `${firebaseSyncProgressLabel}...` : 'Enviando...')
-                        : 'Enviar p/ Firebase'}
-                    </button>
-                  </>
-                )}
-                {pendingOutboxCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => handleFlushOfflineOutbox(true)}
-                    disabled={isFlushingOutbox}
-                    className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-60 text-amber-100 text-[10px] font-bold uppercase tracking-wider flex items-center gap-1 transition-colors cursor-pointer"
-                    title="Tentar reenviar fila pendente para o Supabase"
-                  >
-                    <Upload size={12} />
-                    {isFlushingOutbox ? 'Reenviando...' : 'Supabase'}
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => handleFlushOfflineOutbox(true)}
+                  disabled={isFlushingOutbox}
+                  className="px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-slate-950 text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer"
+                  title="Tentar reenviar fila pendente para o Supabase"
+                >
+                  <Upload size={12} className={isFlushingOutbox ? 'animate-spin' : ''} />
+                  {isFlushingOutbox ? 'Reenviando...' : 'Reenviar p/ Supabase'}
+                </button>
                 <button
                   type="button"
                   onClick={downloadBackup}

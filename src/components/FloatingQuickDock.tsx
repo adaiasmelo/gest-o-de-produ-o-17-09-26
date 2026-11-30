@@ -170,7 +170,7 @@ export const FloatingQuickDock: React.FC<FloatingQuickDockProps> = ({
                 !isOnline
                   ? 'Modo Offline (Cache local ativo)'
                   : isSyncing
-                  ? 'Sincronizando com Firestore...'
+                  ? 'Sincronizando com Supabase...'
                   : 'Sistema Online e Sincronizado'
               }
             >

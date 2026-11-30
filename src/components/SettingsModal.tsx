@@ -90,14 +90,6 @@ export const SettingsModal: React.FC<{
   downloadBackup: () => void;
   handleRestoreData: () => Promise<void>;
   handleSyncLocalToCloud: () => Promise<void>;
-  handleSyncAllToFirebase?: () => Promise<void>;
-  isSyncingToFirebase?: boolean;
-  firebaseSyncProgressLabel?: string;
-  isFirebaseFailoverMode?: boolean;
-  firebaseAuthEmail?: string | null;
-  onConnectFirebaseGoogle?: () => Promise<boolean>;
-  onReloadFromFirebase?: () => Promise<void>;
-  isConnectingFirebaseGoogle?: boolean;
   openConfirm: (title: string, message: string, onConfirm: () => void, type?: 'danger' | 'warning' | 'info') => void;
   isInitializing: boolean;
   fileInputRef: React.RefObject<HTMLInputElement>;
@@ -131,7 +123,7 @@ export const SettingsModal: React.FC<{
   extrusionWasteLimit = 8.0, setExtrusionWasteLimit, extrusionWasteLimits = {}, setExtrusionWasteLimits,
   eremaGoals = {}, setEremaGoals, ribbonGoals, setRibbonGoals,
   setIsUserManagementOpen, setIsDowntimeReasonsModalOpen, setIsDowntimeAnalyticsModalOpen, setIsOperatorModalOpen, setIsRoleModalOpen, setIsShiftModalOpen, setIsPermissionModalOpen,
-  downloadBackup, handleRestoreData, handleSyncLocalToCloud, handleSyncAllToFirebase, isSyncingToFirebase = false, firebaseSyncProgressLabel = '', isFirebaseFailoverMode = false, firebaseAuthEmail = null, onConnectFirebaseGoogle, onReloadFromFirebase, isConnectingFirebaseGoogle = false, openConfirm, isInitializing, fileInputRef,
+  downloadBackup, handleRestoreData, handleSyncLocalToCloud, openConfirm, isInitializing, fileInputRef,
   systemName, setSystemName, loginSystemName, setLoginSystemName, loginSystemSubtitle, setLoginSystemSubtitle, systemLogo, setSystemLogo, systemCoverImage, setSystemCoverImage, 
   chartPdfLogo, setChartPdfLogo,
   isAdminUser, isInstallable, isStandalone, isIOS, handleInstallClick, setShowInstallExperience, onTriggerUpdateNotification,
@@ -1243,98 +1235,32 @@ export const SettingsModal: React.FC<{
                 </div>
               </div>
 
-              {handleSyncAllToFirebase && (
-                <div className="pt-4 border-t border-slate-100 space-y-3">
-                  <div className={`p-6 rounded-[2rem] border ${isFirebaseFailoverMode ? 'bg-amber-50/90 border-amber-200' : 'bg-orange-50/70 border-orange-200'} space-y-4`}>
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-center gap-3">
-                        <div className="w-12 h-12 bg-white text-orange-600 rounded-2xl flex items-center justify-center shadow-sm shrink-0 border border-orange-100">
-                          <Database size={24} />
-                        </div>
-                        <div>
-                          <p className="text-[11px] font-black text-slate-800 uppercase tracking-wider">
-                            Banco de Contingência Firebase (Firestore)
-                          </p>
-                          <p className="text-[10px] font-bold text-slate-600 leading-snug mt-0.5">
-                            Espelha operadores, equipe, lançamentos, horas extras, manutenção, estoque e configurações no Firebase para manter o acesso mesmo com o Supabase bloqueado.
-                          </p>
-                        </div>
-                      </div>
-                      <span className={`px-2.5 py-1 rounded-lg text-[9px] font-black uppercase tracking-wider shrink-0 ${
-                        !firebaseAuthEmail
-                          ? 'bg-slate-700 text-white'
-                          : isFirebaseFailoverMode
-                          ? 'bg-amber-600 text-white'
-                          : 'bg-emerald-600 text-white'
-                      }`}>
-                        {!firebaseAuthEmail
-                          ? 'Conectar Google'
-                          : isFirebaseFailoverMode
-                          ? 'Contingência Ativa'
-                          : 'Espelho Ativo'}
-                      </span>
+              <div className="pt-4 border-t border-slate-100 space-y-3">
+                <div className="p-6 rounded-[2rem] border bg-emerald-50/70 border-emerald-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                  <div className="flex items-center gap-3">
+                    <div className="w-12 h-12 bg-white text-emerald-600 rounded-2xl flex items-center justify-center shadow-sm shrink-0 border border-emerald-100">
+                      <Database size={24} />
                     </div>
-
-                    {firebaseAuthEmail ? (
-                      <p className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
-                        Conta Google conectada ao Firebase: <span className="font-black">{firebaseAuthEmail}</span>
+                    <div>
+                      <p className="text-[11px] font-black text-slate-800 uppercase tracking-wider">
+                        Sincronização em Nuvem (Supabase)
                       </p>
-                    ) : (
-                      <p className="text-[10px] font-bold text-amber-800 bg-white/80 border border-amber-200 rounded-xl px-3 py-2">
-                        Conecte sua conta Google para ler e gravar os dados (operadores, quadro de pessoal, turnos e lançamentos) diretamente no Firebase Firestore.
+                      <p className="text-[10px] font-bold text-slate-600 leading-snug mt-0.5">
+                        Envia lançamentos, operadores, equipe, configurações e registros locais pendentes diretamente para o Supabase para manter todas as máquinas sincronizadas.
                       </p>
-                    )}
-
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                      {!firebaseAuthEmail && onConnectFirebaseGoogle ? (
-                        <button
-                          type="button"
-                          onClick={onConnectFirebaseGoogle}
-                          disabled={isConnectingFirebaseGoogle || isInitializing}
-                          className="w-full py-3.5 px-4 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white rounded-2xl font-black text-[10px] uppercase tracking-widest flex items-center justify-center gap-2 shadow-md transition-all active:scale-95 cursor-pointer"
-                        >
-                          <RefreshCw size={15} className={isConnectingFirebaseGoogle ? 'animate-spin' : ''} />
-                          {isConnectingFirebaseGoogle ? 'Conectando...' : 'Conectar Google'}
-                        </button>
-                      ) : (
-                        onReloadFromFirebase && (
-                          <button
-                            type="button"
-                            onClick={onReloadFromFirebase}
-                            disabled={isSyncingToFirebase || isInitializing}
-                            className="w-full py-3.5 px-4 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white rounded-2xl font-black text-[10px] uppercase tracking-widest flex items-center justify-center gap-2 shadow-md transition-all active:scale-95 cursor-pointer"
-                          >
-                            <RefreshCw size={15} />
-                            Carregar do Firebase
-                          </button>
-                        )
-                      )}
-
-                      <button
-                        type="button"
-                        onClick={handleSyncAllToFirebase}
-                        disabled={isSyncingToFirebase || isInitializing}
-                        className="w-full py-3.5 px-4 bg-orange-600 hover:bg-orange-700 disabled:opacity-60 text-white rounded-2xl font-black text-[10px] uppercase tracking-widest flex items-center justify-center gap-2 shadow-md transition-all active:scale-95 cursor-pointer"
-                      >
-                        <RefreshCw size={15} className={isSyncingToFirebase ? 'animate-spin' : ''} />
-                        {isSyncingToFirebase
-                          ? (firebaseSyncProgressLabel ? `Enviando: ${firebaseSyncProgressLabel}...` : 'Enviando para o Firebase...')
-                          : 'Enviar Banco para o Firebase'}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={handleSyncLocalToCloud}
-                        disabled={isSyncingToFirebase || isInitializing}
-                        className="w-full py-3.5 px-4 bg-white hover:bg-slate-50 disabled:opacity-60 text-slate-700 border border-slate-200 rounded-2xl font-black text-[10px] uppercase tracking-widest flex items-center justify-center gap-2 transition-all active:scale-95 cursor-pointer"
-                      >
-                        <Upload size={15} />
-                        Sincronizar c/ Supabase
-                      </button>
                     </div>
                   </div>
+                  <button
+                    type="button"
+                    onClick={handleSyncLocalToCloud}
+                    disabled={isInitializing}
+                    className="w-full sm:w-auto py-3.5 px-5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white rounded-2xl font-black text-[10px] uppercase tracking-widest flex items-center justify-center gap-2 shadow-md transition-all active:scale-95 cursor-pointer shrink-0"
+                  >
+                    <Upload size={15} />
+                    Sincronizar c/ Supabase
+                  </button>
                 </div>
-              )}
+              </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4 border-t border-slate-100">
                 <button onClick={downloadBackup} className="group p-6 bg-emerald-50 text-emerald-700 rounded-[2rem] border border-emerald-100 flex flex-col items-center text-center gap-3 hover:bg-emerald-600 hover:text-white hover:shadow-xl transition-all">

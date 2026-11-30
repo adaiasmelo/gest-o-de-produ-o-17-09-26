@@ -38,13 +38,8 @@ import {
   subscribeSupabaseTableChanges,
   updateSupabaseTableCacheRow,
   removeSupabaseTableCacheRow,
-  isFirebaseFailoverActive
+  isSupabaseOfflineActive
 } from '../lib/supabase';
-import {
-  getFirebaseAuthState,
-  signInWithGoogleForFirebase,
-  hasFirestorePermissionError
-} from '../lib/firebase';
 import { MaintenanceIssue, MaintenancePriority, MaintenanceStatus, MaintenanceProgressEntry, SystemUser, Employee, ProductionEntry, RibbonCuttingEntry, Shift } from '../types';
 import { MaintenanceDowntimeAnalyticsView } from './MaintenanceDowntimeAnalyticsView';
 import jsPDF from 'jspdf';
@@ -531,27 +526,7 @@ export const MaintenanceTab: React.FC<MaintenanceTabProps> = ({
     return Array.from(setOfMachines).sort();
   }, [employees]);
 
-  const [firebaseAuthConnected, setFirebaseAuthConnected] = useState<boolean>(() => getFirebaseAuthState().signedIn);
-  const [isFailoverActive, setIsFailoverActive] = useState<boolean>(() => isFirebaseFailoverActive() || hasFirestorePermissionError());
-  const [isConnectingGoogle, setIsConnectingGoogle] = useState<boolean>(false);
-
-  const handleConnectGoogleMaintenance = async () => {
-    if (isConnectingGoogle) return;
-    setIsConnectingGoogle(true);
-    try {
-      const res = await signInWithGoogleForFirebase();
-      if (res.user) {
-        setFirebaseAuthConnected(true);
-        const data = await fetchMaintenanceIssuesFromSupabase(true);
-        setIssues(data);
-        setSelectedIssueIds((prev) => prev.filter((id) => data.some((d) => d.id === id)));
-      }
-    } finally {
-      setIsConnectingGoogle(false);
-    }
-  };
-
-  // Fetch issues real-time from Supabase / Firebase Firestore failover
+  // Fetch issues real-time from Supabase
   useEffect(() => {
     let mounted = true;
     const loadIssues = async (forceRefresh = false) => {
@@ -560,7 +535,6 @@ export const MaintenanceTab: React.FC<MaintenanceTabProps> = ({
         if (!mounted) return;
         setIssues(data);
         setSelectedIssueIds((prev) => prev.filter((id) => data.some((d) => d.id === id)));
-        setIsFailoverActive(isFirebaseFailoverActive() || hasFirestorePermissionError());
       } catch (error) {
         console.error('Erro ao carregar manutenção:', error);
       } finally {
@@ -570,23 +544,12 @@ export const MaintenanceTab: React.FC<MaintenanceTabProps> = ({
 
     loadIssues(false);
 
-    const handleFirebaseAuthChange = () => {
-      if (!mounted) return;
-      const st = getFirebaseAuthState();
-      setFirebaseAuthConnected(st.signedIn);
-      setIsFailoverActive(isFirebaseFailoverActive() || st.permissionDenied);
-      if (st.signedIn) {
-        loadIssues(true);
-      }
-    };
     const handleSupabaseStatusChange = () => {
       if (!mounted) return;
-      setIsFailoverActive(isFirebaseFailoverActive() || hasFirestorePermissionError());
-      if (!isFirebaseFailoverActive()) {
+      if (!isSupabaseOfflineActive()) {
         loadIssues(true);
       }
     };
-    window.addEventListener('firebase_auth_status_changed', handleFirebaseAuthChange);
     window.addEventListener('supabase_status_changed', handleSupabaseStatusChange);
 
     const unsubscribe = subscribeSupabaseTableChanges('maintenance_realtime', ['maintenance_requests'], (_tbl, payload) => {
@@ -634,7 +597,6 @@ export const MaintenanceTab: React.FC<MaintenanceTabProps> = ({
 
     return () => {
       mounted = false;
-      window.removeEventListener('firebase_auth_status_changed', handleFirebaseAuthChange);
       window.removeEventListener('supabase_status_changed', handleSupabaseStatusChange);
       if (unsubscribe) unsubscribe();
     };
@@ -2190,33 +2152,6 @@ export const MaintenanceTab: React.FC<MaintenanceTabProps> = ({
           </button>
         )}
       </div>
-
-      {isFailoverActive && !firebaseAuthConnected && (
-        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-xs">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0">
-              <Database size={20} />
-            </div>
-            <div>
-              <p className="text-xs font-black uppercase tracking-wider text-amber-950">
-                Conectar ao Firebase para Carregar Solicitações de Manutenção
-              </p>
-              <p className="text-[11px] font-semibold text-amber-900/80 mt-0.5">
-                O Supabase está temporariamente bloqueado. Conecte sua conta Google para carregar as solicitações de manutenção salvas no Firebase.
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={handleConnectGoogleMaintenance}
-            disabled={isConnectingGoogle}
-            className="px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-[11px] font-black uppercase tracking-wider flex items-center gap-2 shrink-0 shadow-sm transition-all active:scale-95 cursor-pointer"
-          >
-            <RefreshCw size={14} className={isConnectingGoogle ? 'animate-spin' : ''} />
-            {isConnectingGoogle ? 'Conectando...' : 'Conectar Google (Firebase)'}
-          </button>
-        </div>
-      )}
 
       {activeSubTab === 'analytics' ? (
         <MaintenanceDowntimeAnalyticsView

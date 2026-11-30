@@ -22,7 +22,7 @@ const InstallExperience: React.FC<InstallExperienceProps> = ({ onComplete }) => 
   const [currentInfo, setCurrentInfo] = useState(0);
 
   const installationTips = [
-    { title: "Configurando Banco de Dados Cloud", desc: "Estabelecendo conexão segura com o Firebase Firestore...", icon: Database },
+    { title: "Configurando Banco de Dados Cloud", desc: "Estabelecendo conexão segura com o Supabase...", icon: Database },
     { title: "Sincronizando Metas Globais", desc: "Carregando parâmetros de produtividade e KPIs...", icon: BarChart3 },
     { title: "Ativando Motor de IA", desc: "Preparando Gemini para análise de perdas e sugestões...", icon: Cpu },
     { title: "Otimizando Workspace", desc: "Ajustando interface para máxima performance industrial...", icon: Zap },
@@ -96,7 +96,7 @@ const InstallExperience: React.FC<InstallExperienceProps> = ({ onComplete }) => 
             </button>
 
             <div className="mt-12 flex justify-center gap-8 text-[10px] font-black text-slate-600 uppercase tracking-widest">
-              <span>Firebase Cloud</span>
+              <span>Supabase Cloud</span>
               <span className="w-1.5 h-1.5 bg-slate-800 rounded-full my-auto" />
               <span>Gemini AI Ready</span>
               <span className="w-1.5 h-1.5 bg-slate-800 rounded-full my-auto" />

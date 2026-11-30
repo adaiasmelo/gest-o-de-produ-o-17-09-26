@@ -763,7 +763,7 @@ export const ActiveUsersModal: React.FC<ActiveUsersModalProps> = ({
         <div className="p-3.5 sm:p-4 bg-slate-50 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
           <span className="text-[11px] font-bold text-slate-400 uppercase text-center sm:text-left">
             {activeTab === 'online' 
-              ? 'Identificação contínua da tela e ação de cada usuário via Firestore' 
+              ? 'Identificação contínua da tela e ação de cada usuário via Supabase' 
               : activeTab === 'activities'
               ? `Histórico persistente: ${filteredActivityLogs.length} telas/ações registradas`
               : `Histórico de sessões: ${filteredAccessLogs.length} logins/logouts registrados`}
