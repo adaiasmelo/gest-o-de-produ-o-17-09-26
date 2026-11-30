@@ -182,13 +182,16 @@ import {
   mapSupabaseRowToProductionEntry,
   fetchAllFromSupabase,
   fetchAllRibbonFromSupabase,
+  fetchAllRibbonWithStatusFromSupabase,
   fetchTableSmartCachedFromSupabase,
   updateSupabaseTableCacheRow,
   removeSupabaseTableCacheRow,
   saveProductionEntryToSupabase, 
+  saveProductionEntriesBatchToSupabase,
   deleteProductionEntryFromSupabase,
   deleteProductionEntriesFromSupabase,
   fetchAllProductionFromSupabase, 
+  fetchAllProductionWithStatusFromSupabase,
   checkSupabaseConnection,
   isSupabaseConfigured,
   saveCollaboratorToSupabase,
@@ -2602,9 +2605,11 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
   }, [handleFlushOfflineOutbox]);
 
   const syncProductionBetweenDevices = useCallback(async (showToast = false) => {
-    if (!showToast) {
+    const POST_OUTAGE_RECONCILE_KEY = 'sb_reconcile_local_to_supabase_v3';
+    const needsReconcile = typeof window !== 'undefined' && localStorage.getItem(POST_OUTAGE_RECONCILE_KEY) !== '1';
+    if (!showToast && !needsReconcile) {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      if (Date.now() - lastAutoSyncMsRef.current < 900000) return; // Cooldown de 15 minutos entre syncs automáticos
+      if (Date.now() - lastAutoSyncMsRef.current < 120000) return; // Cooldown de 2 minutos (consulta delta ultraleve)
     }
     lastAutoSyncMsRef.current = Date.now();
     setIsCrossDeviceSyncing(true);
@@ -2648,7 +2653,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
         }
       }
 
-      // 3. Sincronização incremental (delta por updated_at) com Supabase para economizar saída de dados
+      // 3. Sincronização bi-direcional com Supabase (Extrusão + Corte de Fita)
       if (isSupabaseConfigured()) {
         try {
           // Reenvia pendências offline primeiro para nunca perder lançamentos locais
@@ -2660,14 +2665,21 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
             }
           }
 
-          const hasValidCache = localEntries.length > 0 && localCache.lastSyncTime && !isNaN(Date.parse(localCache.lastSyncTime));
-          const sinceIso = hasValidCache && !showToast
+          const hasValidProdCache = !needsReconcile && localEntries.length > 0 && localCache.lastSyncTime && !isNaN(Date.parse(localCache.lastSyncTime));
+          const prodSinceIso = hasValidProdCache && !showToast
             ? new Date(Date.parse(localCache.lastSyncTime!) - 120000).toISOString()
             : null;
 
-          const [supabaseRows, remoteDeleted] = await Promise.all([
-            fetchAllProductionFromSupabase(sinceIso ? { sinceUpdatedAt: sinceIso } : undefined),
-            showToast || !hasValidCache ? fetchDeletedProductionIdsFromSupabase() : Promise.resolve<string[]>([])
+          const ribbonCache = loadRibbonCache();
+          const hasValidRibbonCache = !needsReconcile && ribbonCache.entries.length > 0 && ribbonCache.lastSyncTime && !isNaN(Date.parse(ribbonCache.lastSyncTime));
+          const ribbonSinceIso = hasValidRibbonCache && !showToast
+            ? new Date(Date.parse(ribbonCache.lastSyncTime!) - 120000).toISOString()
+            : null;
+
+          const [prodRes, remoteDeleted, ribbonRes] = await Promise.all([
+            fetchAllProductionWithStatusFromSupabase(prodSinceIso ? { sinceUpdatedAt: prodSinceIso } : undefined),
+            showToast || !hasValidProdCache ? fetchDeletedProductionIdsFromSupabase() : Promise.resolve<string[]>([]),
+            fetchAllRibbonWithStatusFromSupabase(ribbonSinceIso ? { sinceUpdatedAt: ribbonSinceIso } : undefined)
           ]);
 
           if (remoteDeleted.length > 0) {
@@ -2677,8 +2689,39 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
           const syncTs = new Date().toISOString();
           const currentDeleted = new Set(getLocalDeletedProductionIds());
 
-          if (supabaseRows && supabaseRows.length > 0) {
-            const cleanSupabaseRows = supabaseRows
+          let prodReconciledOk = prodRes.ok;
+          if (prodRes.ok && (needsReconcile || showToast) && !prodSinceIso) {
+            const supProdMap = new Map<string, any>();
+            prodRes.entries.forEach((e: any) => {
+              if (e && e.id) supProdMap.set(String(e.id), e);
+            });
+            const missingOrNewerProd = localEntries
+              .filter((e: any) => {
+                if (!e || !e.id || currentDeleted.has(e.id)) return false;
+                const supRow = supProdMap.get(String(e.id));
+                if (!supRow) {
+                  return String(e.date || '') >= '2026-11-01' || String(e.updatedAt || '') >= '2026-11-01';
+                }
+                const localTs = e.updatedAt ? Date.parse(e.updatedAt) : NaN;
+                const supTs = supRow.updatedAt ? Date.parse(supRow.updatedAt) : NaN;
+                return !isNaN(localTs) && !isNaN(supTs) && localTs > supTs + 2000;
+              })
+              .map((e: any) => ({
+                ...e,
+                shift: sanitizeShift(e.shift, e.machine),
+                operator: upgradeName(e.operator)
+              }));
+            if (missingOrNewerProd.length > 0) {
+              const pushed = await saveProductionEntriesBatchToSupabase(missingOrNewerProd);
+              prodReconciledOk = prodReconciledOk && pushed;
+              if (pushed) {
+                addNotification(`${missingOrNewerProd.length} lançamento(s) de extrusão local sincronizado(s) com o Supabase.`);
+              }
+            }
+          }
+
+          if (prodRes.entries && prodRes.entries.length > 0) {
+            const cleanSupabaseRows = prodRes.entries
               .filter((e: any) => e && e.id && !currentDeleted.has(e.id))
               .map((e: any) => ({
                 ...e,
@@ -2688,15 +2731,59 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
             setProductionData(prev => {
               const cleanPrev = prev.filter(e => !currentDeleted.has(e.id));
               const merged = deduplicateProductionEntries([...cleanSupabaseRows, ...cleanPrev]);
-              saveProductionCache(merged, syncTs);
+              saveProductionCache(merged, prodRes.ok ? syncTs : (localCache.lastSyncTime || ''));
               return merged;
             });
           } else if (localEntries.length > 0) {
             setProductionData(prev => {
               const cleanPrev = prev.filter(e => !currentDeleted.has(e.id));
-              saveProductionCache(cleanPrev, syncTs);
+              saveProductionCache(cleanPrev, prodRes.ok ? syncTs : (localCache.lastSyncTime || ''));
               return cleanPrev;
             });
+          }
+
+          let ribbonReconciledOk = ribbonRes.ok;
+          if (ribbonRes.ok && (needsReconcile || showToast) && !ribbonSinceIso) {
+            const supRibbonMap = new Map<string, any>();
+            ribbonRes.entries.forEach((r: any) => {
+              if (r && r.id) supRibbonMap.set(String(r.id), r);
+            });
+            const missingOrNewerRibbon = ribbonCache.entries.filter((r: any) => {
+              if (!r || !r.id) return false;
+              const supRow = supRibbonMap.get(String(r.id));
+              if (!supRow) {
+                return String(r.date || '') >= '2026-11-01' || String(r.updatedAt || '') >= '2026-11-01';
+              }
+              const localTs = r.updatedAt ? Date.parse(r.updatedAt) : NaN;
+              const supTs = supRow.updatedAt ? Date.parse(supRow.updatedAt) : NaN;
+              return !isNaN(localTs) && !isNaN(supTs) && localTs > supTs + 2000;
+            });
+            if (missingOrNewerRibbon.length > 0) {
+              const pushed = await saveRibbonEntriesBatchToSupabase(missingOrNewerRibbon);
+              ribbonReconciledOk = ribbonReconciledOk && pushed;
+              if (pushed) {
+                addNotification(`${missingOrNewerRibbon.length} lançamento(s) do Corte de Fita local sincronizado(s) com o Supabase.`);
+              }
+            }
+          }
+
+          if (ribbonRes.entries.length > 0 || ribbonCache.entries.length > 0) {
+            const rMap = new Map<string, RibbonCuttingEntry>();
+            ribbonCache.entries.forEach((item: RibbonCuttingEntry) => {
+              if (item && item.id) rMap.set(item.id, item);
+            });
+            ribbonRes.entries.forEach((item: RibbonCuttingEntry) => {
+              if (item && item.id) rMap.set(item.id, item);
+            });
+            const sortedRibbon = Array.from(rMap.values()).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+            if (sortedRibbon.length > 0 || ribbonRes.ok) {
+              setRibbonEntries(sortedRibbon);
+              saveRibbonCache(sortedRibbon, ribbonRes.ok ? syncTs : (ribbonCache.lastSyncTime || ''));
+            }
+          }
+
+          if (needsReconcile && prodReconciledOk && ribbonReconciledOk && !isSupabaseOfflineActive()) {
+            try { localStorage.setItem(POST_OUTAGE_RECONCILE_KEY, '1'); } catch {}
           }
         } catch (supErr) {
           console.warn('Erro sync Supabase no ciclo automático:', supErr);
@@ -2852,9 +2939,10 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       }
     };
 
-    const needsPostOutageResync = typeof window !== 'undefined' && localStorage.getItem('sb_post_outage_full_resync_v1') !== '1';
+    const POST_OUTAGE_RECONCILE_KEY = 'sb_reconcile_local_to_supabase_v3';
+    const needsPostOutageResync = typeof window !== 'undefined' && localStorage.getItem(POST_OUTAGE_RECONCILE_KEY) !== '1';
 
-    const loadProductionAndDeleted = async () => {
+    const loadProductionAndDeleted = async (): Promise<boolean> => {
       lastAutoSyncMsRef.current = Date.now();
       try {
         const cached = loadProductionCache();
@@ -2863,11 +2951,14 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
           ? new Date(Date.parse(cached.lastSyncTime!) - 120000).toISOString()
           : null;
 
-        const [supEntries, remoteDeleted] = await Promise.all([
-          fetchAllProductionFromSupabase(sinceIso ? { sinceUpdatedAt: sinceIso } : undefined),
+        const [prodRes, remoteDeleted] = await Promise.all([
+          fetchAllProductionWithStatusFromSupabase(sinceIso ? { sinceUpdatedAt: sinceIso } : undefined),
           fetchDeletedProductionIdsFromSupabase()
         ]);
-        if (isDisposed) return;
+        if (isDisposed) return false;
+
+        const supEntries = prodRes.entries;
+        let reconcileOk = prodRes.ok;
 
         // Durante modo offline ou cache vazio, mescla também a base do servidor local (/api/sync/production)
         let serverEntries: any[] = [];
@@ -2885,12 +2976,44 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
             }
           } catch {}
         }
-        if (isDisposed) return;
+        if (isDisposed) return false;
 
         if (remoteDeleted.length > 0) {
           recordLocalDeletedProductionIds(remoteDeleted);
         }
         const delSet = new Set(getLocalDeletedProductionIds());
+
+        // Reconciliação automática pós-bloqueio: se houver lançamentos salvos no cache local
+        // que ainda não subiram ao Supabase (ou foram atualizados localmente), envia em lote agora.
+        if (prodRes.ok && needsPostOutageResync && !sinceIso && cached.entries.length > 0) {
+          const supById = new Map<string, any>();
+          supEntries.forEach((e: any) => {
+            if (e && e.id) supById.set(String(e.id), e);
+          });
+          const localMissingOrNewer = cached.entries
+            .filter((e: any) => {
+              if (!e || !e.id || delSet.has(e.id)) return false;
+              const supRow = supById.get(String(e.id));
+              if (!supRow) {
+                return String(e.date || '') >= '2026-11-01' || String(e.updatedAt || '') >= '2026-11-01';
+              }
+              const localTs = e.updatedAt ? Date.parse(e.updatedAt) : NaN;
+              const supTs = supRow.updatedAt ? Date.parse(supRow.updatedAt) : NaN;
+              return !isNaN(localTs) && !isNaN(supTs) && localTs > supTs + 2000;
+            })
+            .map((e: any) => ({
+              ...e,
+              shift: sanitizeShift(e.shift, e.machine),
+              operator: upgradeName(e.operator)
+            }));
+          if (localMissingOrNewer.length > 0) {
+            const uploadedOk = await saveProductionEntriesBatchToSupabase(localMissingOrNewer);
+            reconcileOk = reconcileOk && uploadedOk;
+            if (uploadedOk && !isDisposed) {
+              addNotification(`${localMissingOrNewer.length} lançamento(s) de extrusão recuperado(s) e sincronizado(s) com o Supabase.`);
+            }
+          }
+        }
 
         const sanitizedDelta = [...supEntries, ...serverEntries]
           .filter((e: any) => e && e.id && !delSet.has(e.id))
@@ -2909,15 +3032,15 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
         if (updatedEntries.length > 0) {
           saveProductionCache(
             updatedEntries,
-            isSupabaseOfflineActive() ? (cached.lastSyncTime || '') : syncTimestamp
+            !prodRes.ok || isSupabaseOfflineActive() ? (cached.lastSyncTime || '') : syncTimestamp
           );
           setProductionData(updatedEntries);
           setProductionSyncStatus({
-            lastSyncTime: isSupabaseOfflineActive() ? (cached.lastSyncTime || syncTimestamp) : syncTimestamp,
-            isLoadedFromCache: isSupabaseOfflineActive(),
+            lastSyncTime: !prodRes.ok || isSupabaseOfflineActive() ? (cached.lastSyncTime || syncTimestamp) : syncTimestamp,
+            isLoadedFromCache: !prodRes.ok || isSupabaseOfflineActive(),
             isSyncing: false
           });
-          if (!hasValidCache || sanitizedDelta.length > 0) {
+          if (!hasValidCache || sanitizedDelta.length > 0 || needsPostOutageResync) {
             fetch('/api/sync/production', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -2931,6 +3054,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
             isSyncing: false
           }));
         }
+        return reconcileOk;
       } catch (err) {
         console.warn('Erro ao carregar produção do Supabase, usando servidor/cache:', err);
         setProductionSyncStatus(prev => ({ ...prev, isSyncing: false }));
@@ -2946,6 +3070,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
             }
           })
           .catch(() => {});
+        return false;
       }
     };
 
@@ -3132,15 +3257,43 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       }
     };
 
-    const loadRibbonEntries = async () => {
+    const loadRibbonEntries = async (): Promise<boolean> => {
       const cached = loadRibbonCache();
       const hasValidCache = !needsPostOutageResync && cached.entries.length > 0 && cached.lastSyncTime && !isNaN(Date.parse(cached.lastSyncTime));
       const sinceIso = hasValidCache
         ? new Date(Date.parse(cached.lastSyncTime!) - 120000).toISOString()
         : null;
 
-      const deltaEntries = await fetchAllRibbonFromSupabase(sinceIso ? { sinceUpdatedAt: sinceIso } : undefined);
-      if (isDisposed) return;
+      const ribbonRes = await fetchAllRibbonWithStatusFromSupabase(sinceIso ? { sinceUpdatedAt: sinceIso } : undefined);
+      if (isDisposed) return false;
+
+      const deltaEntries = ribbonRes.entries;
+      let reconcileOk = ribbonRes.ok;
+
+      // Reconciliação automática pós-bloqueio para Corte de Fita: envia ao Supabase registros locais do período ainda ausentes
+      if (ribbonRes.ok && needsPostOutageResync && !sinceIso && cached.entries.length > 0) {
+        const supRibbonMap = new Map<string, any>();
+        deltaEntries.forEach((r: any) => {
+          if (r && r.id) supRibbonMap.set(String(r.id), r);
+        });
+        const localMissingOrNewerRibbon = cached.entries.filter((r: any) => {
+          if (!r || !r.id) return false;
+          const supRow = supRibbonMap.get(String(r.id));
+          if (!supRow) {
+            return String(r.date || '') >= '2026-11-01' || String(r.updatedAt || '') >= '2026-11-01';
+          }
+          const localTs = r.updatedAt ? Date.parse(r.updatedAt) : NaN;
+          const supTs = supRow.updatedAt ? Date.parse(supRow.updatedAt) : NaN;
+          return !isNaN(localTs) && !isNaN(supTs) && localTs > supTs + 2000;
+        });
+        if (localMissingOrNewerRibbon.length > 0) {
+          const uploadedOk = await saveRibbonEntriesBatchToSupabase(localMissingOrNewerRibbon);
+          reconcileOk = reconcileOk && uploadedOk;
+          if (uploadedOk && !isDisposed) {
+            addNotification(`${localMissingOrNewerRibbon.length} lançamento(s) do Corte de Fita recuperado(s) e sincronizado(s) com o Supabase.`);
+          }
+        }
+      }
 
       const syncTs = new Date().toISOString();
       const map = new Map<string, RibbonCuttingEntry>();
@@ -3153,10 +3306,11 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
         if (item && item.id) map.set(item.id, item);
       });
       const sorted = Array.from(map.values()).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-      if (sorted.length > 0 || !isSupabaseOfflineActive()) {
+      if (sorted.length > 0 || (ribbonRes.ok && !isSupabaseOfflineActive())) {
         setRibbonEntries(sorted);
-        saveRibbonCache(sorted, isSupabaseOfflineActive() ? (cached.lastSyncTime || '') : syncTs);
+        saveRibbonCache(sorted, !ribbonRes.ok || isSupabaseOfflineActive() ? (cached.lastSyncTime || '') : syncTs);
       }
+      return reconcileOk;
     };
 
     const loadVacations = async () => {
@@ -3241,13 +3395,16 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       }
       if (isDisposed) return;
 
+      const prodTask = loadProductionAndDeleted();
+      const ribbonTask = loadRibbonEntries();
+
       const initialLoadTasks: Promise<any>[] = [
         loadGlobalSettings(),
-        loadProductionAndDeleted(),
+        prodTask,
         loadEmployees(),
         loadCollaborators(),
         loadShifts(),
-        loadRibbonEntries(),
+        ribbonTask,
         loadCompanyNotices(),
         loadOperatorPenalties()
       ];
@@ -3267,9 +3424,13 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       }
 
       await Promise.allSettled(initialLoadTasks);
+      const [prodOk, ribbonOk] = await Promise.all([
+        prodTask.catch(() => false),
+        ribbonTask.catch(() => false)
+      ]);
       if (!isDisposed) {
-        if (!isSupabaseOfflineActive()) {
-          try { localStorage.setItem('sb_post_outage_full_resync_v1', '1'); } catch {}
+        if (prodOk && ribbonOk && !isSupabaseOfflineActive()) {
+          try { localStorage.setItem(POST_OUTAGE_RECONCILE_KEY, '1'); } catch {}
         }
         setSettingsLoaded(true);
         setIsInitializing(false);

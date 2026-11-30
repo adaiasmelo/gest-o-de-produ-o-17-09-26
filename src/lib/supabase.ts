@@ -437,6 +437,39 @@ export async function saveProductionEntryToSupabase(entry: any): Promise<boolean
   }
 }
 
+export async function saveProductionEntriesBatchToSupabase(entries: any[]): Promise<boolean> {
+  if (!entries || entries.length === 0) return true;
+  const rows = entries.map(mapProductionEntryToSupabaseRow);
+  const client = getSupabaseClient();
+  if (!client) {
+    rows.forEach((row) => enqueueOfflineOutboxOp({ table: 'production_entries', action: 'upsert', row }));
+    return false;
+  }
+
+  let allOk = true;
+  try {
+    for (let i = 0; i < rows.length; i += 100) {
+      const chunk = rows.slice(i, i + 100);
+      const { error } = await client.from('production_entries').upsert(chunk, { onConflict: 'id' });
+      if (error) {
+        allOk = false;
+        if (isSupabaseBlockedError(error)) markSupabaseUnavailable(error.message);
+        console.warn('[Supabase] Erro ao salvar produção em lote:', error);
+        chunk.forEach((row) => enqueueOfflineOutboxOp({ table: 'production_entries', action: 'upsert', row }));
+      } else {
+        chunk.forEach((row) => removeOfflineOutboxOp('production_entries', String(row.id)));
+      }
+    }
+    if (allOk) markSupabaseAvailable();
+    return allOk;
+  } catch (err: any) {
+    if (isSupabaseBlockedError(err)) markSupabaseUnavailable(err?.message);
+    console.warn('[Supabase] Exceção ao salvar produção em lote:', err?.message);
+    rows.forEach((row) => enqueueOfflineOutboxOp({ table: 'production_entries', action: 'upsert', row }));
+    return false;
+  }
+}
+
 export async function deleteProductionEntryFromSupabase(id: string): Promise<boolean> {
   return deleteProductionEntriesFromSupabase([id]);
 }
@@ -474,12 +507,12 @@ export async function deleteProductionEntriesFromSupabase(ids: string[]): Promis
   }
 }
 
-export async function fetchAllProductionFromSupabase(options?: {
+export async function fetchAllProductionWithStatusFromSupabase(options?: {
   sinceUpdatedAt?: string | null;
   recentDays?: number | null;
-}): Promise<any[]> {
+}): Promise<{ ok: boolean; entries: any[] }> {
   const client = getSupabaseClient();
-  if (!client) return [];
+  if (!client) return { ok: false, entries: [] };
 
   try {
     const pageSize = 1000;
@@ -531,19 +564,30 @@ export async function fetchAllProductionFromSupabase(options?: {
     }
 
     if (!hadError) markSupabaseAvailable();
-    return allRows.map(mapSupabaseRowToProductionEntry).filter(Boolean);
+    return {
+      ok: !hadError,
+      entries: allRows.map(mapSupabaseRowToProductionEntry).filter(Boolean)
+    };
   } catch (err: any) {
     if (isSupabaseBlockedError(err)) markSupabaseUnavailable(err?.message);
     console.warn('Exceção ao buscar do Supabase com paginação:', err);
-    return [];
+    return { ok: false, entries: [] };
   }
 }
 
-export async function fetchAllRibbonFromSupabase(options?: {
+export async function fetchAllProductionFromSupabase(options?: {
   sinceUpdatedAt?: string | null;
+  recentDays?: number | null;
 }): Promise<any[]> {
+  const res = await fetchAllProductionWithStatusFromSupabase(options);
+  return res.entries;
+}
+
+export async function fetchAllRibbonWithStatusFromSupabase(options?: {
+  sinceUpdatedAt?: string | null;
+}): Promise<{ ok: boolean; entries: any[] }> {
   const client = getSupabaseClient();
-  if (!client) return [];
+  if (!client) return { ok: false, entries: [] };
 
   try {
     const pageSize = 1000;
@@ -585,12 +629,22 @@ export async function fetchAllRibbonFromSupabase(options?: {
     }
 
     if (!hadError) markSupabaseAvailable();
-    return allRows.map((row: any) => ({ ...mapRawRow(row), id: row.id })).filter(Boolean);
+    return {
+      ok: !hadError,
+      entries: allRows.map((row: any) => ({ ...mapRawRow(row), id: row.id })).filter(Boolean)
+    };
   } catch (err: any) {
     if (isSupabaseBlockedError(err)) markSupabaseUnavailable(err?.message);
     console.warn('Exceção ao buscar corte de fita do Supabase:', err);
-    return [];
+    return { ok: false, entries: [] };
   }
+}
+
+export async function fetchAllRibbonFromSupabase(options?: {
+  sinceUpdatedAt?: string | null;
+}): Promise<any[]> {
+  const res = await fetchAllRibbonWithStatusFromSupabase(options);
+  return res.entries;
 }
 
 // =========================================================================

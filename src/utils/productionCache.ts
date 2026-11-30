@@ -412,28 +412,20 @@ export function loadRibbonCache(): {
   return { entries: [], lastSyncTime: null, isLoadedFromCache: false };
 }
 
-let saveRibbonTimeout: ReturnType<typeof setTimeout> | null = null;
-
 export function saveRibbonCache(entries: RibbonCuttingEntry[], lastSyncTime?: string): void {
   if (typeof window === 'undefined' || !window.localStorage) return;
 
-  if (saveRibbonTimeout) {
-    clearTimeout(saveRibbonTimeout);
-  }
-
-  saveRibbonTimeout = setTimeout(() => {
-    try {
-      const syncTime = lastSyncTime || new Date().toISOString();
-      const envelope: CachedRibbonEnvelope = {
-        version: 2,
-        lastSyncTime: syncTime,
-        savedAt: Date.now(),
-        entries
-      };
-      localStorage.setItem(RIBBON_CACHE_KEY, JSON.stringify(envelope));
-      localStorage.setItem(RIBBON_LAST_SYNC_KEY, syncTime);
-    } catch (_) {}
-  }, 150);
+  try {
+    const syncTime = lastSyncTime || new Date().toISOString();
+    const envelope: CachedRibbonEnvelope = {
+      version: 2,
+      lastSyncTime: syncTime,
+      savedAt: Date.now(),
+      entries
+    };
+    localStorage.setItem(RIBBON_CACHE_KEY, JSON.stringify(envelope));
+    localStorage.setItem(RIBBON_LAST_SYNC_KEY, syncTime);
+  } catch (_) {}
 }
 
 export function mergeRibbonDocChanges(
