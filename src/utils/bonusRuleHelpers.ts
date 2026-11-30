@@ -528,6 +528,11 @@ export const evaluateTapeProductivityAndLosses = (entry: {
   producedM2?: number;
   m2Tipo1?: number;
   m2Tipo2?: number;
+  rollsTipo1?: number;
+  rollsTipo2?: number;
+  rollWidth?: number;
+  rollLength?: number;
+  rejectedM2?: number;
   wasteWeight?: number;
   jumboType?: string;
   machine?: string;
@@ -535,20 +540,41 @@ export const evaluateTapeProductivityAndLosses = (entry: {
   const recalc = recalculateNov2026RibbonTargets(entry);
   const target = recalc.targetDailyM2;
 
-  const produced = Number(entry.producedM2) || 0;
-  const lossTipo1 = Number(entry.m2Tipo1) || 0;
-  const lossTipo2 = Number(entry.m2Tipo2) || 0;
-  const lossWasteKg = Number(entry.wasteWeight) || 0;
-  const lossWasteM2 = calculateTapeLostM2(lossWasteKg, entry.jumboType);
+  const items = Array.isArray(entry.jumboItems) ? entry.jumboItems : [];
+  const calcRollsM2 = (rolls: number, widthMm: number, lengthM: number) =>
+    rolls > 0 && widthMm > 0 && lengthM > 0 ? (widthMm / 1000) * lengthM * rolls : 0;
+
+  const directProduced = Number(entry.producedM2) || 0;
+  const produced = directProduced > 0
+    ? directProduced
+    : items.reduce((s, it) => s + (Number(it?.producedM2) || 0), 0);
+
+  let lossTipo1 = Number(entry.m2Tipo1) || calcRollsM2(Number(entry.rollsTipo1 || 0), Number(entry.rollWidth || 0), Number(entry.rollLength || 0));
+  let lossTipo2 = Number(entry.m2Tipo2) || calcRollsM2(Number(entry.rollsTipo2 || 0), Number(entry.rollWidth || 0), Number(entry.rollLength || 0));
+  if (lossTipo1 + lossTipo2 === 0 && items.length > 0) {
+    items.forEach((it: any) => {
+      const w = Number(it?.rollWidth ?? entry.rollWidth ?? 0);
+      const l = Number(it?.rollLength ?? entry.rollLength ?? 0);
+      lossTipo1 += Number(it?.m2Tipo1 || 0) || calcRollsM2(Number(it?.rollsTipo1 || 0), w, l);
+      lossTipo2 += Number(it?.m2Tipo2 || 0) || calcRollsM2(Number(it?.rollsTipo2 || 0), w, l);
+    });
+  }
+
+  const directWasteKg = Number(entry.wasteWeight) || 0;
+  const lossWasteKg = directWasteKg > 0
+    ? directWasteKg
+    : items.reduce((s, it) => s + (Number(it?.wasteWeight) || 0), 0);
+
+  const lossWasteM2 = calculateTapeLostM2(lossWasteKg, entry.jumboType || items[0]?.jumboType);
   const totalLoss = lossTipo1 + lossTipo2 + lossWasteM2;
   const netProduced = Math.max(0, produced - totalLoss);
 
-  const isTargetMet = produced >= target;
-  const attainmentPercent = target > 0 ? (produced / target) * 100 : 0;
+  const isTargetMet = target <= 0 || produced >= target;
+  const attainmentPercent = target > 0 ? (produced / target) * 100 : (produced > 0 ? 100 : 0);
   const lossPercentOfTarget = target > 0 ? (totalLoss / target) * 100 : 0;
 
   let statusBadge = isTargetMet ? `BATEU ✅ (${attainmentPercent.toFixed(0)}%)` : `NÃO BATEU ❌ (${attainmentPercent.toFixed(0)}%)`;
-  if (totalLoss > (target * 0.05)) { // se perdas > 5% da meta
+  if (target > 0 && totalLoss > (target * 0.05)) { // se perdas > 5% da meta
     statusBadge += ' [PERDA ELEVADA ⚠️]';
   }
 
@@ -574,3 +600,219 @@ export const evaluateTapeProductivityAndLosses = (entry: {
     summaryText
   };
 };
+
+export interface DailyGoalAuditItem {
+  id: string;
+  date: string;
+  machine: string;
+  shift: string;
+  sector: 'Extrusão' | 'Reciclagem' | 'Corte de Fita';
+  unit: 'Kg' | 'm²';
+  speedLabel: string;
+  toleranceLabel: string;
+  nominalTarget: number;
+  adjustedTarget: number;
+  produced: number;
+  deficit: number;
+  surplus: number;
+  attainmentPercent: number;
+  isGoalMet: boolean;
+  hasCleaningOver30: boolean;
+  isLossWithinTolerance: boolean;
+  evaluatedLoss: number;
+  lossLabel: string;
+  stopsSummary: string;
+  effectiveHoursLabel: string;
+  statusBadge: string;
+}
+
+const formatAuditWeight = (kg: number): string => {
+  const num = Number(kg) || 0;
+  if (Math.abs(num) >= 1000) {
+    return `${(num / 1000).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 3 })} T`;
+  }
+  return `${Math.round(num).toLocaleString('pt-BR')} Kg`;
+};
+
+const formatAuditM2 = (m2: number): string => {
+  return `${Math.round(Number(m2) || 0).toLocaleString('pt-BR')} m²`;
+};
+
+/**
+ * Avalia um lançamento diário (Extrusão Cast, Reciclagem Erema ou Corte de Fita)
+ * retornando meta proporcional ajustada, produção, déficit (o que faltou) e status.
+ */
+export const evaluateEmployeeDailyGoalEntry = (entry: any): DailyGoalAuditItem => {
+  const machStr = String(entry?.machine || '').toLowerCase();
+  const isFita = Boolean(entry?.isTapeSector)
+    || machStr.includes('ghez')
+    || machStr.includes('linte')
+    || machStr.includes('wutec')
+    || machStr.includes('wultec')
+    || machStr.includes('fita')
+    || machStr.includes('rebobinad');
+  const isErema = !isFita && machStr.includes('erema');
+
+  const entryDate = String(entry?.date || '');
+  const isFromNov2026 = !entryDate || entryDate >= BONUS_RULES_EFFECTIVE_DATE;
+
+  const procStops = parseStopsFromField(entry?.processoMotivo, Number(entry?.processoMin) || 0);
+  const outStops = parseStopsFromField(entry?.outrosMotivo, Number(entry?.outrosMin) || 0);
+  const manStops = parseStopsFromField(entry?.manutencaoMotivo, Number(entry?.manutencaoMin) || 0);
+  const allStops = [...procStops, ...outStops, ...manStops];
+
+  if (isFita) {
+    const tapeEval = evaluateTapeProductivityAndLosses(entry);
+    const deficit = Math.max(0, tapeEval.targetDailyM2 - tapeEval.producedM2);
+    const surplus = Math.max(0, tapeEval.producedM2 - tapeEval.targetDailyM2);
+    const stopsSummary = tapeEval.totalStopsMin > 0 ? `Paradas: ${tapeEval.totalStopsMin}m (Abat.)` : '0 min';
+
+    return {
+      id: String(entry?.id || `${entryDate}_${entry?.machine || 'Fita'}`),
+      date: entryDate,
+      machine: String(entry?.machine || 'Corte de Fita'),
+      shift: String(entry?.shift || 'Comercial'),
+      sector: 'Corte de Fita',
+      unit: 'm²',
+      speedLabel: `${tapeEval.nominalBaseTargetM2.toLocaleString('pt-BR')} m²/dia`,
+      toleranceLabel: `Perdas: ${formatAuditM2(tapeEval.totalLossM2)} (T1+T2+Lixo)`,
+      nominalTarget: tapeEval.nominalBaseTargetM2,
+      adjustedTarget: tapeEval.targetDailyM2,
+      produced: tapeEval.producedM2,
+      deficit,
+      surplus,
+      attainmentPercent: tapeEval.attainmentPercent,
+      isGoalMet: tapeEval.isTargetMet,
+      hasCleaningOver30: false,
+      isLossWithinTolerance: true,
+      evaluatedLoss: tapeEval.totalLossM2,
+      lossLabel: `${tapeEval.totalLossM2.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} m²`,
+      stopsSummary,
+      effectiveHoursLabel: `${tapeEval.netWorkingHours.toFixed(1)}h / 8,8h`,
+      statusBadge: tapeEval.isTargetMet
+        ? `META BATIDA ✅ (${tapeEval.attainmentPercent.toFixed(0)}%)`
+        : `NÃO BATEU ❌ (Falta ${formatAuditM2(deficit)})`,
+    };
+  }
+
+  // Extrusão / Erema losses
+  const dayProd = Number(entry?.grossWeight) || Number(entry?.netWeight) || 0;
+  const rawEcoA = Number(entry?.ecoA) || 0;
+  const ecoAPct = dayProd > 0 ? (rawEcoA / dayProd) * 100 : 0;
+  const evaluatedEcoA = isFromNov2026
+    ? (ecoAPct <= 8.0 ? 0 : Math.max(0, rawEcoA - (dayProd * 0.08)))
+    : rawEcoA;
+
+  const discountEcoBP = entry?.ecoBPDiscountKg !== undefined
+    ? Number(entry.ecoBPDiscountKg)
+    : (Array.isArray(entry?.ecoBItems) && entry.ecoBItems.length > 0
+        ? entry.ecoBItems.filter((i: any) => i.type === 'producao' && i.countForBonusDiscount).reduce((s: number, i: any) => s + (Number(i.weightKg) || 0), 0)
+        : Number(entry?.ecoBP) || 0);
+  const evaluatedLosses = evaluatedEcoA + discountEcoBP + (Number(entry?.borraTotal) || 0);
+  const ecoBM = Number(entry?.ecoBM) || 0;
+
+  if (isErema) {
+    const eremaEval = evaluateEremaProductivityAndStops(entry);
+    const deficit = Math.max(0, eremaEval.effectiveGoalKg - eremaEval.netWeightKg);
+    const surplus = Math.max(0, eremaEval.netWeightKg - eremaEval.effectiveGoalKg);
+    const eStops = eremaEval.deductibleStopsMin > 0 ? eremaEval.deductibleStopsMin : eremaEval.totalStopsMin;
+
+    return {
+      id: String(entry?.id || `${entryDate}_Erema`),
+      date: entryDate,
+      machine: String(entry?.machine || 'Erema 1'),
+      shift: String(entry?.shift || '—'),
+      sector: 'Reciclagem',
+      unit: 'Kg',
+      speedLabel: `${Math.round(eremaEval.baseGoalKg / 12)} kg/h`,
+      toleranceLabel: 'Isento (Meta Ajustada)',
+      nominalTarget: eremaEval.baseGoalKg,
+      adjustedTarget: eremaEval.effectiveGoalKg,
+      produced: eremaEval.netWeightKg,
+      deficit,
+      surplus,
+      attainmentPercent: eremaEval.attainmentPercent,
+      isGoalMet: eremaEval.isGoalMet,
+      hasCleaningOver30: false,
+      isLossWithinTolerance: true,
+      evaluatedLoss: evaluatedLosses,
+      lossLabel: formatAuditWeight(evaluatedLosses) + (ecoBM > 0 ? ` (+${formatAuditWeight(ecoBM)} EcoBM Isento)` : ''),
+      stopsSummary: eStops > 0 ? `Paradas: ${eStops}m (Abat.)` : '0 min',
+      effectiveHoursLabel: `${eremaEval.effectiveOperatingHours.toFixed(1)}h / 12h`,
+      statusBadge: eremaEval.isGoalMet
+        ? `META BATIDA ✅ (${eremaEval.attainmentPercent.toFixed(0)}%)`
+        : `NÃO BATEU ❌ (Falta ${formatAuditWeight(deficit)})`,
+    };
+  }
+
+  // Extrusão Cast 1 / Cast 2
+  const abatement = evaluateExtrusionStoppageAbatement(allStops, 12);
+  const cleaningEval = abatement.cleaningEval;
+  const kgH = Number(entry?.kgPerHour) || (machStr.includes('cast 2') || machStr.includes('k2') ? 850 : 1000);
+  const totalAbatedMins = isFromNov2026 ? abatement.totalAbatedMinutes : 0;
+  const effectiveOperatingHours = isFromNov2026 ? abatement.effectiveOperatingHours : 12;
+
+  const nominalTheoretical = kgH * 12;
+  const effectiveTheoretical = kgH * effectiveOperatingHours;
+  const tolPct = Number(entry?.lossTolerancePercent) > 0 ? Number(entry.lossTolerancePercent) : 8.0;
+  const maxAllowedLoss = effectiveTheoretical * (tolPct / 100);
+  const nominalNetGoal = Math.max(0, nominalTheoretical * (1 - tolPct / 100));
+  const targetNetKg = Math.max(0, effectiveTheoretical - maxAllowedLoss);
+  const net = Number(entry?.netWeight) || 0;
+  const deficit = Math.max(0, targetNetKg - net);
+  const surplus = Math.max(0, net - targetNetKg);
+  const isNetMet = targetNetKg <= 0 || net >= targetNetKg;
+  const isLossOk = evaluatedLosses <= maxAllowedLoss;
+  const hasCleaningOver30 = isFromNov2026 && cleaningEval.hasCleaningOver30;
+  const netPct = targetNetKg > 0 ? (net / targetNetKg) * 100 : (net > 0 ? 100 : 0);
+
+  const stopsParts: string[] = [];
+  if (cleaningEval.cleaningStops.length > 0) {
+    if (hasCleaningOver30) {
+      const excessTxt = cleaningEval.cleaningStopsOver30.map(s => `${s.durationMinutes}m`).join(', ');
+      stopsParts.push(`Limp: ${excessTxt} (>30m Desc.)`);
+    } else {
+      stopsParts.push(`Limp: ${cleaningEval.maxCleaningRecorded}m (OK)`);
+    }
+  }
+  if (abatement.nonCleaningMinutes > 0) {
+    stopsParts.push(`Paradas: ${abatement.nonCleaningMinutes}m (Abat.)`);
+  }
+
+  let statusBadge = `META BATIDA ✅ (${netPct.toFixed(0)}%)`;
+  if (!isNetMet) {
+    statusBadge = `NÃO BATEU ❌ (Falta ${formatAuditWeight(deficit)})`;
+  } else if (hasCleaningOver30) {
+    statusBadge = `EXC. LIMPEZA ⚠️ (>30m / -Bônus)`;
+  } else if (!isLossOk) {
+    statusBadge = `EXC. PERDA ⚠️ (+${formatAuditWeight(evaluatedLosses - maxAllowedLoss)})`;
+  }
+
+  return {
+    id: String(entry?.id || `${entryDate}_${entry?.machine || 'Cast'}`),
+    date: entryDate,
+    machine: String(entry?.machine || 'Cast 1'),
+    shift: String(entry?.shift || '—'),
+    sector: 'Extrusão',
+    unit: 'Kg',
+    speedLabel: `${kgH} kg/h`,
+    toleranceLabel: `${tolPct}% (≤ ${formatAuditWeight(maxAllowedLoss)})`,
+    nominalTarget: nominalNetGoal,
+    adjustedTarget: targetNetKg,
+    produced: net,
+    deficit,
+    surplus,
+    attainmentPercent: netPct,
+    isGoalMet: isNetMet,
+    hasCleaningOver30,
+    isLossWithinTolerance: isLossOk,
+    evaluatedLoss: evaluatedLosses,
+    lossLabel: formatAuditWeight(evaluatedLosses) +
+      (rawEcoA > 0 && ecoAPct <= 8 ? ` (EcoA ${ecoAPct.toFixed(1)}% ≤ 8% Isento)` : '') +
+      (ecoBM > 0 ? ` (+${formatAuditWeight(ecoBM)} EcoBM Isento)` : ''),
+    stopsSummary: stopsParts.length > 0 ? stopsParts.join(' | ') : (totalAbatedMins > 0 ? `${totalAbatedMins}m` : '0 min'),
+    effectiveHoursLabel: `${effectiveOperatingHours.toFixed(1)}h / 12h`,
+    statusBadge,
+  };
+};
+

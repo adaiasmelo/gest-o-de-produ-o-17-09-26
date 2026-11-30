@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   Award, AlertTriangle, CheckCircle2, XCircle, Clock, FileText, 
@@ -7,7 +8,7 @@ import {
   X, Info, Layers, AlertOctagon, HelpCircle, FileSpreadsheet,
   SlidersHorizontal, HardHat, Briefcase, Palmtree, Download,
   ExternalLink, Check, DollarSign, Activity, Zap,
-  Timer, Gauge, Scale, Sparkles, CheckSquare, Wrench, PlayCircle, LogOut, MonitorPlay, Pencil
+  Timer, Gauge, Scale, Sparkles, CheckSquare, Wrench, PlayCircle, LogOut, MonitorPlay, Pencil, BookOpen
 } from 'lucide-react';
 import { Employee, RibbonCuttingEntry } from '../types';
 import {
@@ -19,6 +20,8 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { BiAnalyticsView } from './BiAnalyticsView';
 import { BonusRulesPresentationModal } from './BonusRulesPresentationModal';
+import { BonusTechnicalManualModal } from './BonusTechnicalManualModal';
+import { downloadBonusTechnicalManualDocx } from '../utils/bonusManualDocx';
 import { 
   parseStopsFromField, 
   evaluateCleaningStoppages, 
@@ -26,7 +29,9 @@ import {
   evaluateEremaProductivityAndStops,
   isCleaningStoppageReason,
   calculateTapeLostM2,
-  evaluateTapeProductivityAndLosses
+  evaluateTapeProductivityAndLosses,
+  DailyGoalAuditItem,
+  evaluateEmployeeDailyGoalEntry
 } from '../utils/bonusRuleHelpers';
 
 export type BonusIncidentType = 
@@ -120,7 +125,7 @@ const MONTH_NAMES = [
 ];
 
 export const DEFAULT_MACHINES = ["Cast 1", "Cast 2", "Erema", "Erema 1", "Ghezzi", "Lintech", "Wutec"];
-export const DEFAULT_SHIFTS = ["Todos", "Diurno", "Noturno", "Comercial", "Diurno 1", "Noturno 1", "Diurno 2", "Noturno 2"];
+export const DEFAULT_SHIFTS = ["Todos", "Diurno", "Noturno", "Comercial"];
 
 export const DEFAULT_MACHINE_TARGETS: Record<string, { 
   kgPerHour: number; 
@@ -197,6 +202,93 @@ const isPlaceholderEmployeeName = (normalizedName: string): boolean => {
   );
 };
 
+const normalizeTextSimple = (val?: string | null): string => {
+  if (!val) return '';
+  return String(val)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+};
+
+const normalizeSectorCategory = (sector?: string | null, machine?: string | null): string => {
+  const s = normalizeTextSimple(sector);
+  const m = normalizeTextSimple(machine);
+  if (s.includes('reciclag') || s.includes('erema') || m.includes('erema')) {
+    return 'Reciclagem';
+  }
+  if (
+    s.includes('fita') ||
+    s.includes('corte') ||
+    s.includes('ribbon') ||
+    m.includes('ghez') ||
+    m.includes('linte') ||
+    m.includes('wultec') ||
+    m.includes('wutec') ||
+    m.includes('rebobinad')
+  ) {
+    return 'Corte de Fita';
+  }
+  if (s.includes('extrus') || s.includes('cast') || m.includes('cast')) {
+    return 'Extrusão';
+  }
+  return sector?.trim() || '';
+};
+
+const normalizeShiftCategory = (shiftVal?: string | null): string => {
+  const sRaw = normalizeTextSimple(shiftVal);
+  if (!sRaw) return '';
+  if (sRaw.includes('noturno') || sRaw.includes('noite') || sRaw === 'n1' || sRaw === 'n2') {
+    return 'Noturno';
+  }
+  if (sRaw.includes('comercial')) {
+    return 'Comercial';
+  }
+  if (sRaw.includes('diurno') || sRaw.includes('dia') || sRaw === 'd1' || sRaw === 'd2') {
+    return 'Diurno';
+  }
+  return shiftVal?.trim() || '';
+};
+
+const getSectorSortRank = (sector?: string | null, machine?: string | null): number => {
+  const canonical = normalizeSectorCategory(sector, machine);
+  if (canonical === 'Extrusão') return 1;
+  if (canonical === 'Reciclagem') return 2;
+  if (canonical === 'Corte de Fita') return 3;
+  return 4;
+};
+
+const getRoleSortRank = (role?: string | null): number => {
+  const normRole = normalizeTextSimple(role);
+  if (normRole.includes('operador')) return 1;
+  if (normRole.includes('auxiliar')) return 2;
+  return 3;
+};
+
+const comparePayrollRowsForReport = (
+  a: { employee: { name?: string; role?: string; sector?: string; machine?: string } },
+  b: { employee: { name?: string; role?: string; sector?: string; machine?: string } }
+): number => {
+  const empA = a.employee;
+  const empB = b.employee;
+
+  const secRankA = getSectorSortRank(empA.sector, empA.machine);
+  const secRankB = getSectorSortRank(empB.sector, empB.machine);
+  if (secRankA !== secRankB) return secRankA - secRankB;
+
+  if (secRankA === 4) {
+    const secCmp = normalizeTextSimple(empA.sector).localeCompare(normalizeTextSimple(empB.sector), 'pt-BR');
+    if (secCmp !== 0) return secCmp;
+  }
+
+  const roleRankA = getRoleSortRank(empA.role);
+  const roleRankB = getRoleSortRank(empB.role);
+  if (roleRankA !== roleRankB) return roleRankA - roleRankB;
+
+  return normalizeTextSimple(empA.name).localeCompare(normalizeTextSimple(empB.name), 'pt-BR');
+};
+
 interface ConsolidatedEmployee extends Employee {
   mergedIds: string[];
   mergedRegistrations: string[];
@@ -228,28 +320,19 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
   const selectedCycle = dashboardMonth || fallbackMonth;
   const [cycleYear, cycleMonth] = (selectedCycle || fallbackMonth).split('-').map(Number);
 
-  // Base bonus configurations by role
-  const [baseBonusValues, setBaseBonusValues] = useState<Record<string, number>>(() => {
-    try {
-      const saved = localStorage.getItem('manupackaging_bonus_base_values');
-      if (saved) return JSON.parse(saved);
-    } catch {}
+  // Base bonus configurations by role (Operadores = R$ 300,00 | Auxiliares = R$ 250,00)
+  const [baseBonusValues] = useState<Record<string, number>>(() => {
     return {
-      'Operador 1': 300,
-      'Operador 2': 300,
-      'Operador I': 300,
-      'Operador II': 300,
-      'Operador Líder': 350,
-      'Auxiliar 1': 250,
-      'Auxiliar 2': 250,
-      'Auxiliar de Produção': 250,
-      'Líder': 350,
-      'Supervisor': 400,
+      'Operador': 300,
+      'Auxiliar': 250,
       'default': 250
     };
   });
 
   const getBaseBonus = (roleName: string): number => {
+    const norm = normalizeTextSimple(roleName);
+    if (norm.includes('operador')) return 300;
+    if (norm.includes('auxiliar')) return 250;
     return baseBonusValues[roleName] || baseBonusValues['default'] || 250;
   };
 
@@ -273,6 +356,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
   // Filter states
   const [searchFilter, setSearchFilter] = useState('');
   const [sectorFilter, setSectorFilter] = useState('all');
+  const [roleFilter, setRoleFilter] = useState('all');
   const [shiftFilter, setShiftFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'full' | 'partial' | 'zero'>('all');
 
@@ -281,7 +365,52 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
   const [editingIncident, setEditingIncident] = useState<BonusIncident | null>(null);
   const [selectedEmployeeDetail, setSelectedEmployeeDetail] = useState<Employee | null>(null);
   const [selectedEmployeeForIncidents, setSelectedEmployeeForIncidents] = useState<any | null>(null);
+  const [selectedEmployeeStatement, setSelectedEmployeeStatement] = useState<any | null>(null);
   const [isPresentationOpen, setIsPresentationOpen] = useState(false);
+  const [isManualOpen, setIsManualOpen] = useState(false);
+  const [isDocsMenuOpen, setIsDocsMenuOpen] = useState(false);
+  const [docsMenuPos, setDocsMenuPos] = useState<{ top: number; left: number } | null>(null);
+
+  const openDocsDropdownMenu = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    if (isDocsMenuOpen) {
+      setIsDocsMenuOpen(false);
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const menuWidth = 325;
+    const menuApproxHeight = 310;
+    const left = Math.min(
+      Math.max(12, rect.right - menuWidth),
+      Math.max(12, window.innerWidth - menuWidth - 12)
+    );
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const top =
+      spaceBelow >= menuApproxHeight + 12
+        ? rect.bottom + 8
+        : Math.max(12, rect.top - menuApproxHeight - 8);
+    setDocsMenuPos({ top, left });
+    setIsDocsMenuOpen(true);
+  };
+
+  useEffect(() => {
+    if (!isDocsMenuOpen) return;
+    const handleClickOutside = (ev: MouseEvent) => {
+      const target = ev.target as HTMLElement;
+      if (!target.closest('.bonus-docs-menu-trigger') && !target.closest('.bonus-docs-menu-popover')) {
+        setIsDocsMenuOpen(false);
+      }
+    };
+    const handleEsc = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setIsDocsMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [isDocsMenuOpen]);
 
   // Form State for Incident
   const [formMode, setFormMode] = useState<'individual' | 'machine'>('individual');
@@ -952,15 +1081,37 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
     return generated;
   }, [processedDataFiltered, activeEmployees, cycleIncidents, selectedCycle]);
 
-  // Calculation per employee with Performance Deductions Interlinked
+  const normalizeMachineKeyForBonus = (machineName?: string | null): string => {
+    const m = normalizeTextSimple(machineName);
+    if (!m || m === '-' || m === 'todas' || m === 'todos' || m === 'geral') return '';
+    if (m.includes('cast 1') || m.includes('k1') || m === 'cast1') return 'cast 1';
+    if (m.includes('cast 2') || m.includes('k2') || m === 'cast2') return 'cast 2';
+    if (m.includes('erema')) return 'erema';
+    if (m.includes('ghez') || m.includes('gehl') || m.includes('giese') || m.includes('geze')) return 'ghezzi';
+    if (m.includes('linte')) return 'lintech';
+    if (m.includes('wut') || m.includes('wult') || m.includes('ultec') || m.includes('utec') || m.includes('rebobinad')) return 'wultec';
+    return m;
+  };
+
+  const formatShortfallAmount = (val: number, unit: 'Kg' | 'm²'): string => {
+    const num = Math.max(0, Number(val) || 0);
+    if (unit === 'm²') {
+      return `${Math.round(num).toLocaleString('pt-BR')} m²`;
+    }
+    return formatWeight(num);
+  };
+
+  // Calculation per employee with Performance Deductions & Proportional Machine Goal Deficit Interlinked
   const payrollData = useMemo(() => {
-    const normalizeShiftCategory = (shiftVal?: string) => {
-      const sRaw = (shiftVal || '').toUpperCase();
-      if (sRaw.includes('NOTURNO') || sRaw.includes('NOITE') || sRaw === 'N1' || sRaw === 'N2') return 'Noturno';
-      if (sRaw.includes('DIURNO') || sRaw.includes('DIA') || sRaw === 'D1' || sRaw === 'D2') return 'Diurno';
-      if (sRaw.includes('COMERCIAL')) return 'Comercial';
-      return shiftVal || '';
-    };
+    const prodCycleEntries = (processedDataFiltered || [])
+      .filter((p: any) => p && p.date && String(p.date).startsWith(selectedCycle) && !p.isNoWorkDay && !p.isMaintenanceEntry && !p.isStandaloneDowntime)
+      .map((p: any) => ({ ...p, isTapeSector: false }));
+
+    const ribbonCycleEntries = (ribbonEntries || [])
+      .filter((r: any) => r && r.date && String(r.date).startsWith(selectedCycle) && !r.isNoWorkDay && !r.isMaintenanceEntry)
+      .map((r: any) => ({ ...r, isTapeSector: true }));
+
+    const allCycleEntries = [...prodCycleEntries, ...ribbonCycleEntries];
 
     return activeEmployees.map(emp => {
       const baseAmount = getBaseBonus(emp.role);
@@ -972,8 +1123,121 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
       const empRegSet = new Set(emp.mergedRegistrations.map(normalizeRegistration).filter(Boolean));
       const empNameSet = new Set(emp.mergedNames.map(normalizePersonName).filter(Boolean));
       const empMachinesSet = new Set(emp.mergedMachines.length > 0 ? emp.mergedMachines : (emp.machine ? [emp.machine] : []));
+      const empMachineKeysSet = new Set(Array.from(empMachinesSet).map(normalizeMachineKeyForBonus).filter(Boolean));
       const empShiftsList = emp.mergedShifts.length > 0 ? emp.mergedShifts : (emp.shift ? [emp.shift] : []);
       const empShiftNormsSet = new Set(empShiftsList.map(normalizeShiftCategory).filter(Boolean));
+
+      // Evaluate daily goal entries for this employee (direct operator entries, or team machine/shift fallback for Auxiliares)
+      const directProdEntries = allCycleEntries.filter(entry => empNameSet.has(normalizePersonName(entry.operator)));
+      const isAuxRole = normalizeTextSimple(emp.role).includes('auxiliar');
+      let isTeamFallback = false;
+      let matchedProdEntries = directProdEntries;
+
+      if (matchedProdEntries.length === 0 && isAuxRole && empMachineKeysSet.size > 0) {
+        const teamEntries = allCycleEntries.filter(entry => {
+          const mKey = normalizeMachineKeyForBonus(entry.machine);
+          if (!mKey || !empMachineKeysSet.has(mKey)) return false;
+          if (empShiftNormsSet.size > 0) {
+            const entryShiftNorm = normalizeShiftCategory(entry.shift);
+            if (entryShiftNorm && !empShiftNormsSet.has(entryShiftNorm)) return false;
+          }
+          return true;
+        });
+        if (teamEntries.length > 0) {
+          matchedProdEntries = teamEntries;
+          isTeamFallback = true;
+        }
+      }
+
+      const dailyAudits: DailyGoalAuditItem[] = matchedProdEntries
+        .map(evaluateEmployeeDailyGoalEntry)
+        .sort((a, b) => a.date.localeCompare(b.date));
+
+      let goalPerf: {
+        entriesCount: number;
+        daysGoalMet: number;
+        daysGoalMissed: number;
+        unit: 'Kg' | 'm²';
+        hasMixedUnits: boolean;
+        totalTarget: number;
+        totalProduced: number;
+        totalDeficit: number;
+        totalSurplus: number;
+        attainmentPercent: number;
+        deficitPercent: number;
+        isGoalMet: boolean;
+        isTeamFallback: boolean;
+        kgTarget: number;
+        kgProduced: number;
+        kgDeficit: number;
+        m2Target: number;
+        m2Produced: number;
+        m2Deficit: number;
+      } | null = null;
+
+      if (dailyAudits.length > 0) {
+        const kgAudits = dailyAudits.filter(d => d.unit === 'Kg');
+        const m2Audits = dailyAudits.filter(d => d.unit === 'm²');
+        const kgTarget = kgAudits.reduce((s, d) => s + d.adjustedTarget, 0);
+        const kgProduced = kgAudits.reduce((s, d) => s + d.produced, 0);
+        const kgDeficit = Math.max(0, kgTarget - kgProduced);
+
+        const m2Target = m2Audits.reduce((s, d) => s + d.adjustedTarget, 0);
+        const m2Produced = m2Audits.reduce((s, d) => s + d.produced, 0);
+        const m2Deficit = Math.max(0, m2Target - m2Produced);
+
+        const hasMixedUnits = kgAudits.length > 0 && m2Audits.length > 0;
+        const primaryUnit: 'Kg' | 'm²' = m2Audits.length > kgAudits.length ? 'm²' : 'Kg';
+
+        let deficitRatio = 0;
+        let attainmentRatio = 1;
+        if (!hasMixedUnits) {
+          const tgt = primaryUnit === 'm²' ? m2Target : kgTarget;
+          const prod = primaryUnit === 'm²' ? m2Produced : kgProduced;
+          const def = primaryUnit === 'm²' ? m2Deficit : kgDeficit;
+          deficitRatio = tgt > 0 && def > 0 ? Math.min(1, def / tgt) : 0;
+          attainmentRatio = tgt > 0 ? prod / tgt : (prod > 0 ? 1 : 0);
+        } else {
+          const kgDefRatio = kgTarget > 0 ? Math.min(1, kgDeficit / kgTarget) : 0;
+          const m2DefRatio = m2Target > 0 ? Math.min(1, m2Deficit / m2Target) : 0;
+          const totalDays = kgAudits.length + m2Audits.length;
+          deficitRatio = ((kgDefRatio * kgAudits.length) + (m2DefRatio * m2Audits.length)) / totalDays;
+
+          const kgAttRatio = kgTarget > 0 ? kgProduced / kgTarget : 1;
+          const m2AttRatio = m2Target > 0 ? m2Produced / m2Target : 1;
+          attainmentRatio = ((kgAttRatio * kgAudits.length) + (m2AttRatio * m2Audits.length)) / totalDays;
+        }
+
+        const totalTarget = primaryUnit === 'm²' ? m2Target : kgTarget;
+        const totalProduced = primaryUnit === 'm²' ? m2Produced : kgProduced;
+        const totalDeficit = primaryUnit === 'm²' ? m2Deficit : kgDeficit;
+        const totalSurplus = Math.max(0, totalProduced - totalTarget);
+        const deficitPercent = Number((deficitRatio * 100).toFixed(2));
+        const attainmentPercent = Number((attainmentRatio * 100).toFixed(1));
+        const daysGoalMet = dailyAudits.filter(d => d.isGoalMet).length;
+
+        goalPerf = {
+          entriesCount: dailyAudits.length,
+          daysGoalMet,
+          daysGoalMissed: dailyAudits.length - daysGoalMet,
+          unit: primaryUnit,
+          hasMixedUnits,
+          totalTarget,
+          totalProduced,
+          totalDeficit,
+          totalSurplus,
+          attainmentPercent,
+          deficitPercent,
+          isGoalMet: deficitPercent <= 0,
+          isTeamFallback,
+          kgTarget,
+          kgProduced,
+          kgDeficit,
+          m2Target,
+          m2Produced,
+          m2Deficit,
+        };
+      }
 
       const matchesEmployeeIncident = (i: BonusIncident) => {
         if (i.employeeId && empIdsSet.has(i.employeeId)) return true;
@@ -1056,6 +1320,19 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
         reasonsList.push(`Meta Não Batida (${g.machine} - ${g.shift}${targetKgH}) (${pct}%)`);
       });
 
+      // Proportional deficit deduction for unmet machine production goal
+      let goalDiscountPct = 0;
+      let goalLossAmount = 0;
+      if (goalPerf && goalPerf.deficitPercent > 0) {
+        goalDiscountPct = goalPerf.deficitPercent;
+        goalLossAmount = (baseAmount * goalDiscountPct) / 100;
+        totalDeductionPercent += goalDiscountPct;
+        const faltaStr = goalPerf.hasMixedUnits
+          ? `${goalPerf.kgDeficit > 0 ? formatWeight(goalPerf.kgDeficit) : ''}${goalPerf.kgDeficit > 0 && goalPerf.m2Deficit > 0 ? ' + ' : ''}${goalPerf.m2Deficit > 0 ? formatShortfallAmount(goalPerf.m2Deficit, 'm²') : ''}`
+          : formatShortfallAmount(goalPerf.totalDeficit, goalPerf.unit);
+        reasonsList.push(`Desconto Proporcional Meta Não Atingida (Falta ${faltaStr} • Ating. ${goalPerf.attainmentPercent.toFixed(1)}% | -${goalDiscountPct.toFixed(1)}% / -${formatBRL(goalLossAmount)})`);
+      }
+
       // Performance linear discount deduction from historical teams evolution
       let perfDiscountPct = 0;
       let perfLossAmount = 0;
@@ -1063,8 +1340,8 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
         perfDiscountPct = perf.discountPct;
         perfLossAmount = perf.lossAmt || ((baseAmount * perfDiscountPct) / 100);
         totalDeductionPercent += perfDiscountPct;
-        const excessPts = Math.max(0, perf.averageWasteIdx - 8.0);
-        reasonsList.push(`Desconto Linear Perdas >8% (Perda: ${perf.averageWasteIdx.toFixed(2)}% • Excesso: +${excessPts.toFixed(2)}% • R$ 5/décimo | -${formatBRL(perfLossAmount)})`);
+        const excessPts = Math.max(0, perf.averageWasteIdx - effectiveWasteLimit);
+        reasonsList.push(`Desconto Linear Perdas >${effectiveWasteLimit.toFixed(1).replace('.', ',')}% (Perda: ${perf.averageWasteIdx.toFixed(2)}% • Excesso: +${excessPts.toFixed(2)}% • R$ 5/décimo | -${formatBRL(perfLossAmount)})`);
       }
 
       totalDeductionPercent = Math.min(100, Math.max(0, totalDeductionPercent));
@@ -1086,10 +1363,14 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
         perf,
         perfDiscountPct,
         perfLossAmount,
+        goalPerf,
+        goalDiscountPct,
+        goalLossAmount,
+        dailyAudits,
         reasonsText: reasonsList.join(' • ') || 'Sem ocorrências (100% da meta)'
       };
     });
-  }, [activeEmployees, cycleIncidents, autoCleaningIncidents, cycleMachineGoals, baseBonusValues, operatorMetrics, wasteRange, minWaste, metaMensalBonus]);
+  }, [activeEmployees, cycleIncidents, autoCleaningIncidents, cycleMachineGoals, baseBonusValues, operatorMetrics, processedDataFiltered, ribbonEntries, selectedCycle, wasteRange, minWaste, metaMensalBonus, effectiveWasteLimit]);
 
   // Automatically generate incident records for operators with linear performance deductions
   const autoPerformanceIncidents = useMemo(() => {
@@ -1118,11 +1399,59 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
           createdAt: new Date().toISOString()
         };
       });
+  }, [payrollData, selectedCycle, effectiveWasteLimit]);
+
+  // Automatically generate incident records for proportional unmet machine goals
+  const autoGoalDeficitIncidents = useMemo(() => {
+    return payrollData
+      .filter(item => item.goalPerf && item.goalDiscountPct > 0)
+      .map(item => {
+        const gp = item.goalPerf!;
+        const faltaTxt = gp.hasMixedUnits
+          ? `${gp.kgDeficit > 0 ? formatWeight(gp.kgDeficit) : ''}${gp.kgDeficit > 0 && gp.m2Deficit > 0 ? ' + ' : ''}${gp.m2Deficit > 0 ? formatShortfallAmount(gp.m2Deficit, 'm²') : ''}`
+          : formatShortfallAmount(gp.totalDeficit, gp.unit);
+        const metaTxt = formatShortfallAmount(gp.totalTarget, gp.unit);
+        const prodTxt = formatShortfallAmount(gp.totalProduced, gp.unit);
+        return {
+          id: `auto_goal_${item.employee.id}_${selectedCycle}`,
+          employeeId: item.employee.id,
+          employeeName: item.employee.name,
+          registration: item.employee.registration,
+          sector: item.employee.sector || 'Extrusão',
+          machine: item.employee.machine || 'Cast',
+          shift: item.employee.shift || 'Todos',
+          type: 'meta_maquina_nao_atingida' as BonusIncidentType,
+          date: `${selectedCycle}-01`,
+          cyclePeriod: selectedCycle,
+          description: `Desconto Proporcional por Meta Não Atingida (${gp.daysGoalMet}/${gp.entriesCount} dias na meta): Produzido ${prodTxt} de ${metaTxt} (Falta ${faltaTxt} / ${gp.attainmentPercent.toFixed(1)}%), gerando desconto proporcional de -${item.goalDiscountPct.toFixed(1)}% (-${formatBRL(item.goalLossAmount)}).`,
+          documentNumber: 'META-PROPORCIONAL',
+          documentDetails: `${gp.entriesCount} lançamentos avaliados`,
+          isJustified: false,
+          penaltyRatePercent: Number(item.goalDiscountPct.toFixed(1)),
+          registeredBy: 'Automático (Meta Proporcional Diária)',
+          isAutomatic: true,
+          createdAt: new Date().toISOString()
+        };
+      });
   }, [payrollData, selectedCycle]);
 
   const combinedIncidents = useMemo(() => {
-    return [...cycleIncidents, ...autoCleaningIncidents, ...autoPerformanceIncidents];
-  }, [cycleIncidents, autoCleaningIncidents, autoPerformanceIncidents]);
+    return [...cycleIncidents, ...autoCleaningIncidents, ...autoGoalDeficitIncidents, ...autoPerformanceIncidents];
+  }, [cycleIncidents, autoCleaningIncidents, autoGoalDeficitIncidents, autoPerformanceIncidents]);
+
+  // Available distinct roles shown in the "Função" column
+  const availableRoleOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    payrollData.forEach(item => {
+      const rawRole = String(item.employee.role || '').replace(/\s+/g, ' ').trim();
+      if (!rawRole) return;
+      const key = normalizeTextSimple(rawRole);
+      if (!map.has(key)) {
+        map.set(key, rawRole);
+      }
+    });
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b, 'pt-BR', { sensitivity: 'base' }));
+  }, [payrollData]);
 
   // Filtered payroll rows
   const filteredPayroll = useMemo(() => {
@@ -1133,12 +1462,32 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
         normalizePersonName(emp.name).includes(normSearch) ||
         normalizePersonName(emp.registration).includes(normSearch) ||
         normalizePersonName(emp.role).includes(normSearch);
-      const matchesSector = sectorFilter === 'all' || emp.sector === sectorFilter;
-      const matchesShift = shiftFilter === 'all' || emp.shift === shiftFilter || emp.mergedShifts.includes(shiftFilter);
+
+      const canonicalSector = normalizeSectorCategory(emp.sector, emp.machine);
+      const matchesSector = sectorFilter === 'all' || canonicalSector === sectorFilter;
+
+      const empShiftsList = emp.mergedShifts.length > 0 ? emp.mergedShifts : (emp.shift ? [emp.shift] : []);
+      const matchesShift =
+        shiftFilter === 'all' ||
+        normalizeShiftCategory(emp.shift) === shiftFilter ||
+        empShiftsList.some(s => normalizeShiftCategory(s) === shiftFilter);
+
+      const normRole = normalizeTextSimple(emp.role);
+      let matchesRole = true;
+      if (roleFilter === 'group_operadores_auxiliares') {
+        matchesRole = normRole.includes('operador') || normRole.includes('auxiliar');
+      } else if (roleFilter === 'group_operadores') {
+        matchesRole = normRole.includes('operador');
+      } else if (roleFilter === 'group_auxiliares') {
+        matchesRole = normRole.includes('auxiliar');
+      } else if (roleFilter !== 'all') {
+        matchesRole = normRole === normalizeTextSimple(roleFilter);
+      }
+
       const matchesStatus = statusFilter === 'all' || item.status === statusFilter;
-      return matchesSearch && matchesSector && matchesShift && matchesStatus;
+      return matchesSearch && matchesSector && matchesShift && matchesRole && matchesStatus;
     });
-  }, [payrollData, searchFilter, sectorFilter, shiftFilter, statusFilter]);
+  }, [payrollData, searchFilter, sectorFilter, shiftFilter, roleFilter, statusFilter]);
 
   // Overall statistics
   const stats = useMemo(() => {
@@ -1402,173 +1751,36 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
     doc.text(`Máquina / Turno: ${emp.machine || '—'} / ${emp.shift || '—'}`, 120, 46);
     doc.text(`Base de Bonificação: ${formatBRL(item.baseAmount)}`, 120, 51);
 
-    // 1. Daily Production Table (with kg/h or m², 12h goal and goal achievement per day)
-    const rawProdList = (productionData || []).map((p: any) => ({ ...p, isTapeSector: false }));
-    const rawRibbonList = (ribbonEntries || []).map((r: any) => ({ ...r, isTapeSector: true }));
-    const combinedEntries = [...rawProdList, ...rawRibbonList];
-
-    const empProdEntries = combinedEntries.filter(entry => {
-      if (!entry || !entry.date) return false;
-      if (!entry.date.startsWith(selectedCycle)) return false;
-      const opName = (entry.operator || '').trim().toLowerCase();
-      const empName = (emp.name || '').trim().toLowerCase();
-      return opName === empName;
-    }).sort((a, b) => a.date.localeCompare(b.date));
-
-    const dailyProductionRows = empProdEntries.map(e => {
-      const machStr = (e.machine || '').toLowerCase();
-      const isCast = machStr.includes('cast') || machStr.includes('k1') || machStr.includes('k2');
-      const isFita = e.isTapeSector || machStr.includes('ghez') || machStr.includes('lintec') || machStr.includes('wutec') || machStr.includes('fita');
-
-      let speedStr = '—';
-      let toleranceStr = '—';
-      let meta12hStr = '—';
-      let statusGoal = 'Concluído';
-      let actualProdDisplay = formatWeight(e.netWeight);
-      let lossDisplay = '0 Kg';
-
-      // Regra ECOA: A partir de 01/11/2026, o ECOA terá perda de bônus somente se ultrapassar 8% no dia.
-      const entryDate = e.date || '';
-      const isFromNov2026 = entryDate >= '2026-11-01';
-      const dayProd = Number(e.grossWeight) || Number(e.netWeight) || 0;
-      const rawEcoA = Number(e.ecoA) || 0;
-      const ecoAPct = dayProd > 0 ? (rawEcoA / dayProd) * 100 : 0;
-      const evaluatedEcoA = isFromNov2026
-        ? (ecoAPct <= 8.0 ? 0 : Math.max(0, rawEcoA - (dayProd * 0.08)))
-        : (ecoAPct > 8.0 ? rawEcoA : rawEcoA);
-
-      // Regra estrita: ECOBM (Manutenção) é isento e NÃO conta como refugo do operador na meta!
-      // Regra estrita: Apenas ECOBP com desconto ativado conta como refugo do operador na meta!
-      const discountEcoBP = e.ecoBPDiscountKg !== undefined
-        ? Number(e.ecoBPDiscountKg)
-        : (Array.isArray(e.ecoBItems) && e.ecoBItems.length > 0
-            ? e.ecoBItems.filter(i => i.type === 'producao' && i.countForBonusDiscount).reduce((s, i) => s + (Number(i.weightKg) || 0), 0)
-            : Number(e.ecoBP) || 0);
-      const evaluatedLosses = evaluatedEcoA + discountEcoBP + (Number(e.borraTotal) || 0);
-      const ecoBM = Number(e.ecoBM) || 0;
-
-      // Avaliação de Paradas:
-      // - Extrusão Cast (>= 01/11/2026): todas as paradas não-limpeza abatem 100%; limpeza até 30 min abate e > 30 min desconta do bônus.
-      // - Erema e Corte de Fita (>= 01/11/2026): TODAS as paradas (Manutenção, Processo, Outros) abatem 100%, SEM regra de 30 min de limpeza.
-      const procStops = parseStopsFromField(e.processoMotivo, Number(e.processoMin) || 0);
-      const outStops = parseStopsFromField(e.outrosMotivo, Number(e.outrosMin) || 0);
-      const manStops = parseStopsFromField(e.manutencaoMotivo, Number(e.manutencaoMin) || 0);
-      const allStops = [...procStops, ...outStops, ...manStops];
-      const abatement = evaluateExtrusionStoppageAbatement(allStops, 12);
-      const cleaningEval = abatement.cleaningEval;
-
-      const totalRawStopsMins = (Number(e.manutencaoMin) || 0) + (Number(e.processoMin) || 0) + (Number(e.outrosMin) || 0);
-
-      let stopsSummaryStr = '0 min';
-      if (isCast) {
-        const stopsParts: string[] = [];
-        if (cleaningEval.cleaningStops.length > 0) {
-          if (isFromNov2026 && cleaningEval.hasCleaningOver30) {
-            const excessTxt = cleaningEval.cleaningStopsOver30.map(s => `${s.durationMinutes}m`).join(', ');
-            stopsParts.push(`Limp: ${excessTxt} (>30m Desc. Bônus)`);
-          } else {
-            stopsParts.push(`Limp: ${cleaningEval.maxCleaningRecorded}m (≤30m OK)`);
-          }
-        }
-        if (abatement.nonCleaningMinutes > 0) {
-          stopsParts.push(`Paradas: ${abatement.nonCleaningMinutes}m (Abat.)`);
-        }
-        stopsSummaryStr = stopsParts.length > 0 ? stopsParts.join(' | ') : '0 min';
-      }
-
-      if (isCast) {
-        const kgH = Number(e.kgPerHour) || (machStr.includes('cast 2') || machStr.includes('k2') ? 850 : 1000);
-        
-        // A partir de 01/11/2026: Horas efetivas disponíveis = 12h - (Todas paradas não-limpeza + Limpezas autorizadas de até 30m)
-        const totalAbatedMins = isFromNov2026 ? abatement.totalAbatedMinutes : 0;
-        const effectiveOperatingHours = isFromNov2026 ? abatement.effectiveOperatingHours : 12;
-
-        const effectiveTheoretical = kgH * effectiveOperatingHours;
-        const tolPct = Number(e.lossTolerancePercent) > 0 ? Number(e.lossTolerancePercent) : 8.0;
-        const maxAllowedLoss = effectiveTheoretical * (tolPct / 100);
-        const targetNetKg = Math.max(0, effectiveTheoretical - maxAllowedLoss);
-        const net = Number(e.netWeight) || 0;
-
-        speedStr = `${kgH} kg/h`;
-        toleranceStr = `${tolPct}% (≤ ${formatWeight(maxAllowedLoss)})`;
-        meta12hStr = totalAbatedMins > 0 ? `${formatWeight(targetNetKg)} (${effectiveOperatingHours.toFixed(1)}h)` : formatWeight(targetNetKg);
-        actualProdDisplay = formatWeight(e.netWeight);
-        lossDisplay = formatWeight(evaluatedLosses) + 
-          (rawEcoA > 0 && ecoAPct <= 8 ? ` (EcoA ${ecoAPct.toFixed(1)}% ≤ 8% Isento)` : '') +
-          (ecoBM > 0 ? ` (+${formatWeight(ecoBM)} EcoBM Isento)` : '');
-
-        const isNetMet = net >= targetNetKg;
-        const isLossOk = evaluatedLosses <= maxAllowedLoss;
-        const isCleaningOk = !isFromNov2026 || !cleaningEval.hasCleaningOver30;
-        const netPct = targetNetKg > 0 ? (net / targetNetKg) * 100 : 0;
-
-        if (isNetMet && isLossOk && isCleaningOk) {
-          statusGoal = `BATEU META ✅ (${netPct.toFixed(0)}%)`;
-        } else if (isFromNov2026 && cleaningEval.hasCleaningOver30) {
-          statusGoal = `EXC. LIMPEZA ⚠️ (>30m / -Bônus)`;
-        } else if (isNetMet && !isLossOk) {
-          statusGoal = `EXC. PERDA ⚠️ (+${formatWeight(evaluatedLosses - maxAllowedLoss)})`;
-        } else if (!isNetMet && isLossOk) {
-          statusGoal = `ABAIXO LÍQ. (${netPct.toFixed(0)}%)`;
-        } else {
-          statusGoal = `NÃO BATEU ❌ (${netPct.toFixed(0)}%)`;
-        }
-      } else if (isFita) {
-        const tapeEval = evaluateTapeProductivityAndLosses(e);
-        speedStr = `${tapeEval.nominalBaseTargetM2.toLocaleString('pt-BR')} m²/dia`;
-        toleranceStr = `Perdas: ${tapeEval.totalLossM2.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} m² (T1+T2+Lixo)`;
-        meta12hStr = tapeEval.totalStopsMin > 0 && tapeEval.deductedStoppageTargetM2 > 0
-          ? `${tapeEval.targetDailyM2.toLocaleString('pt-BR')} m² (${tapeEval.netWorkingHours.toFixed(1)}h)`
-          : `${tapeEval.targetDailyM2.toLocaleString('pt-BR')} m²`;
-        actualProdDisplay = `${tapeEval.producedM2.toLocaleString('pt-BR')} m²`;
-        lossDisplay = `${tapeEval.totalLossM2.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} m²`;
-        stopsSummaryStr = tapeEval.totalStopsMin > 0 ? `Paradas: ${tapeEval.totalStopsMin}m (Abat.)` : '0 min';
-        statusGoal = tapeEval.statusBadge;
-      } else {
-        const eremaEval = evaluateEremaProductivityAndStops(e);
-        speedStr = `${Math.round(eremaEval.baseGoalKg / 12)} kg/h`;
-        toleranceStr = 'Isento (Meta Ajustada)';
-        meta12hStr = eremaEval.deductibleStopsMin > 0
-          ? `${formatWeight(eremaEval.effectiveGoalKg)} (${eremaEval.effectiveOperatingHours.toFixed(1)}h)`
-          : formatWeight(eremaEval.effectiveGoalKg);
-        actualProdDisplay = formatWeight(e.netWeight);
-        lossDisplay = formatWeight(evaluatedLosses) + (ecoBM > 0 ? ` (+${formatWeight(ecoBM)} EcoBM Isento)` : '');
-        const eStops = eremaEval.deductibleStopsMin > 0 ? eremaEval.deductibleStopsMin : totalRawStopsMins;
-        stopsSummaryStr = eStops > 0 ? `Paradas: ${eStops}m (Abat.)` : '0 min';
-        statusGoal = eremaEval.isGoalMet
-          ? `BATEU ✅ (${eremaEval.attainmentPercent.toFixed(0)}%)`
-          : `NÃO BATEU ❌ (${eremaEval.attainmentPercent.toFixed(0)}%)`;
-      }
-
-      return [
-        e.date,
-        `${e.machine || '—'} (${e.shift || '—'})`,
-        speedStr,
-        toleranceStr,
-        meta12hStr,
-        actualProdDisplay,
-        lossDisplay,
-        stopsSummaryStr,
-        statusGoal
-      ];
-    });
+    // 1. Daily Production Table (unified across Extrusão, Erema and Corte de Fita)
+    const dailyAudits: DailyGoalAuditItem[] = item.dailyAudits || [];
+    const dailyProductionRows = dailyAudits.map(d => [
+      d.date,
+      `${d.machine} (${d.shift})`,
+      d.speedLabel,
+      formatShortfallAmount(d.adjustedTarget, d.unit),
+      formatShortfallAmount(d.produced, d.unit),
+      d.deficit > 0 ? `Falta ${formatShortfallAmount(d.deficit, d.unit)}` : `+${formatShortfallAmount(d.surplus, d.unit)}`,
+      d.lossLabel,
+      d.stopsSummary,
+      d.statusBadge
+    ]);
 
     if (dailyProductionRows.length === 0) {
-      dailyProductionRows.push(['—', 'Sem apontamentos', '—', '—', '—', '0 Kg', '0 Kg', '0 min', 'Sem registros no ciclo']);
+      dailyProductionRows.push(['—', 'Sem apontamentos', '—', '—', '0 Kg', '—', '0 Kg', '0 min', 'Sem registros no ciclo']);
     }
 
     doc.setFontSize(9);
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(30, 41, 59);
-    doc.text('1. APONTAMENTOS DIÁRIOS DE PRODUÇÃO, TOLERÂNCIA DE PERDAS E METAS (12H)', 14, 59);
+    doc.text('1. ACOMPANHAMENTO DIÁRIO DE METAS PROPORCIONAIS, PERDAS E PARADAS', 14, 59);
 
     autoTable(doc, {
       startY: 62,
-      head: [['Data', 'Máquina / Turno', 'Velocidade', 'Tolerância Perda', 'Meta Líq. (12h)', 'Prod. Líq.', 'Perdas Reais (Refugo)', 'Paradas / Abatimento', 'Status Meta & Parada']],
+      head: [['Data', 'Máquina / Turno', 'Ritmo/Base', 'Meta Ajust.', 'Produzido', 'Falta / Saldo', 'Perdas (Refugo)', 'Paradas', 'Status Meta Diária']],
       body: dailyProductionRows,
       theme: 'grid',
-      headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 7 },
-      styles: { fontSize: 6.5, cellPadding: 1.2 }
+      headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 6.8 },
+      styles: { fontSize: 6.3, cellPadding: 1.2 }
     });
 
     // @ts-ignore
@@ -1591,6 +1803,17 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
       ];
     });
 
+    if (item.goalPerf && item.goalDiscountPct > 0) {
+      const gp = item.goalPerf;
+      const faltaTxt = formatShortfallAmount(gp.totalDeficit, gp.unit);
+      incidentRows.push([
+        `${selectedCycle}-01`,
+        'META PROPORCIONAL NÃO ATINGIDA',
+        `Produzido ${formatShortfallAmount(gp.totalProduced, gp.unit)} de ${formatShortfallAmount(gp.totalTarget, gp.unit)} (${gp.daysGoalMet}/${gp.entriesCount} dias batidos • Falta ${faltaTxt})`,
+        `-${item.goalDiscountPct.toFixed(1)}% (- ${formatBRL(item.goalLossAmount)})`
+      ]);
+    }
+
     if (item.perf && item.perf.discountPct > 0) {
       incidentRows.push([
         `${selectedCycle}-01`,
@@ -1607,7 +1830,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
     doc.setFontSize(9);
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(30, 41, 59);
-    doc.text('2. OCORRÊNCIAS, DISPONIBILIDADE E ABATIMENTOS DISCIPLINARES', 14, prodFinalY + 7);
+    doc.text('2. OCORRÊNCIAS, METAS E ABATIMENTOS NO BÔNUS', 14, prodFinalY + 7);
 
     autoTable(doc, {
       startY: prodFinalY + 10,
@@ -1622,42 +1845,50 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
     const incFinalY = (doc as any).lastAutoTable?.finalY || 160;
 
     // Check if we need a new page for the summary and signatures
-    if (incFinalY > 220) {
+    if (incFinalY > 215) {
       doc.addPage();
     }
-    const summaryStartY = incFinalY > 220 ? 20 : incFinalY + 7;
+    const summaryStartY = incFinalY > 215 ? 20 : incFinalY + 7;
 
     // 3. Calculation summary box
+    const summaryLines: string[] = [`Valor Base Estipulado: ${formatBRL(item.baseAmount)}`];
+    if (item.goalPerf && item.goalDiscountPct > 0) {
+      summaryLines.push(`Desconto Proporcional Meta Não Atingida: - ${formatBRL(item.goalLossAmount)} (${item.goalDiscountPct.toFixed(1)}% desc. | Falta ${formatShortfallAmount(item.goalPerf.totalDeficit, item.goalPerf.unit)})`);
+    }
+    if (item.perf && item.perf.discountPct > 0) {
+      summaryLines.push(`Desconto Linear de Perdas (>${effectiveWasteLimit.toFixed(1).replace('.', ',')}%): - ${formatBRL(item.perfLossAmount)} (${item.perf.discountPct.toFixed(1)}% desc. | Perda: ${item.perf.averageWasteIdx.toFixed(2)}%)`);
+    }
+    summaryLines.push(`Percentual de Desconto Total: ${item.totalDeductionPercent.toFixed(1)}% (- ${formatBRL(item.deductionAmount)})`);
+
+    const boxHeight = 16 + summaryLines.length * 5 + 6;
     doc.setFillColor(248, 250, 252);
-    doc.roundedRect(14, summaryStartY, 182, 34, 3, 3, 'F');
+    doc.roundedRect(14, summaryStartY, 182, boxHeight, 3, 3, 'F');
     doc.setDrawColor(226, 232, 240);
-    doc.roundedRect(14, summaryStartY, 182, 34, 3, 3, 'D');
+    doc.roundedRect(14, summaryStartY, 182, boxHeight, 3, 3, 'D');
 
     doc.setFontSize(9.5);
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(30, 41, 59);
     doc.text('RESUMO DO CÁLCULO DE FECHAMENTO', 20, summaryStartY + 7);
 
-    doc.setFontSize(8.5);
+    doc.setFontSize(8.2);
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(71, 85, 105);
-    doc.text(`Valor Base Estipulado: ${formatBRL(item.baseAmount)}`, 20, summaryStartY + 14);
-    
-    if (item.perf && item.perf.discountPct > 0) {
-      doc.text(`Desconto Linear de Perdas (>${effectiveWasteLimit.toFixed(1).replace('.', ',')}%): - ${formatBRL(item.perfLossAmount)} (${item.perf.discountPct.toFixed(1)}% desc. | Perda: ${item.perf.averageWasteIdx.toFixed(2)}% | R$ 5,00/décimo)`, 20, summaryStartY + 19);
-      doc.text(`Percentual de Desconto Total: ${item.totalDeductionPercent.toFixed(1)}% (- ${formatBRL(item.deductionAmount)})`, 20, summaryStartY + 24);
-      doc.setFont('helvetica', 'bold');
-      doc.setTextColor(15, 23, 42);
-      doc.text(`Valor Final a Receber: ${formatBRL(item.finalAmount)}`, 20, summaryStartY + 29);
-    } else {
-      doc.text(`Percentual de Desconto Total: ${item.totalDeductionPercent.toFixed(1)}% (- ${formatBRL(item.deductionAmount)})`, 20, summaryStartY + 20);
-      doc.setFont('helvetica', 'bold');
-      doc.setTextColor(15, 23, 42);
-      doc.text(`Valor Final a Receber: ${formatBRL(item.finalAmount)}`, 20, summaryStartY + 27);
-    }
+    let lineY = summaryStartY + 14;
+    summaryLines.forEach(line => {
+      doc.text(line, 20, lineY);
+      lineY += 5;
+    });
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(15, 23, 42);
+    doc.text(`Valor Final a Receber: ${formatBRL(item.finalAmount)}`, 20, lineY + 1);
 
     // Signatures
-    const sigY = summaryStartY + 45;
+    let sigY = summaryStartY + boxHeight + 14;
+    if (sigY + 10 > 285) {
+      doc.addPage();
+      sigY = 30;
+    }
     doc.line(20, sigY, 80, sigY);
     doc.setFontSize(8);
     doc.setFont('helvetica', 'normal');
@@ -1685,11 +1916,12 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
     doc.setFont('helvetica', 'normal');
     doc.text(`Período de Referência: ${selectedCycle} | Emitido em: ${new Date().toLocaleDateString('pt-BR')}`, 190, 16);
 
-    const rows = filteredPayroll.map(d => [
+    const sortedRows = [...filteredPayroll].sort(comparePayrollRowsForReport);
+    const rows = sortedRows.map(d => [
       d.employee.registration,
       d.employee.name,
       d.employee.role,
-      d.employee.sector,
+      normalizeSectorCategory(d.employee.sector, d.employee.machine) || d.employee.sector,
       d.employee.machine || '—',
       d.employee.shift || '—',
       formatBRL(d.baseAmount),
@@ -1713,12 +1945,13 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
 
   // Export CSV
   const handleExportCSV = () => {
+    const sortedRows = [...filteredPayroll].sort(comparePayrollRowsForReport);
     const headers = ['Matrícula', 'Colaborador', 'Cargo', 'Setor', 'Máquina', 'Turno', 'Base R$', 'Desconto %', 'Desconto R$', 'Final R$', 'Situação', 'Motivos'];
-    const rows = filteredPayroll.map(d => [
+    const rows = sortedRows.map(d => [
       `"${d.employee.registration}"`,
       `"${d.employee.name}"`,
       `"${d.employee.role}"`,
-      `"${d.employee.sector}"`,
+      `"${normalizeSectorCategory(d.employee.sector, d.employee.machine) || d.employee.sector}"`,
       `"${d.employee.machine || ''}"`,
       `"${d.employee.shift || ''}"`,
       d.baseAmount.toFixed(2),
@@ -1789,34 +2022,16 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
             </button>
           )}
 
-          {/* Apresentação Interativa (Modo PowerPoint) */}
+          {/* Menu Unificado: Apresentação, Relatório, CSV e Manual Técnico */}
           <button
-            onClick={() => setIsPresentationOpen(true)}
-            className="px-4 py-2.5 bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-700 hover:to-indigo-800 text-white rounded-2xl font-black text-xs uppercase flex items-center gap-2 shadow-sm hover:shadow-md active:scale-95 transition-all cursor-pointer"
-            title="Apresentação em Tela Cheia das Regras de Bônus de Produção (Estilo PowerPoint)"
+            type="button"
+            onClick={openDocsDropdownMenu}
+            className="bonus-docs-menu-trigger px-4 py-2.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-800 rounded-2xl font-black text-xs uppercase tracking-wider flex items-center gap-2 shadow-sm hover:shadow-md active:scale-95 transition-all cursor-pointer whitespace-nowrap shrink-0"
+            title="Abrir menu de Apresentação, Relatório PDF, CSV e Manual Técnico de Gestão de Bônus"
           >
-            <MonitorPlay className="w-4 h-4 text-indigo-200" />
-            <span>Apresentação</span>
-          </button>
-
-          {/* Export PDF Summary */}
-          <button
-            onClick={generateMonthSummaryPDF}
-            className="px-3.5 py-2.5 bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-2xl font-bold text-xs flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
-            title="Exportar Relatório PDF Consolidado"
-          >
-            <Printer className="w-4 h-4 text-slate-500" />
-            <span>Relatório</span>
-          </button>
-
-          {/* Export CSV */}
-          <button
-            onClick={handleExportCSV}
-            className="px-3.5 py-2.5 bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 rounded-2xl font-bold text-xs flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
-            title="Exportar CSV para Excel"
-          >
-            <Download className="w-4 h-4 text-slate-500" />
-            <span>CSV</span>
+            <BookOpen className="w-4 h-4 text-indigo-600" />
+            <span>Relatórios &amp; Manuais</span>
+            <ChevronDown className={`w-3.5 h-3.5 text-slate-500 transition-transform duration-200 ${isDocsMenuOpen ? 'rotate-180' : ''}`} />
           </button>
         </div>
       </div>
@@ -2063,31 +2278,52 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
               <select
                 value={sectorFilter}
                 onChange={(e) => setSectorFilter(e.target.value)}
+                aria-label="Filtrar por setor"
                 className="bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-700 outline-none"
               >
-                <option value="all">Todos Setores</option>
+                <option value="all">Todos os Setores</option>
                 <option value="Extrusão">Extrusão</option>
-                <option value="Fita Adesiva">Fita Adesiva</option>
                 <option value="Corte de Fita">Corte de Fita</option>
                 <option value="Reciclagem">Reciclagem</option>
               </select>
 
               <select
+                value={roleFilter}
+                onChange={(e) => setRoleFilter(e.target.value)}
+                aria-label="Filtrar por função"
+                className="bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-700 outline-none max-w-[230px]"
+              >
+                <option value="all">Todas as Funções</option>
+                <optgroup label="Agrupamentos">
+                  <option value="group_operadores_auxiliares">Operadores e Auxiliares</option>
+                  <option value="group_operadores">Operadores (Todos)</option>
+                  <option value="group_auxiliares">Auxiliares (Todos)</option>
+                </optgroup>
+                {availableRoleOptions.length > 0 && (
+                  <optgroup label="Funções da Equipe">
+                    {availableRoleOptions.map(role => (
+                      <option key={role} value={role}>{role}</option>
+                    ))}
+                  </optgroup>
+                )}
+              </select>
+
+              <select
                 value={shiftFilter}
                 onChange={(e) => setShiftFilter(e.target.value)}
+                aria-label="Filtrar por turno"
                 className="bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-700 outline-none"
               >
-                <option value="all">Todos Turnos</option>
-                <option value="Diurno 1">Diurno 1</option>
-                <option value="Noturno 1">Noturno 1</option>
-                <option value="Diurno 2">Diurno 2</option>
-                <option value="Noturno 2">Noturno 2</option>
+                <option value="all">Todos os Turnos</option>
+                <option value="Diurno">Diurno</option>
+                <option value="Noturno">Noturno</option>
                 <option value="Comercial">Comercial</option>
               </select>
 
               <select
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value as any)}
+                aria-label="Filtrar por situação"
                 className="bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-700 outline-none"
               >
                 <option value="all">Todas Situações</option>
@@ -2108,6 +2344,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                     <th className="py-3 px-4">Matrícula</th>
                     <th className="py-3 px-4">Função</th>
                     <th className="py-3 px-4">Alocação</th>
+                    <th className="py-3 px-4 text-center">Meta Diária / Ciclo</th>
                     <th className="py-3 px-4 text-right">Meta Base</th>
                     <th className="py-3 px-4 text-center">Desconto</th>
                     <th className="py-3 px-4 text-right">Valor Final</th>
@@ -2119,6 +2356,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                   {filteredPayroll.length > 0 ? (
                     filteredPayroll.map(item => {
                       const emp = item.employee;
+                      const gp = item.goalPerf;
                       return (
                         <tr key={emp.id} className="hover:bg-slate-50/80 transition-colors">
                           <td className="py-3 px-4 font-bold text-slate-900">
@@ -2131,8 +2369,33 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                             {emp.role}
                           </td>
                           <td className="py-3 px-4 text-slate-600">
-                            <span className="font-semibold text-slate-700">{emp.sector}</span>
+                            <span className="font-semibold text-slate-700">{normalizeSectorCategory(emp.sector, emp.machine) || emp.sector}</span>
                             <span className="text-slate-400 text-[10px] block">{emp.machine || '—'} • {emp.shift || '—'}</span>
+                          </td>
+                          <td className="py-3 px-4 text-center">
+                            {gp ? (
+                              <button
+                                type="button"
+                                onClick={() => setSelectedEmployeeStatement(item)}
+                                className="inline-flex flex-col items-center gap-0.5 group cursor-pointer"
+                                title="Clique para ver o extrato diário de metas batidas e faltas"
+                              >
+                                <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black transition-all group-hover:ring-1 ${
+                                  gp.isGoalMet
+                                    ? 'bg-emerald-100 text-emerald-800 group-hover:ring-emerald-400'
+                                    : 'bg-rose-100 text-rose-800 group-hover:ring-rose-400'
+                                }`}>
+                                  {gp.isGoalMet
+                                    ? `Batida ✅ (${gp.attainmentPercent.toFixed(1)}%)`
+                                    : `Falta ${formatShortfallAmount(gp.totalDeficit, gp.unit)} (${gp.attainmentPercent.toFixed(1)}%)`}
+                                </span>
+                                <span className="text-[9.5px] font-bold text-slate-500 whitespace-nowrap">
+                                  {gp.daysGoalMet}/{gp.entriesCount} dias na meta{gp.isTeamFallback ? ' • Equipe' : ''}
+                                </span>
+                              </button>
+                            ) : (
+                              <span className="text-[10px] text-slate-400 font-semibold">Sem lançamentos</span>
+                            )}
                           </td>
                           <td className="py-3 px-4 text-right font-bold text-slate-800">
                             {formatBRL(item.baseAmount)}
@@ -2141,8 +2404,17 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                             {item.totalDeductionPercent > 0 ? (
                               <div className="flex flex-col items-center gap-0.5">
                                 <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-700">
-                                  -{item.totalDeductionPercent.toFixed(0)}% ({formatBRL(item.deductionAmount)})
+                                  -{item.totalDeductionPercent.toFixed(1)}% ({formatBRL(item.deductionAmount)})
                                 </span>
+                                {item.goalDiscountPct > 0 && item.goalPerf && (
+                                  <span
+                                    onClick={() => setSelectedEmployeeStatement(item)}
+                                    className="text-[9px] bg-rose-50 text-rose-700 border border-rose-200 px-1.5 py-0.5 rounded font-bold mt-0.5 whitespace-nowrap cursor-pointer hover:bg-rose-100 transition-colors"
+                                    title={`Produzido: ${formatShortfallAmount(item.goalPerf.totalProduced, item.goalPerf.unit)} vs Meta: ${formatShortfallAmount(item.goalPerf.totalTarget, item.goalPerf.unit)}`}
+                                  >
+                                    Meta ({item.goalPerf.daysGoalMet}/{item.goalPerf.entriesCount}d): -{formatBRL(item.goalLossAmount)} (-{item.goalDiscountPct.toFixed(1)}%)
+                                  </span>
+                                )}
                                 {item.personalIncidents.map(inc => {
                                   const isAutoInc = Boolean((inc as any).isAutomatic);
                                   return (
@@ -2213,6 +2485,13 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                           </td>
                           <td className="py-3 px-4 text-right space-x-1.5 whitespace-nowrap">
                             <button
+                              onClick={() => setSelectedEmployeeStatement(item)}
+                              className="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-lg text-xs font-bold transition-colors cursor-pointer"
+                              title="Acompanhar Extrato Diário de Metas e Descontos"
+                            >
+                              Extrato
+                            </button>
+                            <button
                               onClick={() => generateEmployeeStatementPDF(item)}
                               className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-bold transition-colors cursor-pointer"
                               title="Gerar Extrato Individual PDF"
@@ -2244,7 +2523,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                     })
                   ) : (
                     <tr>
-                      <td colSpan={9} className="py-8 text-center text-xs text-slate-400 font-semibold">
+                      <td colSpan={10} className="py-8 text-center text-xs text-slate-400 font-semibold">
                         Nenhum colaborador encontrado com os filtros aplicados.
                       </td>
                     </tr>
@@ -2310,6 +2589,10 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                               inc.type === 'limpeza_excessiva' ? (
                                 <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-rose-100 text-rose-800 border border-rose-200">
                                   Limpeza &gt; 30 min (-20%)
+                                </span>
+                              ) : inc.documentNumber === 'META-PROPORCIONAL' ? (
+                                <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-rose-100 text-rose-800 border border-rose-200">
+                                  Meta Proporcional
                                 </span>
                               ) : (
                                 <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-blue-100 text-blue-800 border border-blue-200">
@@ -2873,10 +3156,344 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
         );
       })()}
 
+      {/* ======================================================== */}
+      {/* MODAL: EXTRATO DIÁRIO DE METAS E BÔNUS DO COLABORADOR    */}
+      {/* ======================================================== */}
+      {selectedEmployeeStatement && (() => {
+        const currentItem = payrollData.find(p => p.employee.id === selectedEmployeeStatement.employee.id) || selectedEmployeeStatement;
+        const currentEmp = currentItem.employee;
+        const gp = currentItem.goalPerf;
+        const audits: DailyGoalAuditItem[] = currentItem.dailyAudits || [];
+
+        return (
+          <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 animate-in fade-in duration-200">
+            <div className="bg-white rounded-3xl shadow-2xl max-w-5xl w-full p-5 sm:p-6 space-y-5 border border-slate-200 max-h-[92vh] overflow-y-auto">
+              {/* Header */}
+              <div className="flex items-start justify-between gap-4 border-b border-slate-100 pb-4">
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="p-2 bg-indigo-100 text-indigo-700 rounded-xl">
+                      <Gauge className="w-5 h-5" />
+                    </span>
+                    <div>
+                      <h3 className="text-lg font-black text-slate-900 tracking-tight">
+                        Extrato do Colaborador — {currentEmp.name}
+                      </h3>
+                      <p className="text-xs text-slate-500 font-semibold">
+                        Matrícula: {currentEmp.registration} • {currentEmp.role} • {normalizeSectorCategory(currentEmp.sector, currentEmp.machine) || currentEmp.sector} ({currentEmp.machine || '—'} / {currentEmp.shift || '—'}) • Ciclo {selectedCycle}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    onClick={() => generateEmployeeStatementPDF(currentItem)}
+                    className="px-3.5 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Baixar PDF</span>
+                  </button>
+                  <button
+                    onClick={() => setSelectedEmployeeStatement(null)}
+                    className="p-2 text-slate-400 hover:text-slate-600 rounded-xl hover:bg-slate-100 transition-colors cursor-pointer"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Summary Cards */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-1">
+                  <div className="text-[10px] font-black uppercase tracking-wider text-slate-400">Meta Proporcional do Ciclo</div>
+                  <div className="text-xl font-black text-slate-800">
+                    {gp ? formatShortfallAmount(gp.totalTarget, gp.unit) : '—'}
+                  </div>
+                  <div className="text-[11px] font-semibold text-slate-500">
+                    {gp ? `${gp.entriesCount} lançamentos${gp.isTeamFallback ? ' (Equipe da Máquina)' : ''}` : 'Sem apontamentos'}
+                  </div>
+                </div>
+
+                <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-1">
+                  <div className="text-[10px] font-black uppercase tracking-wider text-slate-400">Produzido Realizado</div>
+                  <div className="text-xl font-black text-indigo-700">
+                    {gp ? formatShortfallAmount(gp.totalProduced, gp.unit) : '—'}
+                  </div>
+                  <div className="text-[11px] font-semibold text-slate-500">
+                    {gp ? `Atingimento: ${gp.attainmentPercent.toFixed(1)}%` : '—'}
+                  </div>
+                </div>
+
+                <div className={`border rounded-2xl p-4 space-y-1 ${gp && !gp.isGoalMet ? 'bg-rose-50 border-rose-200' : 'bg-emerald-50 border-emerald-200'}`}>
+                  <div className={`text-[10px] font-black uppercase tracking-wider ${gp && !gp.isGoalMet ? 'text-rose-600' : 'text-emerald-600'}`}>
+                    {gp && !gp.isGoalMet ? 'Faltou para Atingir a Meta' : 'Status da Meta'}
+                  </div>
+                  <div className={`text-xl font-black ${gp && !gp.isGoalMet ? 'text-rose-700' : 'text-emerald-700'}`}>
+                    {gp
+                      ? (!gp.isGoalMet
+                          ? `Falta ${formatShortfallAmount(gp.totalDeficit, gp.unit)}`
+                          : (gp.totalSurplus > 0 ? `+${formatShortfallAmount(gp.totalSurplus, gp.unit)}` : 'Meta Batida'))
+                      : 'Regular'}
+                  </div>
+                  <div className={`text-[11px] font-bold ${gp && !gp.isGoalMet ? 'text-rose-600' : 'text-emerald-700'}`}>
+                    {gp ? `${gp.daysGoalMet} de ${gp.entriesCount} dias na meta` : 'Sem registros'}
+                  </div>
+                </div>
+
+                <div className="bg-amber-50/70 border border-amber-200 rounded-2xl p-4 space-y-1">
+                  <div className="text-[10px] font-black uppercase tracking-wider text-amber-700">Bônus Final a Receber</div>
+                  <div className="text-xl font-black text-slate-900">{formatBRL(currentItem.finalAmount)}</div>
+                  <div className="text-[11px] font-bold text-amber-800">
+                    Base {formatBRL(currentItem.baseAmount)} • Desc. -{currentItem.totalDeductionPercent.toFixed(1)}%
+                  </div>
+                </div>
+              </div>
+
+              {/* Financial Breakdown */}
+              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2 text-xs">
+                <div className="font-black text-slate-800 uppercase tracking-wider text-[11px]">Composição dos Descontos do Ciclo</div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div className="bg-white border border-slate-200 rounded-xl p-2.5 flex items-center justify-between">
+                    <span className="font-semibold text-slate-600">Desconto Proporcional Meta:</span>
+                    <span className={`font-black ${currentItem.goalDiscountPct > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
+                      {currentItem.goalDiscountPct > 0
+                        ? `-${formatBRL(currentItem.goalLossAmount)} (-${currentItem.goalDiscountPct.toFixed(1)}%)`
+                        : 'R$ 0,00 (0%)'}
+                    </span>
+                  </div>
+                  <div className="bg-white border border-slate-200 rounded-xl p-2.5 flex items-center justify-between">
+                    <span className="font-semibold text-slate-600">Desconto Linear Perdas (&gt;{effectiveWasteLimit.toFixed(1).replace('.', ',')}%):</span>
+                    <span className={`font-black ${currentItem.perfDiscountPct > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
+                      {currentItem.perfDiscountPct > 0
+                        ? `-${formatBRL(currentItem.perfLossAmount)} (-${currentItem.perfDiscountPct.toFixed(1)}%)`
+                        : 'R$ 0,00 (0%)'}
+                    </span>
+                  </div>
+                  <div className="bg-white border border-slate-200 rounded-xl p-2.5 flex items-center justify-between">
+                    <span className="font-semibold text-slate-600">Ocorrências / Paradas Limpeza:</span>
+                    <span className="font-black text-slate-800">
+                      {currentItem.personalIncidents.length} ocorrência(s)
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Daily Table */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-black uppercase tracking-wider text-slate-700">
+                    Acompanhamento Diário — Meta Diária Batida ou Não
+                  </h4>
+                  {gp?.isTeamFallback && (
+                    <span className="text-[11px] font-bold text-indigo-700 bg-indigo-50 px-2.5 py-0.5 rounded-full border border-indigo-200">
+                      Vinculado à equipe de {currentEmp.machine} ({currentEmp.shift || 'Todos'})
+                    </span>
+                  )}
+                </div>
+
+                <div className="border border-slate-200 rounded-2xl overflow-hidden">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-slate-800 text-white text-[10px] font-black uppercase tracking-wider">
+                          <th className="py-2.5 px-3">Data</th>
+                          <th className="py-2.5 px-3">Máquina / Turno</th>
+                          <th className="py-2.5 px-3 text-right">Meta Ajustada</th>
+                          <th className="py-2.5 px-3 text-right">Produzido</th>
+                          <th className="py-2.5 px-3 text-right">Falta / Saldo</th>
+                          <th className="py-2.5 px-3 text-center">Ating. (%)</th>
+                          <th className="py-2.5 px-3">Perdas &amp; Paradas</th>
+                          <th className="py-2.5 px-3 text-center">Meta Diária</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {audits.length > 0 ? (
+                          audits.map((row, idx) => (
+                            <tr key={`${row.id}_${idx}`} className={row.isGoalMet ? 'hover:bg-emerald-50/30' : 'bg-rose-50/30 hover:bg-rose-50/60'}>
+                              <td className="py-2.5 px-3 font-bold text-slate-700 whitespace-nowrap">{row.date}</td>
+                              <td className="py-2.5 px-3">
+                                <span className="font-bold text-slate-800">{row.machine}</span>
+                                <span className="text-[10px] text-slate-500 block">{row.shift} • {row.effectiveHoursLabel}</span>
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-bold text-slate-700 whitespace-nowrap">
+                                {formatShortfallAmount(row.adjustedTarget, row.unit)}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-black text-slate-900 whitespace-nowrap">
+                                {formatShortfallAmount(row.produced, row.unit)}
+                              </td>
+                              <td className={`py-2.5 px-3 text-right font-black whitespace-nowrap ${row.deficit > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
+                                {row.deficit > 0
+                                  ? `Falta ${formatShortfallAmount(row.deficit, row.unit)}`
+                                  : `+${formatShortfallAmount(row.surplus, row.unit)}`}
+                              </td>
+                              <td className="py-2.5 px-3 text-center font-bold text-slate-700">
+                                {row.attainmentPercent.toFixed(1)}%
+                              </td>
+                              <td className="py-2.5 px-3 text-[11px] text-slate-600">
+                                <div>{row.lossLabel}</div>
+                                <div className="text-[10px] text-slate-400">{row.stopsSummary}</div>
+                              </td>
+                              <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                                <span className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-black ${
+                                  row.isGoalMet
+                                    ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                                    : 'bg-rose-100 text-rose-800 border border-rose-200'
+                                }`}>
+                                  {row.isGoalMet ? 'Batida ✅' : 'Não Bateu ❌'}
+                                </span>
+                              </td>
+                            </tr>
+                          ))
+                        ) : (
+                          <tr>
+                            <td colSpan={8} className="py-8 text-center text-xs text-slate-400 font-semibold">
+                              Nenhum apontamento de produção encontrado para este colaborador no ciclo {selectedCycle}.
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Menu Dropdown Portal: Apresentação, Relatório, CSV e Manual Técnico */}
+      {isDocsMenuOpen && docsMenuPos && typeof document !== 'undefined' && createPortal(
+        <div
+          className="bonus-docs-menu-popover fixed z-[99999] w-[325px] bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden"
+          style={{ top: `${docsMenuPos.top}px`, left: `${docsMenuPos.left}px` }}
+        >
+          <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-100 flex items-center justify-between">
+            <span className="text-[10px] font-black text-slate-600 uppercase tracking-widest">
+              Documentos &amp; Relatórios de Bônus
+            </span>
+            <button
+              type="button"
+              onClick={() => setIsDocsMenuOpen(false)}
+              className="text-slate-400 hover:text-slate-700 p-0.5 rounded cursor-pointer"
+            >
+              <X size={14} />
+            </button>
+          </div>
+          <div className="p-2 space-y-1">
+            <button
+              type="button"
+              onClick={() => {
+                setIsDocsMenuOpen(false);
+                setIsManualOpen(true);
+              }}
+              className="w-full text-left px-3 py-2.5 rounded-xl bg-amber-50/70 hover:bg-amber-100/80 border border-amber-200/80 transition-colors flex items-start gap-3 group cursor-pointer"
+            >
+              <div className="w-8 h-8 rounded-lg bg-amber-500 text-white flex items-center justify-center shrink-0 shadow-xs">
+                <BookOpen size={15} />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-black text-slate-900 uppercase tracking-tight">Manual Técnico de Gestão de Bônus</p>
+                <p className="text-[10px] text-amber-900/80 font-semibold leading-tight mt-0.5">
+                  Regras completas, bases, auxiliares, descontos e exemplos de cálculo.
+                </p>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setIsDocsMenuOpen(false);
+                void downloadBonusTechnicalManualDocx({
+                  effectiveWasteLimit,
+                  baseBonusValues,
+                });
+              }}
+              className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-teal-50 transition-colors flex items-start gap-3 group cursor-pointer"
+            >
+              <div className="w-8 h-8 rounded-lg bg-[#065266]/10 text-[#065266] group-hover:bg-[#065266] group-hover:text-white flex items-center justify-center shrink-0 transition-colors">
+                <FileText size={15} />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-black text-slate-800 uppercase tracking-tight">Manual Técnico de Gestão de Bônus (Word)</p>
+                <p className="text-[10px] text-slate-500 font-medium leading-tight mt-0.5">
+                  Documento normativo .docx 100% editável com logo, tabelas e exemplos.
+                </p>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setIsDocsMenuOpen(false);
+                setIsPresentationOpen(true);
+              }}
+              className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-indigo-50 transition-colors flex items-start gap-3 group cursor-pointer"
+            >
+              <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 group-hover:bg-indigo-600 group-hover:text-white flex items-center justify-center shrink-0 transition-colors">
+                <MonitorPlay size={15} />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-black text-slate-800 uppercase tracking-tight">Apresentação (Slides)</p>
+                <p className="text-[10px] text-slate-500 font-medium leading-tight mt-0.5">
+                  Modo tela cheia estilo PowerPoint das regras de bonificação.
+                </p>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setIsDocsMenuOpen(false);
+                generateMonthSummaryPDF();
+              }}
+              className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-blue-50 transition-colors flex items-start gap-3 group cursor-pointer"
+            >
+              <div className="w-8 h-8 rounded-lg bg-blue-50 text-blue-600 group-hover:bg-blue-600 group-hover:text-white flex items-center justify-center shrink-0 transition-colors">
+                <Printer size={15} />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-black text-slate-800 uppercase tracking-tight">Relatório Consolidado (PDF)</p>
+                <p className="text-[10px] text-slate-500 font-medium leading-tight mt-0.5">
+                  Fechamento mensal completo da folha de bônus e descontos.
+                </p>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setIsDocsMenuOpen(false);
+                handleExportCSV();
+              }}
+              className="w-full text-left px-3 py-2.5 rounded-xl hover:bg-emerald-50 transition-colors flex items-start gap-3 group cursor-pointer"
+            >
+              <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-600 group-hover:bg-emerald-600 group-hover:text-white flex items-center justify-center shrink-0 transition-colors">
+                <Download size={15} />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-black text-slate-800 uppercase tracking-tight">Exportar Planilha (CSV)</p>
+                <p className="text-[10px] text-slate-500 font-medium leading-tight mt-0.5">
+                  Dados estruturados de colaboradores e bônus para Excel.
+                </p>
+              </div>
+            </button>
+          </div>
+        </div>,
+        document.body
+      )}
+
       {/* Modal de Apresentação em Tela Cheia (Estilo PowerPoint) */}
       <BonusRulesPresentationModal
         isOpen={isPresentationOpen}
         onClose={() => setIsPresentationOpen(false)}
+      />
+
+      {/* Modal: Manual Técnico de Gestão de Bônus de Produção */}
+      <BonusTechnicalManualModal
+        isOpen={isManualOpen}
+        onClose={() => setIsManualOpen(false)}
+        effectiveWasteLimit={effectiveWasteLimit}
+        baseBonusValues={baseBonusValues}
       />
     </div>
   );

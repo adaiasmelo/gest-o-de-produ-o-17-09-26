@@ -1,10 +1,15 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { Sparkles, ChevronDown, Check, X, Trash2, Plus } from 'lucide-react';
+import { Sparkles, ChevronDown, Check, X, Trash2, Plus, Wand2, Loader2, RotateCcw, AlertCircle } from 'lucide-react';
 import {
   fetchReasonsByCategoryFromSupabase,
   saveReasonToSupabase,
   deleteReasonFromSupabase
 } from '../lib/supabase';
+
+export interface AiImprovedOption {
+  style: string;
+  text: string;
+}
 
 export interface ReasonInputWithSaveProps {
   value: string;
@@ -19,6 +24,8 @@ export interface ReasonInputWithSaveProps {
   rows?: number;
   hideLabel?: boolean;
   required?: boolean;
+  enableAiImprove?: boolean;
+  aiContext?: string;
 }
 
 const DEFAULT_PRESETS_BY_CATEGORY: Record<string, string[]> = {
@@ -125,7 +132,9 @@ export const ReasonInputWithSave: React.FC<ReasonInputWithSaveProps> = ({
   multiline = false,
   rows = 2,
   hideLabel = false,
-  required = false
+  required = false,
+  enableAiImprove = true,
+  aiContext
 }) => {
   const [savedReasons, setSavedReasons] = useState<Array<{ id?: string; reason: string }>>(() => {
     try {
@@ -144,6 +153,14 @@ export const ReasonInputWithSave: React.FC<ReasonInputWithSaveProps> = ({
   const [isOpen, setIsOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
+
+  // Estados do Melhorador de Texto com IA
+  const [isImprovingAI, setIsImprovingAI] = useState(false);
+  const [aiOptions, setAiOptions] = useState<AiImprovedOption[]>([]);
+  const [showAiPanel, setShowAiPanel] = useState(false);
+  const [originalTextBeforeAI, setOriginalTextBeforeAI] = useState<string | null>(null);
+  const [aiError, setAiError] = useState<string | null>(null);
+
   const containerRef = useRef<HTMLDivElement>(null);
 
   // Escuta em tempo real no Supabase para a categoria
@@ -254,6 +271,104 @@ export const ReasonInputWithSave: React.FC<ReasonInputWithSaveProps> = ({
     }
   };
 
+  // Melhorar justificativa com IA (gera pelo menos 3 opções e aplica a principal na caixa)
+  const handleImproveWithAI = async (useOriginalSource = false) => {
+    const isUsingAnAiOption = aiOptions.some(o => o.text.trim() === trimmedValue);
+    const sourceText = useOriginalSource && originalTextBeforeAI
+      ? originalTextBeforeAI
+      : (isUsingAnAiOption && originalTextBeforeAI ? originalTextBeforeAI : trimmedValue);
+
+    if (!sourceText || sourceText.length < 3 || isImprovingAI) return;
+
+    if (!isUsingAnAiOption) {
+      setOriginalTextBeforeAI(trimmedValue);
+    }
+
+    setIsImprovingAI(true);
+    setAiError(null);
+    setIsOpen(false);
+
+    try {
+      const response = await fetch('/api/improve-justification', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: sourceText,
+          category,
+          context: aiContext || label || ''
+        })
+      });
+
+      const rawBody = await response.text();
+      let data: any = null;
+      let isJson = false;
+      if (rawBody) {
+        try {
+          data = JSON.parse(rawBody);
+          isJson = true;
+        } catch {
+          isJson = false;
+        }
+      }
+
+      if (!response.ok) {
+        throw new Error(
+          (isJson && typeof data?.error === 'string' && data.error) ||
+          `Não foi possível melhorar o texto com IA no momento (HTTP ${response.status}).`
+        );
+      }
+
+      if (!isJson || !data) {
+        throw new Error('O servidor retornou uma resposta inesperada. Recarregue a página e tente novamente.');
+      }
+
+      if (typeof data.error === 'string' && data.error) {
+        throw new Error(data.error);
+      }
+
+      const rawOptions = Array.isArray(data.options) ? data.options : [];
+      const options: AiImprovedOption[] = rawOptions
+        .map((opt: any, idx: number): AiImprovedOption | null => {
+          if (typeof opt === 'string' && opt.trim().length > 0) {
+            return { style: `Opção ${idx + 1}`, text: opt.trim() };
+          }
+          if (opt && typeof opt.text === 'string' && opt.text.trim().length > 0) {
+            return {
+              style: typeof opt.style === 'string' && opt.style.trim() ? opt.style.trim() : `Opção ${idx + 1}`,
+              text: opt.text.trim()
+            };
+          }
+          return null;
+        })
+        .filter((opt: AiImprovedOption | null): opt is AiImprovedOption => Boolean(opt));
+
+      if (options.length === 0) {
+        throw new Error('A IA não retornou opções válidas. Tente novamente.');
+      }
+
+      setAiOptions(options);
+      setShowAiPanel(true);
+      onChange(options[0].text);
+    } catch (err: any) {
+      console.warn('Aviso ao melhorar justificativa com IA:', err?.message || err);
+      setAiError(err?.message || 'Erro ao conectar com o serviço de IA.');
+    } finally {
+      setIsImprovingAI(false);
+    }
+  };
+
+  const handleRestoreOriginal = () => {
+    if (originalTextBeforeAI !== null) {
+      onChange(originalTextBeforeAI);
+      setShowAiPanel(false);
+    }
+  };
+
+  const shouldUseTextarea = multiline || showAiPanel || (value && (value.length > 72 || value.includes('\n')));
+  const computedRows = multiline
+    ? Math.max(rows, value && value.length > 150 ? 4 : rows)
+    : (value && value.length > 160 ? 4 : 3);
+
   return (
     <div ref={containerRef} className={`relative space-y-1.5 ${className}`}>
       {!hideLabel && label && (
@@ -271,15 +386,15 @@ export const ReasonInputWithSave: React.FC<ReasonInputWithSaveProps> = ({
       )}
 
       {/* Caixa do Input com botões integrados */}
-      <div className="relative flex items-center">
-        {multiline ? (
+      <div className={`relative flex ${shouldUseTextarea ? 'items-start' : 'items-center'}`}>
+        {shouldUseTextarea ? (
           <textarea
-            rows={rows}
+            rows={computedRows}
             value={value}
             onChange={(e) => onChange(e.target.value)}
             onFocus={() => setIsOpen(true)}
             placeholder={placeholder}
-            className={`w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs font-semibold text-slate-800 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 pr-16 transition-all ${inputClassName}`}
+            className={`w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-800 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 pr-16 transition-all resize-y leading-relaxed ${inputClassName}`}
           />
         ) : (
           <input
@@ -292,15 +407,19 @@ export const ReasonInputWithSave: React.FC<ReasonInputWithSaveProps> = ({
           />
         )}
 
-        <div className="absolute right-2 flex items-center gap-1">
+        <div className={`absolute right-2 flex items-center gap-1 ${shouldUseTextarea ? 'top-2' : ''}`}>
           {trimmedValue.length > 0 && (
             <button
               type="button"
               onClick={() => {
                 onChange('');
                 setIsOpen(false);
+                setAiOptions([]);
+                setShowAiPanel(false);
+                setOriginalTextBeforeAI(null);
+                setAiError(null);
               }}
-              className="p-1 text-slate-400 hover:text-slate-600 rounded-md hover:bg-slate-200/60 transition-colors"
+              className="p-1 text-slate-400 hover:text-slate-600 rounded-md hover:bg-slate-200/60 transition-colors cursor-pointer"
               title="Limpar texto"
             >
               <X size={14} />
@@ -324,6 +443,153 @@ export const ReasonInputWithSave: React.FC<ReasonInputWithSaveProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Barra do Assistente de IA: Melhorar texto com IA (gera 3 opções) */}
+      {enableAiImprove && (
+        <div className="flex flex-wrap items-center justify-between gap-1.5 pt-0.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => handleImproveWithAI(false)}
+              disabled={isImprovingAI || trimmedValue.length < 3}
+              title={trimmedValue.length < 3 ? 'Digite primeiro o motivo para melhorar o texto com IA' : 'Gerar 3 versões melhoradas com IA e aplicar na caixa'}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wide border transition-all ${
+                isImprovingAI
+                  ? 'bg-indigo-100 text-indigo-800 border-indigo-300 cursor-wait'
+                  : trimmedValue.length >= 3
+                    ? 'bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white border-indigo-700 shadow-xs active:scale-95 cursor-pointer'
+                    : 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
+              }`}
+            >
+              {isImprovingAI ? (
+                <>
+                  <Loader2 size={12} className="animate-spin" />
+                  <span>Melhorando com IA...</span>
+                </>
+              ) : (
+                <>
+                  <Wand2 size={12} />
+                  <span>Melhorar texto com IA</span>
+                </>
+              )}
+            </button>
+
+            {aiOptions.length > 0 && !showAiPanel && (
+              <button
+                type="button"
+                onClick={() => setShowAiPanel(true)}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 transition-colors cursor-pointer"
+              >
+                <Sparkles size={11} />
+                <span>Ver {aiOptions.length} opções da IA</span>
+              </button>
+            )}
+          </div>
+
+          {originalTextBeforeAI !== null && originalTextBeforeAI !== trimmedValue && (
+            <button
+              type="button"
+              onClick={handleRestoreOriginal}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 border border-slate-200 transition-colors cursor-pointer"
+              title="Voltar para o texto original digitado"
+            >
+              <RotateCcw size={10} />
+              <span>Texto original</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Erro de IA */}
+      {aiError && (
+        <div className="p-2 bg-rose-50 border border-rose-200 rounded-xl flex items-start justify-between gap-2 text-[11px] text-rose-800 animate-in fade-in duration-150">
+          <div className="flex items-start gap-1.5">
+            <AlertCircle size={13} className="text-rose-600 shrink-0 mt-0.5" />
+            <span className="font-semibold leading-snug">{aiError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setAiError(null)}
+            className="text-rose-400 hover:text-rose-700 p-0.5 cursor-pointer"
+          >
+            <X size={12} />
+          </button>
+        </div>
+      )}
+
+      {/* Painel com as 3 opções melhoradas geradas pela IA */}
+      {showAiPanel && aiOptions.length > 0 && (
+        <div className="p-2.5 bg-gradient-to-br from-indigo-50/90 via-white to-violet-50/80 border border-indigo-200 rounded-2xl space-y-2 shadow-sm animate-in fade-in duration-150">
+          <div className="flex items-center justify-between gap-2 border-b border-indigo-100 pb-1.5">
+            <div className="flex items-center gap-1.5 text-indigo-950 font-black text-[10px] uppercase tracking-wider">
+              <Sparkles size={13} className="text-indigo-600 shrink-0" />
+              <span>Opções geradas pela IA ({aiOptions.length}) — clique para usar</span>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => handleImproveWithAI(true)}
+                disabled={isImprovingAI}
+                className="px-2 py-0.5 rounded-md text-[9px] font-black uppercase bg-white hover:bg-indigo-100 text-indigo-700 border border-indigo-200 transition-colors cursor-pointer disabled:opacity-50"
+                title="Gerar novas variações a partir do texto original"
+              >
+                Gerar novas
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowAiPanel(false)}
+                className="p-0.5 text-slate-400 hover:text-slate-700 rounded cursor-pointer"
+                title="Ocultar painel de opções"
+              >
+                <X size={13} />
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            {aiOptions.map((opt, idx) => {
+              const isSelected = trimmedValue === opt.text.trim();
+              return (
+                <button
+                  key={`${idx}-${opt.style}`}
+                  type="button"
+                  onClick={() => onChange(opt.text)}
+                  className={`w-full text-left p-2 rounded-xl border transition-all cursor-pointer space-y-1 ${
+                    isSelected
+                      ? 'bg-indigo-600/10 border-indigo-500 ring-1 ring-indigo-500/30 shadow-2xs'
+                      : 'bg-white hover:bg-indigo-50/60 border-slate-200 hover:border-indigo-300'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={`text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded ${
+                      isSelected
+                        ? 'bg-indigo-600 text-white'
+                        : 'bg-indigo-100 text-indigo-800'
+                    }`}>
+                      Opção {idx + 1} • {opt.style}
+                    </span>
+                    <span className={`text-[9px] font-black flex items-center gap-0.5 ${
+                      isSelected ? 'text-indigo-700' : 'text-slate-400'
+                    }`}>
+                      {isSelected ? (
+                        <>
+                          <Check size={11} />
+                          <span>Em uso na caixa</span>
+                        </>
+                      ) : (
+                        <span>Usar esta opção</span>
+                      )}
+                    </span>
+                  </div>
+                  <p className="text-[11px] font-medium text-slate-800 leading-relaxed whitespace-pre-wrap">
+                    {opt.text}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Banner de "Salvar na Relação" quando o usuário digitou uma justificativa nova */}
       {isReasonNew && trimmedValue.length > 0 && (

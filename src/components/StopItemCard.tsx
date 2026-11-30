@@ -250,6 +250,13 @@ export const StopItemCard: React.FC<StopItemCardProps> = ({
           }
           multiline={false}
           hideLabel={true}
+          aiContext={
+            type === 'manutencao'
+              ? 'Parada de Máquina por Manutenção'
+              : type === 'processo'
+                ? 'Parada de Máquina por Processo'
+                : 'Parada de Máquina (Outros Motivos)'
+          }
         />
       </div>
     </div>

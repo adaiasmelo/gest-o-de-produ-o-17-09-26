@@ -8088,9 +8088,10 @@ Atenciosamente,
       const ribbonStoppedReasonCombined = parts.join(', ') || 'Nenhum';
 
       const isProportional = proportionalGoalsResult.isProportional;
-      const finalTargetDailyM2 = isProportional
+      const hasExplicitRibbonTarget = isProportional || proportionalGoalsResult.itemCount > 0 || (Boolean(ribbonTargetDailyM2) && (parseFloat(ribbonTargetDailyM2) || 0) > 0);
+      const finalTargetDailyM2 = hasExplicitRibbonTarget
         ? proportionalGoalsResult.totalCompositeTargetM2
-        : (ribbonTargetDailyM2 ? parseFloat(ribbonTargetDailyM2) || undefined : undefined);
+        : undefined;
 
       const enrichedJumboItems = ribbonJumboItems.length > 0 ? ribbonJumboItems.map((it, idx) => {
         const calc = proportionalGoalsResult.items.find(c => c.id === it.id) || proportionalGoalsResult.items[idx];
@@ -8135,8 +8136,8 @@ Atenciosamente,
         outrosMin: outrosMinCalculado,
         outrosMotivo: ribbonOutrosStops.length > 0 ? JSON.stringify(ribbonOutrosStops) : '',
         targetDailyM2: finalTargetDailyM2,
-        nominalBaseTargetM2: proportionalGoalsResult.nominalBaseTargetM2,
-        deductedStoppageTargetM2: proportionalGoalsResult.deductedStoppageTargetM2,
+        nominalBaseTargetM2: hasExplicitRibbonTarget ? proportionalGoalsResult.nominalBaseTargetM2 : undefined,
+        deductedStoppageTargetM2: hasExplicitRibbonTarget ? proportionalGoalsResult.deductedStoppageTargetM2 : undefined,
         netWorkingHours: proportionalGoalsResult.netWorkingHours,
         availabilityFactor: proportionalGoalsResult.availabilityFactor,
         isProportionalGoal: isProportional,
@@ -12010,11 +12011,11 @@ Atenciosamente,
       });
       const [year, month] = dashboardMonth.split('-');
       const formattedMonth = `${month}/${year}`;
-      const cleanPeriod = formattedMonth.replace(/\//g, '-');
+      const monthNum = parseInt(month, 10) || month;
       setPdfModal({
         isOpen: true,
         doc,
-        filename: `Relatorio_Integrado_Extrusao_e_Fita_${cleanPeriod}.pdf`,
+        filename: `Relatório Integrado Corporativo Extrusão + Fita Referência ${monthNum} de ${year}.pdf`,
         title: `Relatório Integrado (Extrusão + Corte de Fita) — Referência: ${formattedMonth}`
       });
     } catch (err) {
@@ -21609,6 +21610,7 @@ Atenciosamente,
                             multiline={false}
                             inputClassName="!py-3.5 !text-sm sm:!text-base font-semibold rounded-xl !border-red-200"
                             loggedUserName={loggedUser?.name || 'Sistema'}
+                            aiContext="Corte de Fita - Motivo da Máquina Parada"
                           />
                         </div>
                       </div>
@@ -21705,6 +21707,7 @@ Atenciosamente,
                                       multiline={false}
                                       inputClassName="!py-3 sm:!py-3.5 !text-sm sm:!text-base font-semibold rounded-xl"
                                       loggedUserName={loggedUser?.name || 'Sistema'}
+                                      aiContext="Corte de Fita - Máquina em Manutenção"
                                     />
                                   </div>
                                 </div>
@@ -22743,6 +22746,7 @@ Atenciosamente,
                                         multiline={false}
                                         inputClassName="!py-3 sm:!py-3.5 !text-sm sm:!text-base font-semibold rounded-xl"
                                         loggedUserName={loggedUser?.name || 'Sistema'}
+                                        aiContext="Corte de Fita - Parada de Manutenção"
                                       />
                                     </div>
                                   </div>
@@ -22824,6 +22828,7 @@ Atenciosamente,
                                         multiline={false}
                                         inputClassName="!py-3 sm:!py-3.5 !text-sm sm:!text-base font-semibold rounded-xl"
                                         loggedUserName={loggedUser?.name || 'Sistema'}
+                                        aiContext="Corte de Fita - Parada de Processo"
                                       />
                                     </div>
                                   </div>
@@ -22905,6 +22910,7 @@ Atenciosamente,
                                         multiline={false}
                                         inputClassName="!py-3 sm:!py-3.5 !text-sm sm:!text-base font-semibold rounded-xl"
                                         loggedUserName={loggedUser?.name || 'Sistema'}
+                                        aiContext="Corte de Fita - Outras Paradas"
                                       />
                                     </div>
                                   </div>

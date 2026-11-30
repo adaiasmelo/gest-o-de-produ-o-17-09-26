@@ -43,6 +43,80 @@ const formatHours = (min: number): string => {
   return hrs.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' h';
 };
 
+const getRibbonEntryNonConforming = (e: any): { tipo1: number; tipo2: number; total: number } => {
+  const calcRollsM2 = (rolls: number, widthMm: number, lengthM: number) =>
+    rolls > 0 && widthMm > 0 && lengthM > 0 ? (widthMm / 1000) * lengthM * rolls : 0;
+
+  let t1 = 0;
+  let t2 = 0;
+
+  if (Array.isArray(e?.jumboItems) && e.jumboItems.length > 0) {
+    let itemsRejSum = 0;
+    e.jumboItems.forEach((it: any) => {
+      const w = Number(it?.rollWidth ?? e?.rollWidth ?? 0);
+      const l = Number(it?.rollLength ?? e?.rollLength ?? 0);
+      const itT1 = Number(it?.m2Tipo1 || 0) || calcRollsM2(Number(it?.rollsTipo1 || 0), w, l);
+      const itT2 = Number(it?.m2Tipo2 || 0) || calcRollsM2(Number(it?.rollsTipo2 || 0), w, l);
+      if (itT1 + itT2 > 0) {
+        t1 += itT1;
+        t2 += itT2;
+      } else if (Number(it?.rejectedM2 || 0) > 0) {
+        t1 += Number(it.rejectedM2 || 0);
+      }
+      itemsRejSum += Number(it?.rejectedM2 || 0);
+    });
+    if (t1 + t2 === 0) {
+      const rootT1 = Number(e?.m2Tipo1 || 0) || calcRollsM2(Number(e?.rollsTipo1 || 0), Number(e?.rollWidth || 0), Number(e?.rollLength || 0));
+      const rootT2 = Number(e?.m2Tipo2 || 0) || calcRollsM2(Number(e?.rollsTipo2 || 0), Number(e?.rollWidth || 0), Number(e?.rollLength || 0));
+      if (rootT1 + rootT2 > 0) {
+        t1 = rootT1;
+        t2 = rootT2;
+      } else {
+        t1 = itemsRejSum > 0 ? itemsRejSum : Number(e?.rejectedM2 || 0);
+      }
+    }
+  } else {
+    const w = Number(e?.rollWidth || 0);
+    const l = Number(e?.rollLength || 0);
+    t1 = Number(e?.m2Tipo1 || 0) || calcRollsM2(Number(e?.rollsTipo1 || 0), w, l);
+    t2 = Number(e?.m2Tipo2 || 0) || calcRollsM2(Number(e?.rollsTipo2 || 0), w, l);
+    if (t1 + t2 === 0 && Number(e?.rejectedM2 || 0) > 0) {
+      t1 = Number(e.rejectedM2 || 0);
+    }
+  }
+
+  const sumT1T2 = t1 + t2;
+  const total = sumT1T2 > 0 ? sumT1T2 : Number(e?.rejectedM2 || 0);
+  return { tipo1: t1, tipo2: t2, total };
+};
+
+const getRibbonEntryProducedM2 = (e: any): number => {
+  const direct = Number(e?.producedM2 || 0);
+  if (direct > 0) return direct;
+  if (Array.isArray(e?.jumboItems) && e.jumboItems.length > 0) {
+    return e.jumboItems.reduce((acc: number, it: any) => acc + Number(it?.producedM2 || 0), 0);
+  }
+  return 0;
+};
+
+const getRibbonEntryRollsCount = (e: any): number => {
+  const direct = Number(e?.rollsCount || 0);
+  if (direct > 0) return direct;
+  if (Array.isArray(e?.jumboItems) && e.jumboItems.length > 0) {
+    return e.jumboItems.reduce((acc: number, it: any) => acc + Number(it?.rollsCount || 0), 0);
+  }
+  return 0;
+};
+
+const getRibbonEntryWasteWeight = (e: any): number => {
+  const direct = Number(e?.wasteWeight || 0);
+  if (direct > 0) return direct;
+  if (Array.isArray(e?.jumboItems) && e.jumboItems.length > 0) {
+    return e.jumboItems.reduce((acc: number, it: any) => acc + Number(it?.wasteWeight || 0), 0);
+  }
+  return 0;
+};
+
 /**
  * Desenha o cabeçalho oficial Manupackaging em qualquer página
  */
@@ -217,11 +291,11 @@ export const generateRibbonMonthlyReportPDF = async ({
   let prevWultec = 0;
   let prevWaste = 0;
 
-  const isMachineMatch = (mName: string | undefined, key: 'ghezzi' | 'lintech' | 'wultec') => {
+  const isMachineMatch = (mName: string | undefined, key: 'ghezzi' | 'lintech' | 'wultec' | 'wutec') => {
     const m = (mName || '').toLowerCase().trim();
-    if (key === 'ghezzi') return m.includes('gehl') || m.includes('ghezze') || m.includes('ghezzi') || m.includes('giese');
+    if (key === 'ghezzi') return m.includes('gehl') || m.includes('ghezze') || m.includes('ghezzi') || m.includes('giese') || m.includes('geze');
     if (key === 'lintech') return m.includes('lintec') || m.includes('lintech');
-    if (key === 'wultec') return m.includes('wultec') || m.includes('ultech') || m.includes('wutec') || m.includes('utec');
+    if (key === 'wultec' || key === 'wutec') return m.includes('wultec') || m.includes('wult') || m.includes('ultech') || m.includes('ultec') || m.includes('wutec') || m.includes('wut') || m.includes('utec') || m.includes('uteck') || m.includes('otec') || m.includes('oltech') || m.includes('rebobinad');
     return false;
   };
 
@@ -331,9 +405,14 @@ export const generateRibbonMonthlyReportPDF = async ({
     let wasteKg = 0;
     let stopsMin = 0;
     let rejectedM2 = 0;
+    let tipo1M2 = 0;
+    let tipo2M2 = 0;
     currentMonthEntries.filter(e => isMachineMatch(e.machine, m.key === 'ghezze' ? 'ghezzi' : m.key)).forEach(e => {
-      wasteKg += (e.wasteWeight || 0);
-      rejectedM2 += (e.rejectedM2 || 0);
+      const nc = getRibbonEntryNonConforming(e);
+      wasteKg += getRibbonEntryWasteWeight(e);
+      rejectedM2 += nc.total;
+      tipo1M2 += nc.tipo1;
+      tipo2M2 += nc.tipo2;
       stopsMin += (e.stoppedMinutes || 0) || ((e.manutencaoMin || 0) + (e.processoMin || 0) + (e.outrosMin || 0));
     });
 
@@ -343,6 +422,8 @@ export const generateRibbonMonthlyReportPDF = async ({
       name: m.label,
       monthProd: m.month,
       rejectedM2,
+      tipo1M2,
+      tipo2M2,
       monthGross,
       goal: m.goal,
       percent: m.percent,
@@ -371,6 +452,8 @@ export const generateRibbonMonthlyReportPDF = async ({
 
   const totalMacGross = machinesStats.reduce((a: number, b: any) => a + b.monthGross, 0);
   const totalMacRej = machinesStats.reduce((a: number, b: any) => a + b.rejectedM2, 0);
+  const totalMacT1 = machinesStats.reduce((a: number, b: any) => a + (b.tipo1M2 || 0), 0);
+  const totalMacT2 = machinesStats.reduce((a: number, b: any) => a + (b.tipo2M2 || 0), 0);
   const totalMacProd = machinesStats.reduce((a: number, b: any) => a + b.monthProd, 0);
   const totalMacGoal = machinesStats.reduce((a: number, b: any) => a + b.goal, 0);
   const totalMacFalta = Math.max(0, totalMacGoal - totalMacProd);
@@ -425,11 +508,20 @@ export const generateRibbonMonthlyReportPDF = async ({
   });
 
   yPos = (doc as any).lastAutoTable.finalY + 4;
+  checkYPage(14);
   doc.setFont('helvetica', 'italic');
   doc.setFontSize(7);
   doc.setTextColor(100, 116, 139);
-  doc.text(`* Identificação de Produção: Volume Bruto (${formatM2(totalMacGross)}) inclui perdas operacionais e não conformidades (${formatM2(totalMacRej)}). Produção Líquida final: ${formatM2(totalMacProd)}.`, 14, yPos);
-  yPos += 5;
+  const ribStandaloneLegendLines = doc.splitTextToSize(
+    `* Identificação de Produção: Volume Bruto (${formatM2(totalMacGross)}) inclui perdas operacionais e Material Não Conforme (${formatM2(totalMacRej)} — Tipo 1: ${formatM2(totalMacT1)} | Tipo 2: ${formatM2(totalMacT2)}). Produção Líquida final: ${formatM2(totalMacProd)}.`,
+    pageWidth - 28
+  );
+  checkYPage(ribStandaloneLegendLines.length * 3.8 + 4);
+  doc.setFont('helvetica', 'italic');
+  doc.setFontSize(7);
+  doc.setTextColor(100, 116, 139);
+  doc.text(ribStandaloneLegendLines, 14, yPos);
+  yPos += ribStandaloneLegendLines.length * 3.8 + 3;
 
   // 3. DESEMPENHO POR TURNO NO CORTE DE FITA (Consolidado no turno COMERCIAL)
   const shiftMap: Record<string, { name: string; prod: number; rejected: number; gross: number; waste: number; stops: number }> = {
@@ -437,12 +529,12 @@ export const generateRibbonMonthlyReportPDF = async ({
   };
   currentMonthEntries.forEach(e => {
     const sName = 'COMERCIAL';
-    const pNet = (e.producedM2 || 0);
-    const pRej = (e.rejectedM2 || 0);
+    const pNet = getRibbonEntryProducedM2(e);
+    const pRej = getRibbonEntryNonConforming(e).total;
     shiftMap[sName].prod += pNet;
     shiftMap[sName].rejected += pRej;
     shiftMap[sName].gross += pNet + pRej;
-    shiftMap[sName].waste += (e.wasteWeight || 0);
+    shiftMap[sName].waste += getRibbonEntryWasteWeight(e);
     shiftMap[sName].stops += (e.stoppedMinutes || 0) || ((e.manutencaoMin || 0) + (e.processoMin || 0) + (e.outrosMin || 0));
   });
 
@@ -550,14 +642,14 @@ export const generateRibbonMonthlyReportPDF = async ({
       };
     }
     const op = opMap[opName];
-    const pNet = (e.producedM2 || 0);
-    const pRej = (e.rejectedM2 || 0);
+    const pNet = getRibbonEntryProducedM2(e);
+    const pRej = getRibbonEntryNonConforming(e).total;
     op.prod += pNet;
     op.rejected += pRej;
     op.gross += pNet + pRej;
-    op.waste += (e.wasteWeight || 0);
+    op.waste += getRibbonEntryWasteWeight(e);
     op.jumbo += (e.jumboM2 || 0);
-    op.rolls += (e.rollsCount || 0);
+    op.rolls += getRibbonEntryRollsCount(e);
     op.manut += (e.manutencaoMin || 0);
     op.proc += (e.processoMin || 0);
     op.outros += (e.outrosMin || 0);
@@ -894,6 +986,10 @@ export const generateIntegratedMonthlyReportPDF = async ({
   const [year, month] = dashboardMonth.split('-');
   const formattedMonth = `${month}/${year}`;
   const refPeriod = formattedMonth;
+  const monthNum = parseInt(month, 10) || month;
+  doc.setProperties({
+    title: `Relatório Integrado Corporativo Extrusão + Fita Referência ${monthNum} de ${year}`
+  });
 
   let yPos = 38;
 
@@ -969,16 +1065,16 @@ export const generateIntegratedMonthlyReportPDF = async ({
   // Volume Consolidado de Corte de Fita (calculado com a mesma regra de matching do dashboard)
   const currentMonthRibbonEntries = ribbonEntries.filter(e => e && typeof e.date === 'string' && e.date.startsWith(dashboardMonth));
   const ribMacMap: Record<string, any> = {
-    'Ghezzi': { name: 'Ghezzi', prodNet: 0, rejected: 0, prodGross: 0, waste: 0, wasteM2: 0, rolls: 0, stops: 0 },
-    'Lintech': { name: 'Lintech', prodNet: 0, rejected: 0, prodGross: 0, waste: 0, wasteM2: 0, rolls: 0, stops: 0 },
-    'Wultec': { name: 'Wultec', prodNet: 0, rejected: 0, prodGross: 0, waste: 0, wasteM2: 0, rolls: 0, stops: 0 }
+    'Ghezzi': { name: 'Ghezzi', prodNet: 0, rejected: 0, tipo1: 0, tipo2: 0, prodGross: 0, waste: 0, wasteM2: 0, rolls: 0, stops: 0 },
+    'Lintech': { name: 'Lintech', prodNet: 0, rejected: 0, tipo1: 0, tipo2: 0, prodGross: 0, waste: 0, wasteM2: 0, rolls: 0, stops: 0 },
+    'Wultec': { name: 'Wultec', prodNet: 0, rejected: 0, tipo1: 0, tipo2: 0, prodGross: 0, waste: 0, wasteM2: 0, rolls: 0, stops: 0 }
   };
 
   const matchRibMachine = (entryMachine: string | undefined, targetKey: 'ghezze' | 'lintech' | 'wutec') => {
     const m = (entryMachine || '').toLowerCase().trim();
     if (targetKey === 'ghezze') return m.includes('gehl') || m.includes('ghezze') || m.includes('ghezzi') || m.includes('giese') || m.includes('geze');
     if (targetKey === 'lintech') return m.includes('lintec') || m.includes('lintech');
-    if (targetKey === 'wutec') return m.includes('wultec') || m.includes('ultech') || m.includes('ultec') || m.includes('wutec') || m.includes('utec') || m.includes('uteck');
+    if (targetKey === 'wutec') return m.includes('wultec') || m.includes('wult') || m.includes('ultech') || m.includes('ultec') || m.includes('wutec') || m.includes('wut') || m.includes('utec') || m.includes('uteck') || m.includes('otec') || m.includes('oltech') || m.includes('rebobinad');
     return false;
   };
 
@@ -993,20 +1089,25 @@ export const generateIntegratedMonthlyReportPDF = async ({
     }
 
     if (mKey && ribMacMap[mKey]) {
-      const pNet = (e.producedM2 || 0);
-      const pRej = (e.rejectedM2 || 0);
+      const pNet = getRibbonEntryProducedM2(e);
+      const nc = getRibbonEntryNonConforming(e);
+      const pRej = nc.total;
       const wM2 = getEntryWasteM2(e);
       ribMacMap[mKey].prodNet += pNet;
+      ribMacMap[mKey].tipo1 += nc.tipo1;
+      ribMacMap[mKey].tipo2 += nc.tipo2;
       ribMacMap[mKey].rejected += pRej;
       ribMacMap[mKey].prodGross += pNet + pRej;
-      ribMacMap[mKey].waste += (e.wasteWeight || 0);
+      ribMacMap[mKey].waste += getRibbonEntryWasteWeight(e);
       ribMacMap[mKey].wasteM2 += wM2;
-      ribMacMap[mKey].rolls += (e.rollsCount || 0);
+      ribMacMap[mKey].rolls += getRibbonEntryRollsCount(e);
       ribMacMap[mKey].stops += (e.stoppedMinutes || 0) || ((e.manutencaoMin || 0) + (e.processoMin || 0) + (e.outrosMin || 0));
     }
   });
 
   const totalRibMacNet = Object.values(ribMacMap).reduce((a: number, b: any) => a + b.prodNet, 0);
+  const totalRibMacT1 = Object.values(ribMacMap).reduce((a: number, b: any) => a + b.tipo1, 0);
+  const totalRibMacT2 = Object.values(ribMacMap).reduce((a: number, b: any) => a + b.tipo2, 0);
   const totalRibMacRej = Object.values(ribMacMap).reduce((a: number, b: any) => a + b.rejected, 0);
   const totalRibMacGross = Object.values(ribMacMap).reduce((a: number, b: any) => a + b.prodGross, 0);
   const totalRibMacRolls = Object.values(ribMacMap).reduce((a: number, b: any) => a + b.rolls, 0);
@@ -1056,6 +1157,7 @@ export const generateIntegratedMonthlyReportPDF = async ({
 
   autoTable(doc, {
     startY: yPos,
+    margin: { left: 14, right: 14 },
     head: execTableHead,
     body: execTableBody,
     theme: 'grid',
@@ -1072,10 +1174,10 @@ export const generateIntegratedMonthlyReportPDF = async ({
       halign: 'center'
     },
     columnStyles: {
-      0: { fontStyle: 'bold', halign: 'left', cellWidth: 64 },
+      0: { fontStyle: 'bold', halign: 'left', cellWidth: 56 },
       1: { cellWidth: 26 },
-      2: { fontStyle: 'bold', textColor: [37, 99, 235], cellWidth: 30 },
-      3: { fontStyle: 'bold', cellWidth: 22 },
+      2: { fontStyle: 'bold', textColor: [37, 99, 235], cellWidth: 28 },
+      3: { fontStyle: 'bold', cellWidth: 26 },
       4: { textColor: [220, 38, 38], cellWidth: 22 },
       5: { cellWidth: 24, fontSize: 7 }
     }
@@ -1128,6 +1230,7 @@ export const generateIntegratedMonthlyReportPDF = async ({
 
   autoTable(doc, {
     startY: yPos,
+    margin: { left: 14, right: 14 },
     head: compCorpHead,
     body: compCorpBody,
     theme: 'grid',
@@ -1243,6 +1346,7 @@ export const generateIntegratedMonthlyReportPDF = async ({
 
   autoTable(doc, {
     startY: yPos,
+    margin: { left: 14, right: 14 },
     head: extMacHead,
     body: extMacBody,
     foot: extMacFoot,
@@ -1311,6 +1415,7 @@ export const generateIntegratedMonthlyReportPDF = async ({
 
   autoTable(doc, {
     startY: yPos,
+    margin: { left: 14, right: 14 },
     head: eremaMacHead,
     body: eremaMacBody,
     foot: eremaMacFoot,
@@ -1340,12 +1445,21 @@ export const generateIntegratedMonthlyReportPDF = async ({
     }
   });
 
-  yPos = (doc as any).lastAutoTable.finalY + 3;
+  yPos = (doc as any).lastAutoTable.finalY + 3.5;
+  checkYPage(14);
   doc.setFont('helvetica', 'italic');
   doc.setFontSize(7);
   doc.setTextColor(100, 116, 139);
-  doc.text(`* Conciliação Fabril: Extrusão Primária (Cast 1 + Cast 2) totaliza ${formatWeight(totalCastNet)}. Reciclagem Erema totaliza ${formatWeight(eremaNet)}. Total integrado: ${formatWeight(totalCastNet + eremaNet)}.`, 14, yPos);
-  yPos += 7;
+  const extFootnoteLines = doc.splitTextToSize(
+    `* Conciliação Fabril: Extrusão Primária (Cast 1 + Cast 2) totaliza ${formatWeight(totalCastNet)}. Reciclagem Erema totaliza ${formatWeight(eremaNet)}. Total integrado: ${formatWeight(totalCastNet + eremaNet)}.`,
+    pageWidth - 28
+  );
+  checkYPage(extFootnoteLines.length * 3.8 + 4);
+  doc.setFont('helvetica', 'italic');
+  doc.setFontSize(7);
+  doc.setTextColor(100, 116, 139);
+  doc.text(extFootnoteLines, 14, yPos);
+  yPos += extFootnoteLines.length * 3.8 + 4;
 
   // 3. EQUIPAMENTOS DE CORTE DE FITA
   checkYPage(35);
@@ -1385,6 +1499,7 @@ export const generateIntegratedMonthlyReportPDF = async ({
 
   autoTable(doc, {
     startY: yPos,
+    margin: { left: 14, right: 14 },
     head: ribMacHead,
     body: ribMacBody,
     foot: ribMacFoot,
@@ -1418,11 +1533,18 @@ export const generateIntegratedMonthlyReportPDF = async ({
   });
 
   yPos = (doc as any).lastAutoTable.finalY + 4;
+  checkYPage(14);
   doc.setFont('helvetica', 'italic');
   doc.setFontSize(7);
   doc.setTextColor(100, 116, 139);
-  doc.text(`* Identificação de Volume: A Produção Bruta (${formatM2(totalRibMacGross)}) contempla o volume total processado incluindo perdas. Descontando os ${formatM2(totalRibMacRej)} de não conformidade, a Produção Líquida Conforme é ${formatM2(totalRibMacNet)}.`, 14, yPos);
-  yPos += 6;
+  const ribMacFootnoteText = `* Identificação de Volume: A Produção Bruta (${formatM2(totalRibMacGross)}) contempla o volume total processado incluindo perdas não conformes. Descontando os ${formatM2(totalRibMacRej)} de Material Não Conforme (Tipo 1: ${formatM2(totalRibMacT1)} | Tipo 2: ${formatM2(totalRibMacT2)}), a Produção Líquida Conforme é ${formatM2(totalRibMacNet)}. O Lixo gerado é contabilizado separadamente na coluna Lixo.`;
+  const ribMacFootnoteLines = doc.splitTextToSize(ribMacFootnoteText, pageWidth - 28);
+  checkYPage(ribMacFootnoteLines.length * 3.8 + 4);
+  doc.setFont('helvetica', 'italic');
+  doc.setFontSize(7);
+  doc.setTextColor(100, 116, 139);
+  doc.text(ribMacFootnoteLines, 14, yPos);
+  yPos += ribMacFootnoteLines.length * 3.8 + 4;
 
   // 4. DESEMPENHO POR TURNO OPERACIONAL (EXTRUSÃO E CORTE DE FITA)
   checkYPage(35);
@@ -1459,13 +1581,13 @@ export const generateIntegratedMonthlyReportPDF = async ({
   };
   currentMonthRibbonEntries.forEach(e => {
     const s = 'COMERCIAL';
-    const pNet = (e.producedM2 || 0);
-    const pRej = (e.rejectedM2 || 0);
+    const pNet = getRibbonEntryProducedM2(e);
+    const pRej = getRibbonEntryNonConforming(e).total;
     const wM2 = getEntryWasteM2(e);
     ribShifts[s].prodNet += pNet;
     ribShifts[s].rejected += pRej;
     ribShifts[s].prodGross += pNet + pRej;
-    ribShifts[s].waste += (e.wasteWeight || 0);
+    ribShifts[s].waste += getRibbonEntryWasteWeight(e);
     ribShifts[s].wasteM2 += wM2;
   });
   const ribShiftsList = Object.entries(ribShifts).map(([name, data]) => ({ name, ...data }));
@@ -1487,6 +1609,7 @@ export const generateIntegratedMonthlyReportPDF = async ({
 
   autoTable(doc, {
     startY: yPos,
+    margin: { left: 14, right: 14 },
     head: extShiftHead,
     body: extShiftBody,
     foot: extShiftFoot,
@@ -1526,6 +1649,7 @@ export const generateIntegratedMonthlyReportPDF = async ({
 
   autoTable(doc, {
     startY: yPos,
+    margin: { left: 14, right: 14 },
     head: ribShiftHead,
     body: ribShiftBody,
     foot: ribShiftFoot,
@@ -1600,6 +1724,7 @@ export const generateIntegratedMonthlyReportPDF = async ({
 
     autoTable(doc, {
       startY: yPos,
+      margin: { left: 14, right: 14 },
       head: extOpHead,
       body: extOpBody,
       foot: extOpFoot,
@@ -1672,6 +1797,7 @@ export const generateIntegratedMonthlyReportPDF = async ({
 
     autoTable(doc, {
       startY: yPos,
+      margin: { left: 14, right: 14 },
       head: eremaOpHead,
       body: eremaOpBody,
       foot: eremaOpFoot,
@@ -1709,15 +1835,15 @@ export const generateIntegratedMonthlyReportPDF = async ({
   currentMonthRibbonEntries.forEach(e => {
     const op = (e.operator || 'Sem Nome').trim().toUpperCase();
     if (!ribOps[op]) ribOps[op] = { name: op, prodNet: 0, rejected: 0, prodGross: 0, waste: 0, wasteM2: 0, rolls: 0, stops: 0 };
-    const pNet = (e.producedM2 || 0);
-    const pRej = (e.rejectedM2 || 0);
+    const pNet = getRibbonEntryProducedM2(e);
+    const pRej = getRibbonEntryNonConforming(e).total;
     const wM2 = getEntryWasteM2(e);
     ribOps[op].prodNet += pNet;
     ribOps[op].rejected += pRej;
     ribOps[op].prodGross += pNet + pRej;
-    ribOps[op].waste += (e.wasteWeight || 0);
+    ribOps[op].waste += getRibbonEntryWasteWeight(e);
     ribOps[op].wasteM2 += wM2;
-    ribOps[op].rolls += (e.rollsCount || 0);
+    ribOps[op].rolls += getRibbonEntryRollsCount(e);
     ribOps[op].stops += (e.stoppedMinutes || 0) || ((e.manutencaoMin || 0) + (e.processoMin || 0) + (e.outrosMin || 0));
   });
 
@@ -1761,6 +1887,7 @@ export const generateIntegratedMonthlyReportPDF = async ({
 
     autoTable(doc, {
       startY: yPos,
+      margin: { left: 14, right: 14 },
       head: ribOpHead,
       body: ribOpBody,
       foot: ribOpFoot,
@@ -1807,30 +1934,22 @@ export const generateIntegratedMonthlyReportPDF = async ({
   const eremaPalletsCount = eremaNet > 0 ? (eremaNet / 1100).toFixed(1) : '0';
   const eremaVolumeFormat = `${formatWeight(eremaNet)} (${eremaPalletsCount} pallets)`;
 
-  // Detalhamento de Fita: Não Conforme Tipo 1 / Tipo 2 / Total (m²)
-  let ribTotalM2Tipo1 = 0;
-  let ribTotalM2Tipo2 = 0;
-  currentMonthRibbonEntries.forEach(e => {
-    ribTotalM2Tipo1 += (e.m2Tipo1 || 0);
-    ribTotalM2Tipo2 += (e.m2Tipo2 || 0);
-  });
+  // Detalhamento de Fita: Não Conforme Tipo 1 + Tipo 2 por máquina e Lixo por máquina
+  const formatMacNc = (m: any) => {
+    if (m.tipo1 > 0 || m.tipo2 > 0) {
+      return `${formatM2(m.rejected)} (T1: ${formatM2(m.tipo1)} | T2: ${formatM2(m.tipo2)})`;
+    }
+    return formatM2(m.rejected);
+  };
 
   const ribbonSubRows: any[] = [
-    ['LIXO DE CORTE', 'Ghezzi', formatM2(ribMacMap['Ghezzi'].wasteM2), 'Descarte Controlado / Enfarfamento'],
-    ['LIXO DE CORTE', 'Lintech', formatM2(ribMacMap['Lintech'].wasteM2), 'Descarte Controlado / Enfarfamento'],
-    ['LIXO DE CORTE', 'Wultec / Ultratec', formatM2(ribMacMap['Wultec'].wasteM2), 'Descarte Controlado / Enfarfamento']
+    ['LIXO DE CORTE', 'Ghezzi', formatM2(ribMacMap['Ghezzi'].wasteM2), 'Descarte Controlado / Enfardamento'],
+    ['LIXO DE CORTE', 'Lintech', formatM2(ribMacMap['Lintech'].wasteM2), 'Descarte Controlado / Enfardamento'],
+    ['LIXO DE CORTE', 'Wultec', formatM2(ribMacMap['Wultec'].wasteM2), 'Descarte Controlado / Enfardamento'],
+    ['NÃO CONFORME (TIPO 1 + TIPO 2)', 'Ghezzi', formatMacNc(ribMacMap['Ghezzi']), 'Segregação Operacional / Segunda Linha'],
+    ['NÃO CONFORME (TIPO 1 + TIPO 2)', 'Lintech', formatMacNc(ribMacMap['Lintech']), 'Segregação Operacional / Segunda Linha'],
+    ['NÃO CONFORME (TIPO 1 + TIPO 2)', 'Wultec', formatMacNc(ribMacMap['Wultec']), 'Segregação Operacional / Segunda Linha']
   ];
-
-  if (ribTotalM2Tipo1 > 0 || ribTotalM2Tipo2 > 0) {
-    if (ribTotalM2Tipo1 > 0) {
-      ribbonSubRows.push(['NÃO CONFORME TIPO 1', 'Corte de Fita', formatM2(ribTotalM2Tipo1), 'Segregação Operacional / Segunda Linha']);
-    }
-    if (ribTotalM2Tipo2 > 0) {
-      ribbonSubRows.push(['NÃO CONFORME TIPO 2', 'Corte de Fita', formatM2(ribTotalM2Tipo2), 'Segregação Operacional / Segunda Linha']);
-    }
-  } else if (totalRibMacRej > 0) {
-    ribbonSubRows.push(['NÃO CONFORME (TIPO 1 & 2)', 'Corte de Fita', formatM2(totalRibMacRej), 'Segregação Operacional / Segunda Linha']);
-  }
 
   const wasteSummaryHead = [['SETOR', 'TIPO DE RESÍDUO / MATERIAL', 'ORIGEM', 'VOLUME APURADO', 'DESTINAÇÃO OPERACIONAL']];
   const wasteSummaryBody: any[] = [
@@ -1916,7 +2035,7 @@ export const generateIntegratedMonthlyReportPDF = async ({
     ['RECICLAGEM', 'Erema 1', formatHours(eremaStops), `${totalAllPlantStops > 0 ? ((eremaStops / totalAllPlantStops) * 100).toFixed(1) : 0}%`, getAvailStr(eremaStops)],
     [{ content: 'CORTE DE FITA', rowSpan: 3, styles: { valign: 'middle', halign: 'center', fontStyle: 'bold' } }, 'Ghezzi', formatHours(ribMacMap['Ghezzi'].stops), `${totalAllPlantStops > 0 ? ((ribMacMap['Ghezzi'].stops / totalAllPlantStops) * 100).toFixed(1) : 0}%`, getAvailStr(ribMacMap['Ghezzi'].stops)],
     ['Lintech', formatHours(ribMacMap['Lintech'].stops), `${totalAllPlantStops > 0 ? ((ribMacMap['Lintech'].stops / totalAllPlantStops) * 100).toFixed(1) : 0}%`, getAvailStr(ribMacMap['Lintech'].stops)],
-    ['Wultec / Ultratec', formatHours(ribMacMap['Wultec'].stops), `${totalAllPlantStops > 0 ? ((ribMacMap['Wultec'].stops / totalAllPlantStops) * 100).toFixed(1) : 0}%`, getAvailStr(ribMacMap['Wultec'].stops)]
+    ['Wultec', formatHours(ribMacMap['Wultec'].stops), `${totalAllPlantStops > 0 ? ((ribMacMap['Wultec'].stops / totalAllPlantStops) * 100).toFixed(1) : 0}%`, getAvailStr(ribMacMap['Wultec'].stops)]
   ];
   const stopsSummaryFoot = [
     ['TOTAL', 'Todas as Máquinas', formatHours(totalAllPlantStops), '100.0%', `${totalPlantAvail.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`]

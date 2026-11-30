@@ -172,6 +172,86 @@ html, body {
   .no-print {
     display: none !important;
   }
+
+  @page {
+    size: A4 portrait;
+    margin: 0;
+  }
+
+  html,
+  body {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body.bonus-manual-print-active,
+  html:has(body.bonus-manual-print-active) {
+    overflow: visible !important;
+    height: auto !important;
+    max-height: none !important;
+    width: 210mm !important;
+    max-width: 210mm !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+  }
+
+  body.bonus-manual-print-active > *:not(#bonus-manual-print-portal) {
+    display: none !important;
+  }
+
+  #bonus-manual-print-portal {
+    display: block !important;
+    width: 210mm !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+  }
+
+  .manual-a4-page {
+    position: relative !important;
+    overflow: hidden !important;
+    width: 210mm !important;
+    height: 297mm !important;
+    max-height: 297mm !important;
+    margin: 0 !important;
+    padding: 15mm 16mm 15mm 16mm !important;
+    background: #ffffff !important;
+    box-sizing: border-box !important;
+    display: flex !important;
+    flex-direction: column !important;
+    justify-content: space-between !important;
+    page-break-after: always !important;
+    break-after: page !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .manual-a4-page:last-child {
+    page-break-after: auto !important;
+    break-after: auto !important;
+  }
+
+  .manual-a4-watermark-svg {
+    position: absolute !important;
+    z-index: 0 !important;
+    pointer-events: none !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .manual-a4-frame {
+    position: absolute !important;
+    z-index: 0 !important;
+    pointer-events: none !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .manual-a4-content {
+    position: relative !important;
+    z-index: 1 !important;
+  }
 }
 
 #personnel-board-container { 

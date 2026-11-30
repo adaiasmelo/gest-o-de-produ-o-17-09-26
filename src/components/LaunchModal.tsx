@@ -2387,14 +2387,16 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
             <div className="p-3 bg-red-50 border border-red-200 rounded-xl space-y-2 animate-in fade-in duration-300">
               <div className="flex items-center gap-2 text-red-700 font-black text-[10px] uppercase tracking-widest"><CalendarX size={14} /> Motivo da Parada Total</div>
               <div>
-                <label className="text-[8px] font-black text-red-500 uppercase">Descrição do Motivo</label>
-                <input 
-                  type="text" 
-                  name="noWorkReason" 
-                  value={formData.noWorkReason} 
-                  onChange={handleChange} 
-                  placeholder="Ex: Falta de energia, feriado, falta de pessoal..." 
-                  className="w-full mt-0.5 bg-white border border-red-200 rounded-lg px-2.5 py-1 text-xs font-bold focus:outline-none focus:ring-1 focus:ring-red-500/20" 
+                <label className="text-[8px] font-black text-red-500 uppercase block mb-1">Descrição do Motivo</label>
+                <ReasonInputWithSave
+                  category="paradas_outros"
+                  value={formData.noWorkReason}
+                  onChange={(val) => setFormData(prev => ({ ...prev, noWorkReason: val }))}
+                  placeholder="Ex: Falta de energia, feriado, falta de pessoal..."
+                  loggedUserName={formData.operator || 'Sistema'}
+                  hideLabel={true}
+                  aiContext="Motivo da Parada Total da Máquina"
+                  inputClassName="!bg-white !border-red-200 !py-1.5 !text-xs focus:!ring-red-500/20"
                 />
               </div>
             </div>
@@ -2527,6 +2529,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                         multiline={true}
                         rows={2}
                         loggedUserName={formData.operator || 'Sistema'}
+                        aiContext={`Parada Avulsa (${activeStoppageCategory})`}
                       />
                     </div>
                   </div>
@@ -3060,6 +3063,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                           placeholder="Descreva detalhadamente como e por que aconteceu a perda Eco A..."
                           loggedUserName={formData.operator || 'Sistema'}
                           hideLabel={true}
+                          aiContext="Justificativa de Perda Eco A (Refugo Limpo)"
                           inputClassName="!py-1.5 !text-[11px]"
                         />
                       </div>
@@ -3157,6 +3161,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                               placeholder="Descreva o motivo (ex: ajuste de bobina, troca de micragem, acerto de velocidade...)"
                               loggedUserName={formData.operator || 'Sistema'}
                               hideLabel={true}
+                              aiContext="Justificativa de Perda Eco B Produção"
                               inputClassName="!py-1.5 !text-[11px]"
                             />
                           </div>
@@ -3245,6 +3250,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                           placeholder="Descreva o motivo de manutenção..."
                           loggedUserName={formData.operator || 'Sistema'}
                           hideLabel={true}
+                          aiContext="Justificativa de Perda Eco B Manutenção"
                           inputClassName="!py-1.5 !text-[11px]"
                         />
                       </div>
@@ -3312,6 +3318,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                           placeholder="Descreva detalhadamente como e por que aconteceu a perda de Borra..."
                           loggedUserName={formData.operator || 'Sistema'}
                           hideLabel={true}
+                          aiContext="Justificativa de Perda de Borra Total"
                           inputClassName="!py-1.5 !text-[11px]"
                         />
                       </div>
