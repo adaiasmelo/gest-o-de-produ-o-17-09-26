@@ -21,10 +21,11 @@ import {
   WUTEC_TECHNICAL_PRESETS
 } from "../utils/ribbonStandardGoals";
 import { ScreensaverSettings } from "../utils/screensaverUtils";
+import { syncPwaLogoIcons } from "../utils/pwaLogoSync";
 import { SettingsPermissions } from "../types";
 import { GOAL_VALUE } from "../constants";
 
-const compressImage = (base64Str: string, maxWidth = 720, maxHeight = 480, quality = 0.58): Promise<string> => {
+const compressImage = (base64Str: string, maxWidth = 720, maxHeight = 480, quality = 0.58, preservePng = false): Promise<string> => {
   return new Promise((resolve) => {
     const img = new Image();
     img.src = base64Str;
@@ -47,6 +48,14 @@ const compressImage = (base64Str: string, maxWidth = 720, maxHeight = 480, quali
       canvas.height = Math.max(1, Math.round(height));
       const ctx = canvas.getContext('2d');
       ctx?.drawImage(img, 0, 0, canvas.width, canvas.height);
+      const isTransparentSource = preservePng || base64Str.startsWith('data:image/png') || base64Str.startsWith('data:image/webp');
+      if (preservePng && isTransparentSource) {
+        const pngData = canvas.toDataURL('image/png');
+        if (pngData.length <= 280000) {
+          resolve(pngData);
+          return;
+        }
+      }
       resolve(canvas.toDataURL('image/jpeg', quality));
     };
     img.onerror = () => resolve(base64Str);
@@ -1050,8 +1059,11 @@ export const SettingsModal: React.FC<{
                         if (file) {
                           const reader = new FileReader();
                           reader.onloadend = async () => {
-                            const compressed = await compressImage(reader.result as string, 360, 360, 0.65);
+                            const compressed = await compressImage(reader.result as string, 360, 360, 0.8, true);
                             setSystemLogo(compressed);
+                            try { localStorage.setItem('manupackaging_system_logo', compressed); } catch {}
+                            syncPwaLogoIcons(compressed, { systemName, syncToCloud: true });
+                            mergeSettingsInSupabase('global', { systemLogo: compressed }).catch(() => {});
                           };
                           reader.readAsDataURL(file);
                         }
@@ -1061,9 +1073,14 @@ export const SettingsModal: React.FC<{
                   <div className="flex-1">
                     <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1.5 ml-1">Logotipo do Sistema</p>
                     <div className="space-y-3">
-                      <p className="text-[10px] font-bold text-slate-500 uppercase tracking-tight leading-relaxed italic">Clique na imagem ao lado para carregar um novo arquivo do seu dispositivo.</p>
+                      <p className="text-[10px] font-bold text-slate-500 uppercase tracking-tight leading-relaxed italic">Clique na imagem ao lado para carregar um novo arquivo. Esta mesma logo é usada automaticamente como ícone do aplicativo ao instalar.</p>
                       <div className="flex gap-2">
-                         <button onClick={() => setSystemLogo(null)} className="px-4 py-2 bg-white border border-slate-200 text-[10px] font-black uppercase text-red-500 rounded-xl hover:bg-red-50 transition-all">Remover Logo</button>
+                         <button onClick={() => {
+                           setSystemLogo(null);
+                           try { localStorage.removeItem('manupackaging_system_logo'); } catch {}
+                           syncPwaLogoIcons(null, { systemName, syncToCloud: true });
+                           mergeSettingsInSupabase('global', { systemLogo: null }).catch(() => {});
+                         }} className="px-4 py-2 bg-white border border-slate-200 text-[10px] font-black uppercase text-red-500 rounded-xl hover:bg-red-50 transition-all">Remover Logo</button>
                       </div>
                     </div>
                   </div>

@@ -68,12 +68,12 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       injectRegister: 'auto',
-      includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'maskable-icon.png'],
+      includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
       manifest: {
         name: 'Manupackaging - Controle de Produção',
         short_name: 'Manupackaging',
         description: 'Sistema de Gestão Industrial e Controle de Produção',
-        theme_color: '#1e3a8a',
+        theme_color: '#0f3a44',
         background_color: '#ffffff',
         display: 'standalone',
         orientation: 'portrait',
@@ -85,21 +85,21 @@ export default defineConfig({
         dir: 'ltr',
         icons: [
           {
-            src: 'icon.svg',
+            src: '/pwa-192x192.png',
             sizes: '192x192',
-            type: 'image/svg+xml',
+            type: 'image/png',
             purpose: 'any'
           },
           {
-            src: 'icon.svg',
+            src: '/pwa-512x512.png',
             sizes: '512x512',
-            type: 'image/svg+xml',
+            type: 'image/png',
             purpose: 'any'
           },
           {
-            src: 'icon.svg',
+            src: '/pwa-maskable-512x512.png',
             sizes: '512x512',
-            type: 'image/svg+xml',
+            type: 'image/png',
             purpose: 'maskable'
           }
         ]
@@ -108,11 +108,23 @@ export default defineConfig({
         cleanupOutdatedCaches: true,
         clientsClaim: true,
         skipWaiting: true,
-        navigateFallbackDenylist: [/^\/api\//, /^\/version\.json/],
+        globIgnores: ['**/manifest.webmanifest', '**/pwa-*.png', '**/apple-touch-icon.png'],
+        navigateFallbackDenylist: [
+          /^\/api\//,
+          /^\/version\.json/,
+          /^\/manifest\.webmanifest/,
+          /^\/pwa-.*\.png/,
+          /^\/apple-touch-icon\.png/
+        ],
         maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
         runtimeCaching: [
           {
-            urlPattern: ({ url }) => url.pathname.includes('version.json') || url.pathname.startsWith('/api/'),
+            urlPattern: ({ url }) =>
+              url.pathname.includes('version.json') ||
+              url.pathname.startsWith('/api/') ||
+              url.pathname.includes('manifest.webmanifest') ||
+              url.pathname.startsWith('/pwa-') ||
+              url.pathname === '/apple-touch-icon.png',
             handler: 'NetworkOnly',
           },
           {

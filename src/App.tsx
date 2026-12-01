@@ -178,6 +178,7 @@ import {
   saveRibbonCache,
   mergeRibbonDocChanges
 } from './utils/productionCache';
+import { syncPwaLogoIcons } from './utils/pwaLogoSync';
 import { EvaluationsTab } from './components/EvaluationsTab';
 const ProductionBonusManager = React.lazy(() => 
   import('./components/ProductionBonusManager').then(m => ({ default: m.ProductionBonusManager }))
@@ -748,10 +749,10 @@ const drawFallbackFavicon = (showBadge: boolean, faviconElement: HTMLLinkElement
 };
 
 const updateDynamicFavicon = (systemLogo: string | null, hasBadge: boolean, isFlashOn: boolean) => {
-  const faviconElement = document.getElementById('favicon') as HTMLLinkElement || document.querySelector("link[rel*='icon']") as HTMLLinkElement;
+  const faviconElement = (document.getElementById('favicon-link') as HTMLLinkElement) || (document.getElementById('favicon') as HTMLLinkElement) || (document.querySelector("link[rel*='icon']") as HTMLLinkElement);
   if (!faviconElement) return;
 
-  const logoUrl = systemLogo || "https://static.wixstatic.com/media/765089_472b535780514937a09c07be49495392~mv2.png";
+  const logoUrl = systemLogo || "/pwa-192x192.png";
 
   const img = new Image();
   img.crossOrigin = 'anonymous';
@@ -2220,7 +2221,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       
       const faviconElement = document.getElementById('favicon-link') as HTMLLinkElement || document.getElementById('favicon') as HTMLLinkElement || document.querySelector("link[rel*='icon']") as HTMLLinkElement;
       if (faviconElement) {
-        faviconElement.href = systemLogo || "https://static.wixstatic.com/media/765089_472b535780514937a09c07be49495392~mv2.png";
+        faviconElement.href = systemLogo || "/pwa-192x192.png";
       }
     };
   }, [unreadCount, systemLogo]);
@@ -2481,7 +2482,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
             try {
               new Notification('🚀 Nova Atualização do Sistema!', {
                 body: remote.updateNotes || 'Uma nova versão foi carregada no Cloudflare. O sistema está sendo atualizado.',
-                icon: systemLogo || 'https://static.wixstatic.com/media/765089_472b535780514937a09c07be49495392~mv2.png',
+                icon: systemLogo || '/pwa-192x192.png',
                 tag: 'system-update-cf'
               });
             } catch (err) {}
@@ -2542,14 +2543,31 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
   }, []);
 
   useEffect(() => {
-    if (!settingsLoaded) return;
+    let active = true;
+    // Garante que a logo cadastrada em Configurações já esteja carregada mesmo na tela de login antes do login
+    fetchSettingsKeyCachedFromSupabase<any>('global')
+      .then((data) => {
+        if (!active || !data) return;
+        if (data.systemLogo && !systemLogo) {
+          setSystemLogo(data.systemLogo);
+          try { localStorage.setItem('manupackaging_system_logo', data.systemLogo); } catch {}
+        }
+        if (data.systemName && systemName === 'Manupackaging') {
+          setSystemName(data.systemName);
+        }
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
 
-    // Update Favicon
+  useEffect(() => {
+    // Atualiza Favicon, Apple Touch Icon e Manifesto PWA automaticamente com a logo de Configurações
     const favicon = document.getElementById('favicon-link') as HTMLLinkElement;
     if (favicon) {
-      favicon.href = systemLogo || "https://static.wixstatic.com/media/765089_472b535780514937a09c07be49495392~mv2.png";
+      favicon.href = systemLogo || "/pwa-192x192.png";
     }
-  }, [systemLogo, settingsLoaded, loggedUser]);
+    syncPwaLogoIcons(systemLogo, { systemName });
+  }, [systemLogo, systemName, settingsLoaded, loggedUser]);
 
   // Sincronização contínua bi-direcional automática via servidor e Supabase
   const [isCrossDeviceSyncing, setIsCrossDeviceSyncing] = useState(false);
@@ -5908,6 +5926,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       }
 
       await mergeSettingsInSupabase('global', settingsData);
+      await syncPwaLogoIcons(systemLogo, { systemName, syncToCloud: true });
       alert('Configurações salvas e notificação de atualização sincronizada com sucesso!');
     } catch (err) {
       console.error("Erro ao salvar configurações:", err);
@@ -8318,6 +8337,7 @@ Atenciosamente,
     setRibbonProcessoStops(parseMotivo(entry.processoMotivo, entry.processoMin || 0));
     setRibbonOutrosStops(parseMotivo(entry.outrosMotivo, entry.outrosMin || 0));
     setRibbonJumboItems(entry.jumboItems || []);
+    setSelectedRibbonPresetId('');
     setRibbonHasBonusOccurrence(Boolean(entry.hasBonusOccurrence || entry.bonusOccurrence?.enabled));
     setRibbonBonusOccurrenceType(entry.bonusOccurrence?.type || 'meta_maquina_nao_atingida');
     setRibbonBonusOccurrenceDiscount(entry.bonusOccurrence?.penaltyRatePercent ?? 30);
@@ -21678,8 +21698,8 @@ Atenciosamente,
                                 </span>
                               </div>
 
-                              {/* Seletor de Formato Técnico dos Estudos (apenas se for 1 OP simples) */}
-                              {!isMultiOP && presetsForMachine.length > 0 && (
+                              {/* Seletor de Formato Técnico / Metragem sempre liberado (para 1 ou múltiplas metragens no mesmo dia) */}
+                              {presetsForMachine.length > 0 && (
                                 <select
                                   value={selectedRibbonPresetId}
                                   onChange={(e) => {
@@ -21688,13 +21708,26 @@ Atenciosamente,
                                     const match = presetsForMachine.find(p => p.id === pid);
                                     if (match) {
                                       setRibbonTargetDailyM2(String(match.dailyTargetM2));
-                                      if (match.widthMm) setTempRollWidth(String(match.widthMm));
-                                      if (match.lengthM) setTempRollLength(String(match.lengthM));
+                                      if (match.widthMm) {
+                                        setTempRollWidth(String(match.widthMm));
+                                        if (ribbonJumboItems.length === 0) setRibbonRollWidth(String(match.widthMm));
+                                      }
+                                      if (match.lengthM) {
+                                        setTempRollLength(String(match.lengthM));
+                                        if (ribbonJumboItems.length === 0) setRibbonRollLength(String(match.lengthM));
+                                      }
+                                      if (match.jumboCategory === '6000m' && !tempJumboType) {
+                                        setTempJumboType('AS 50');
+                                      }
                                     }
                                   }}
-                                  className="w-full bg-purple-50 border border-purple-300 rounded-lg px-2 py-1 text-[10px] font-black text-purple-950 outline-none focus:ring-1 focus:ring-purple-500 shadow-2xs"
+                                  className="w-full bg-purple-50 border border-purple-300 rounded-lg px-2 py-1 text-[10px] font-black text-purple-950 outline-none focus:ring-1 focus:ring-purple-500 shadow-2xs cursor-pointer"
                                 >
-                                  <option value="">⚙️ Selecionar Formato Técnico do Estudo...</option>
+                                  <option value="">
+                                    {isMultiOP
+                                      ? `⚙️ Selecionar Metragem / Formato (${ribbonJumboItems.length + 1}º lançamento)...`
+                                      : '⚙️ Selecionar Formato Técnico do Estudo...'}
+                                  </option>
                                   {presetsForMachine.map(p => (
                                     <option key={p.id} value={p.id}>
                                       {p.formatLabel} → {p.dailyTargetM2.toLocaleString('pt-BR')} m²
@@ -22224,6 +22257,7 @@ Atenciosamente,
                               setTempStartTime('');
                               setTempEndTime('');
                               setTempDurationHours('');
+                              setSelectedRibbonPresetId('');
                             }}
                             className="w-full sm:w-auto px-6 py-3.5 bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white font-black text-sm uppercase rounded-xl flex items-center justify-center gap-2 transition-all shadow-md active:scale-98 cursor-pointer"
                           >

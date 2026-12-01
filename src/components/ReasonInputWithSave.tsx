@@ -312,6 +312,11 @@ export const ReasonInputWithSave: React.FC<ReasonInputWithSaveProps> = ({
       }
 
       if (!response.ok) {
+        if (response.status === 405) {
+          throw new Error(
+            'Não foi possível melhorar o texto com IA (HTTP 405 — método POST indisponível neste servidor). Verifique se o backend Node ou Cloudflare Pages Functions (/api/improve-justification) está ativo.'
+          );
+        }
         throw new Error(
           (isJson && typeof data?.error === 'string' && data.error) ||
           `Não foi possível melhorar o texto com IA no momento (HTTP ${response.status}).`

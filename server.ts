@@ -61,6 +61,199 @@ async function startServer() {
     res.json({ status: "ok", time: new Date().toISOString() });
   });
 
+  // =========================================================================
+  // PWA BRAND ICONS & MANIFEST DINÂMICO (USA A LOGO CADASTRADA NAS CONFIGURAÇÕES)
+  // =========================================================================
+  interface ServerPwaIconsState {
+    version: string;
+    systemName?: string;
+    icon192?: string;
+    icon512?: string;
+    iconMaskable512?: string;
+    appleTouch180?: string;
+    updatedAt?: string;
+  }
+
+  const PWA_ICONS_FILE = path.join(process.cwd(), 'data', 'pwa_brand_icons.json');
+  const SUPABASE_REST_URL = (process.env.VITE_SUPABASE_URL || 'https://xhhfaryqenjpqkffhbnr.supabase.co').trim();
+  const SUPABASE_REST_KEY = (
+    process.env.VITE_SUPABASE_ANON_KEY ||
+    process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+    'sb_publishable_uq5OUxiaTB-zXBfzthVyhw_n2S5nNmy'
+  ).trim();
+
+  let cachedPwaIcons: ServerPwaIconsState | null = null;
+  let lastSupabasePwaFetchAt = 0;
+
+  function readPwaIconsFromDisk(): ServerPwaIconsState | null {
+    if (cachedPwaIcons) return cachedPwaIcons;
+    try {
+      if (fs.existsSync(PWA_ICONS_FILE)) {
+        const parsed = JSON.parse(fs.readFileSync(PWA_ICONS_FILE, 'utf-8'));
+        if (parsed && typeof parsed === 'object') {
+          cachedPwaIcons = parsed;
+          return parsed;
+        }
+      }
+    } catch (err) {
+      console.warn('Erro ao ler pwa_brand_icons.json:', err);
+    }
+    return null;
+  }
+
+  function writePwaIconsToDisk(payload: ServerPwaIconsState): void {
+    cachedPwaIcons = payload;
+    try {
+      const dir = path.dirname(PWA_ICONS_FILE);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(PWA_ICONS_FILE, JSON.stringify(payload, null, 2), 'utf-8');
+    } catch (err) {
+      console.warn('Erro ao salvar pwa_brand_icons.json:', err);
+    }
+  }
+
+  async function resolvePwaIconsState(): Promise<ServerPwaIconsState | null> {
+    const local = readPwaIconsFromDisk();
+    if (local && local.icon192 && local.icon512) return local;
+
+    // Fallback: consulta Supabase uma vez a cada 60s caso o servidor ainda não tenha cache local
+    if (Date.now() - lastSupabasePwaFetchAt < 60000) return local;
+    lastSupabasePwaFetchAt = Date.now();
+    try {
+      const resp = await fetch(`${SUPABASE_REST_URL}/rest/v1/settings?id=eq.pwa_icons&select=data`, {
+        headers: {
+          apikey: SUPABASE_REST_KEY,
+          Authorization: `Bearer ${SUPABASE_REST_KEY}`
+        }
+      });
+      if (resp.ok) {
+        const rows = await resp.json() as Array<{ data?: ServerPwaIconsState }>;
+        const remote = rows?.[0]?.data;
+        if (remote && remote.icon192 && remote.icon512) {
+          writePwaIconsToDisk(remote);
+          return remote;
+        }
+      }
+    } catch {
+      // fallback para arquivos estáticos em public/
+    }
+    return local;
+  }
+
+  function decodeDataUrlPng(dataUrl: string | undefined): Buffer | null {
+    if (!dataUrl || typeof dataUrl !== 'string') return null;
+    const match = dataUrl.match(/^data:image\/png;base64,([A-Za-z0-9+/=]+)$/);
+    if (!match) return null;
+    try {
+      return Buffer.from(match[1], 'base64');
+    } catch {
+      return null;
+    }
+  }
+
+  function sendStaticFallbackPng(res: express.Response, filename: string) {
+    const distCandidate = path.join(process.cwd(), 'dist', filename);
+    const publicCandidate = path.join(process.cwd(), 'public', filename);
+    const fileToSend = fs.existsSync(publicCandidate)
+      ? publicCandidate
+      : fs.existsSync(distCandidate)
+        ? distCandidate
+        : null;
+    if (fileToSend) {
+      res.setHeader('Content-Type', 'image/png');
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
+      return res.sendFile(fileToSend);
+    }
+    return res.status(404).end();
+  }
+
+  app.post("/api/pwa/sync-logo", (req, res) => {
+    try {
+      const { version, systemName, icon192, icon512, iconMaskable512, appleTouch180 } = req.body || {};
+      if (!icon192 || !icon512 || typeof icon192 !== 'string' || typeof icon512 !== 'string') {
+        return res.status(400).json({ error: 'Ícones PNG 192x192 e 512x512 são obrigatórios.' });
+      }
+      const nextState: ServerPwaIconsState = {
+        version: typeof version === 'string' && version.trim() ? version.trim() : String(Date.now()),
+        systemName: typeof systemName === 'string' && systemName.trim() ? systemName.trim() : 'Manupackaging - Controle de Produção',
+        icon192,
+        icon512,
+        iconMaskable512: typeof iconMaskable512 === 'string' && iconMaskable512 ? iconMaskable512 : icon512,
+        appleTouch180: typeof appleTouch180 === 'string' && appleTouch180 ? appleTouch180 : icon192,
+        updatedAt: new Date().toISOString()
+      };
+      writePwaIconsToDisk(nextState);
+      return res.json({ status: 'ok', version: nextState.version });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Erro ao sincronizar ícones PWA' });
+    }
+  });
+
+  app.get("/manifest.webmanifest", async (req, res) => {
+    const state = await resolvePwaIconsState();
+    const versionParam = state?.version ? `?v=${encodeURIComponent(state.version)}` : '';
+    const appName = state?.systemName || 'Manupackaging - Controle de Produção';
+    const shortName = appName.split('-')[0].trim().slice(0, 20) || 'Manupackaging';
+
+    res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
+    return res.json({
+      name: appName,
+      short_name: shortName,
+      description: 'Sistema de Gestão Industrial e Controle de Produção',
+      theme_color: '#0f3a44',
+      background_color: '#ffffff',
+      display: 'standalone',
+      orientation: 'portrait',
+      scope: '/',
+      start_url: '/',
+      id: 'manupackaging-industrial-pwa',
+      categories: ['productivity', 'industrial'],
+      lang: 'pt-br',
+      dir: 'ltr',
+      icons: [
+        {
+          src: `/pwa-192x192.png${versionParam}`,
+          sizes: '192x192',
+          type: 'image/png',
+          purpose: 'any'
+        },
+        {
+          src: `/pwa-512x512.png${versionParam}`,
+          sizes: '512x512',
+          type: 'image/png',
+          purpose: 'any'
+        },
+        {
+          src: `/pwa-maskable-512x512.png${versionParam}`,
+          sizes: '512x512',
+          type: 'image/png',
+          purpose: 'maskable'
+        }
+      ]
+    });
+  });
+
+  const pwaIconRoutes: Array<{ route: string; field: keyof ServerPwaIconsState; fallbackFile: string }> = [
+    { route: '/pwa-192x192.png', field: 'icon192', fallbackFile: 'pwa-192x192.png' },
+    { route: '/pwa-512x512.png', field: 'icon512', fallbackFile: 'pwa-512x512.png' },
+    { route: '/pwa-maskable-512x512.png', field: 'iconMaskable512', fallbackFile: 'pwa-maskable-512x512.png' },
+    { route: '/apple-touch-icon.png', field: 'appleTouch180', fallbackFile: 'apple-touch-icon.png' }
+  ];
+
+  for (const item of pwaIconRoutes) {
+    app.get(item.route, async (req, res) => {
+      const state = await resolvePwaIconsState();
+      const buf = decodeDataUrlPng(state?.[item.field] as string | undefined);
+      if (buf) {
+        res.setHeader('Content-Type', 'image/png');
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
+        return res.send(buf);
+      }
+      return sendStaticFallbackPng(res, item.fallbackFile);
+    });
+  }
+
   const SHARED_PROD_FILE = path.join(process.cwd(), 'data', 'shared_production_entries.json');
   const SHARED_DELETED_FILE = path.join(process.cwd(), 'data', 'shared_deleted_ids.json');
 
@@ -1211,6 +1404,19 @@ ${rawText}`;
     const { title, body } = req.body || {};
     console.log("Notification event received (Supabase Realtime active):", { title, body });
     res.json({ success: true, mode: "supabase-realtime" });
+  });
+
+  // Garante resposta JSON adequada para requisições /api/* antes do fallback SPA
+  app.options("/api/{*path}", (req, res) => {
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+    return res.status(204).end();
+  });
+
+  app.all("/api/{*path}", (req, res) => {
+    return res.status(404).json({
+      error: `Rota de API não encontrada (${req.method} ${req.originalUrl}).`
+    });
   });
 
   // Vite middleware for development

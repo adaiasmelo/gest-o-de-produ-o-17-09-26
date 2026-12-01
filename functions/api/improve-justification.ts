@@ -1,0 +1,192 @@
+import { GoogleGenAI, Type, ThinkingLevel } from "@google/genai/web";
+
+interface CfContext {
+  request: Request;
+  env: Record<string, string | undefined>;
+}
+
+const JSON_HEADERS = {
+  "Content-Type": "application/json; charset=utf-8",
+  "Cache-Control": "no-store",
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type"
+};
+
+export async function onRequestOptions(): Promise<Response> {
+  return new Response(null, { status: 204, headers: JSON_HEADERS });
+}
+
+export async function onRequestPost(context: CfContext): Promise<Response> {
+  try {
+    const apiKey = (
+      context.env.CUSTOM_GEMINI_API_KEY ||
+      context.env.GEMINI_API_KEY_CUSTOM ||
+      context.env.GEMINI_API_KEY ||
+      ""
+    ).trim();
+
+    const body = (await context.request.json().catch(() => ({}))) as Record<string, unknown>;
+    const rawText = typeof body?.text === "string" ? body.text.trim() : "";
+    const rawCategory = typeof body?.category === "string" ? body.category.trim().slice(0, 80) : "";
+    const rawContext = typeof body?.context === "string" ? body.context.trim().slice(0, 120) : "";
+
+    if (!rawText || rawText.length < 3) {
+      return new Response(
+        JSON.stringify({ error: "Digite pelo menos uma frase ou descrição curta para melhorar com IA." }),
+        { status: 400, headers: JSON_HEADERS }
+      );
+    }
+
+    if (rawText.length > 2500) {
+      return new Response(
+        JSON.stringify({ error: "O texto excede o limite de 2.500 caracteres." }),
+        { status: 400, headers: JSON_HEADERS }
+      );
+    }
+
+    if (!apiKey) {
+      return new Response(
+        JSON.stringify({
+          error: "Serviço de IA indisponível no momento. Configure a chave GEMINI_API_KEY nas variáveis de ambiente do servidor."
+        }),
+        { status: 503, headers: JSON_HEADERS }
+      );
+    }
+
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: {
+          "User-Agent": "aistudio-build"
+        }
+      }
+    });
+
+    const catLower = rawCategory.toLowerCase();
+    let domainLabel = "apontamento operacional de produção industrial (fábrica de filme stretch e fitas adesivas)";
+    if (catLower.includes("manutencao") || catLower.includes("ecobm")) {
+      domainLabel = "parada ou perda por manutenção mecânica/elétrica/pneumática industrial";
+    } else if (catLower.includes("processo")) {
+      domainLabel = "parada de processo produtivo industrial (setup, ajuste, limpeza, troca de formato ou matéria-prima)";
+    } else if (catLower.includes("outros") || catLower.includes("fita")) {
+      domainLabel = "parada operacional ou ocorrência de máquina industrial (corte de fita, energia, abastecimento, pausas)";
+    } else if (catLower.includes("ecoa") || catLower.includes("ecobp") || catLower.includes("ecob") || catLower.includes("borra")) {
+      domainLabel = "justificativa de perda de material, refugo (Eco A / Eco B) ou borra de extrusão industrial";
+    }
+
+    const contextHint = rawContext ? `Contexto do campo: ${rawContext}.` : "";
+    const prompt = `Reescreva e aprimore a justificativa abaixo de um operador de chão de fábrica sobre ${domainLabel}.
+${contextHint}
+
+Regras obrigatórias:
+1. Corrija toda ortografia, acentuação, concordância e clareza técnica em português brasileiro (PT-BR).
+2. Mantenha rigorosamente TODOS os fatos, números, peças, equipamentos e ações informados pelo operador, sem inventar causas, datas ou procedimentos que não estejam implícitos no relato original.
+3. Gere EXATAMENTE 3 opções distintas de texto melhorado:
+   - Opção 1 (style: "Técnica e Detalhada"): texto completo, fluido e técnico descrevendo a ocorrência, a intervenção/causa e a condição resultante (estilo relatório técnico industrial completo).
+   - Opção 2 (style: "Direta e Objetiva"): texto formal, conciso e claro em 1 ou 2 frases curtas, ideal para leitura rápida em apontamentos.
+   - Opção 3 (style: "Gerencial / Relatório"): texto corporativo bem estruturado para apresentação à gestão e indicadores de produção/manutenção.
+4. Não coloque aspas externas, numeração nem prefixos dentro do campo "text".
+
+Texto original digitado pelo operador:
+${rawText}`;
+
+    const defaultStyles = ["Técnica e Detalhada", "Direta e Objetiva", "Gerencial / Relatório"];
+
+    const response = await ai.models.generateContent({
+      model: "gemini-4-hydrogen",
+      contents: prompt,
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        systemInstruction:
+          "Você é um engenheiro de produção e manutenção industrial especialista em redação técnica em português brasileiro. Sua missão é transformar relatos informais de operadores sobre paradas de máquina e perdas de produção/eco em textos profissionais, precisos e fiéis aos fatos relatados.",
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            options: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  style: { type: Type.STRING },
+                  text: { type: Type.STRING }
+                },
+                required: ["style", "text"]
+              }
+            }
+          },
+          required: ["options"]
+        }
+      }
+    });
+
+    let rawJson = (response?.text ?? "").trim();
+    if (rawJson.startsWith("```")) {
+      rawJson = rawJson.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+    }
+
+    let parsed: any = null;
+    if (rawJson) {
+      try {
+        parsed = JSON.parse(rawJson);
+      } catch {
+        const objMatch = rawJson.match(/\{[\s\S]*\}/);
+        if (objMatch) {
+          try {
+            parsed = JSON.parse(objMatch[0]);
+          } catch {}
+        }
+      }
+    }
+
+    const candidateList = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray(parsed?.options)
+        ? parsed.options
+        : [];
+
+    const options = candidateList
+      .map((o: any, idx: number) => {
+        if (typeof o === "string" && o.trim()) {
+          return { style: defaultStyles[idx] || `Opção ${idx + 1}`, text: o.trim() };
+        }
+        if (o && typeof o === "object" && typeof o.text === "string" && o.text.trim()) {
+          return {
+            style: typeof o.style === "string" && o.style.trim() ? o.style.trim() : defaultStyles[idx] || `Opção ${idx + 1}`,
+            text: o.text.trim()
+          };
+        }
+        return null;
+      })
+      .filter((x: any): x is { style: string; text: string } => Boolean(x))
+      .slice(0, 4);
+
+    if (options.length === 0) {
+      return new Response(
+        JSON.stringify({ error: "A IA não retornou opções válidas. Tente novamente em instantes." }),
+        { status: 502, headers: JSON_HEADERS }
+      );
+    }
+
+    return new Response(JSON.stringify({ options }), { status: 200, headers: JSON_HEADERS });
+  } catch (error: any) {
+    const msg = String(error?.message || error || "");
+    if (msg.includes("API key") || msg.includes("API_KEY_INVALID") || msg.includes("PERMISSION_DENIED")) {
+      return new Response(
+        JSON.stringify({ error: "A chave GEMINI_API_KEY configurada no servidor é inválida ou expirou." }),
+        { status: 403, headers: JSON_HEADERS }
+      );
+    }
+    if (msg.includes("RESOURCE_EXHAUSTED") || error?.status === 429) {
+      return new Response(
+        JSON.stringify({ error: "Limite de requisições da IA atingido temporariamente. Aguarde alguns segundos e tente novamente." }),
+        { status: 429, headers: JSON_HEADERS }
+      );
+    }
+    return new Response(
+      JSON.stringify({ error: "Erro ao processar melhoria de texto com IA. Tente novamente." }),
+      { status: 500, headers: JSON_HEADERS }
+    );
+  }
+}
