@@ -130,8 +130,9 @@ import { SettingsModal } from './components/SettingsModal';
 import {
   SantaHatSvg,
   LoginChristmasBackdrop,
-  CoverBannerFestoonGarland,
   LoginCafeteriaTreeShowcase,
+  HeaderBottomChristmasDecor,
+  AppSnowfallOverlay,
 } from './components/ChristmasDecor';
 
 
@@ -14565,11 +14566,11 @@ Atenciosamente,
 
         <LoginChristmasBackdrop />
 
-        <div className="relative z-10 flex items-center justify-center gap-6 lg:gap-12 w-full max-w-5xl">
-        <div className="w-full max-w-[390px] sm:max-w-[400px] bg-[#0c1a2e]/85 backdrop-blur-2xl rounded-[2.5rem] px-5 py-5 sm:px-7 sm:py-6 shadow-[0_0_50px_rgba(8,145,178,0.25),0_20px_50px_rgba(0,0,0,0.8)] border border-cyan-500/30 relative z-10 animate-in fade-in zoom-in-95 duration-500 text-white">
+        <div className="relative z-10 flex items-center justify-center gap-3 sm:gap-5 lg:gap-10 w-full max-w-5xl px-1">
+        <div className="w-full max-w-[355px] sm:max-w-[360px] md:max-w-[390px] lg:max-w-[400px] bg-[#0c1a2e]/85 backdrop-blur-2xl rounded-[2.5rem] px-5 py-5 sm:px-6 sm:py-6 shadow-[0_0_50px_rgba(8,145,178,0.25),0_20px_50px_rgba(0,0,0,0.8)] border border-cyan-500/30 relative z-10 animate-in fade-in zoom-in-95 duration-500 text-white">
            <div className="flex flex-col items-center mb-3">
               <div className="relative inline-flex items-center justify-center mb-2">
-                <SantaHatSvg className="w-10 h-9 sm:w-11 sm:h-10 absolute -top-[21px] -right-[14px] sm:-top-[24px] sm:-right-[16px] z-30 origin-[46%_82%] rotate-[38deg]" />
+                <SantaHatSvg className="w-11 h-11 sm:w-12 sm:h-12 absolute -top-[16px] -right-[16px] sm:-top-[18px] sm:-right-[18px] z-30" />
                 <div 
                   id="login-screen-logo"
                   className="w-16 h-16 sm:w-18 sm:h-18 bg-gradient-to-br from-cyan-600 via-cyan-700 to-teal-900 rounded-[1.4rem] flex items-center justify-center text-white shadow-[0_0_30px_rgba(6,182,212,0.4)] relative overflow-hidden group select-none animate-logo-glow border border-cyan-400/40"
@@ -15051,7 +15052,7 @@ Atenciosamente,
       <header className="bg-white px-3 py-2 sm:px-4 sm:py-2.5 md:px-6 md:py-3 flex items-center justify-between sticky top-0 z-40 border-b border-slate-100 no-print shadow-xs w-full max-w-full">
         <div className="flex items-center gap-2 sm:gap-3 md:gap-4 flex-1 min-w-0 mr-1 sm:mr-2">
           <div className="relative flex-shrink-0">
-            <SantaHatSvg className="w-6 h-[22px] sm:w-7 sm:h-[25px] md:w-8 md:h-[28px] absolute -top-[15px] -right-[10px] sm:-top-[17px] sm:-right-[11px] md:-top-[19px] md:-right-[13px] z-20 origin-[46%_82%] rotate-[38deg]" />
+            <SantaHatSvg className="w-7 h-7 sm:w-8 sm:h-8 md:w-9 md:h-9 absolute -top-[10px] -right-[10px] sm:-top-[12px] sm:-right-[12px] md:-top-[13px] md:-right-[13px] z-20" />
             <div 
               id="header-system-logo"
               className="w-8 h-8 sm:w-9 sm:h-9 md:w-11 md:h-11 bg-blue-600 rounded-lg sm:rounded-xl flex items-center justify-center text-white shadow-md overflow-hidden border border-blue-500 relative select-none"
@@ -15141,6 +15142,7 @@ Atenciosamente,
             </svg>
           </button>
         </div>
+        <HeaderBottomChristmasDecor />
       </header>
 
       {/* Menu Principal Unificado (Drawer 4 Barrinhas) */}
@@ -16390,7 +16392,6 @@ Atenciosamente,
                 className="w-full h-full object-cover object-center transition-transform duration-700 group-hover:scale-[1.01]"
               />
               <div className="absolute inset-0 bg-gradient-to-t from-slate-950/85 via-slate-950/30 to-transparent pointer-events-none" />
-              <CoverBannerFestoonGarland />
               
               {/* Informações sobrepostas na foto de capa */}
               <div className="absolute bottom-3 left-3 sm:bottom-4 sm:left-5 right-3 sm:right-5 flex items-end justify-between pointer-events-none">
@@ -28197,6 +28198,8 @@ Atenciosamente,
         isReadOnly={isReadOnlyAccount}
       />
       {/* ==================== FIM OPÇÃO 3: MINI DOCK FLUTUANTE (DESFAZER: OPÇÃO 3) ==================== */}
+
+      {!inactivityLockedUser && <AppSnowfallOverlay />}
 
       <AnimatePresence>
         {fullscreenChart && ['stops-motifs-card', 'ribbon-chart-composed', 'ribbon-chart-prod', 'ribbon-chart-waste', 'ribbon-chart-scatter', 'ribbon-chart-stacked'].includes(fullscreenChart) && (
