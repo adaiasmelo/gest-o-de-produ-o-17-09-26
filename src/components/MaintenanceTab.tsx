@@ -42,6 +42,7 @@ import {
 } from '../lib/supabase';
 import { MaintenanceIssue, MaintenancePriority, MaintenanceStatus, MaintenanceProgressEntry, SystemUser, Employee, ProductionEntry, RibbonCuttingEntry, Shift } from '../types';
 import { MaintenanceDowntimeAnalyticsView } from './MaintenanceDowntimeAnalyticsView';
+import { polishMaintenanceCauseLocally } from '../utils/localTextPolisher';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import html2canvas from 'html2canvas';
@@ -322,17 +323,27 @@ export const MaintenanceTab: React.FC<MaintenanceTabProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: formCause }),
       });
-      if (!response.ok) throw new Error('Falha ao conectar com o serviço de IA');
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data?.error || 'Serviço de IA Gemini indisponível neste servidor');
+      }
       if (data.polishedText) {
         setFormCause(data.polishedText);
-        setAiFeedback('Texto aprimorado com sucesso! ✨');
+        setAiFeedback('Texto aprimorado com IA Gemini! ✨');
         setTimeout(() => setAiFeedback(''), 4000);
+        return;
       }
-    } catch (error) {
-      console.error(error);
-      setAiFeedback('Erro ao aprimorar texto. Tente novamente.');
-      setTimeout(() => setAiFeedback(''), 4000);
+      throw new Error('Resposta vazia do serviço de IA');
+    } catch (error: any) {
+      console.warn('Serviço Gemini indisponível em Manutenção, usando corretor alternativo:', error?.message || error);
+      const locallyPolished = polishMaintenanceCauseLocally(formCause);
+      if (locallyPolished) {
+        setFormCause(locallyPolished);
+        setAiFeedback('IA indisponível no servidor — texto corrigido pelo corretor local.');
+      } else {
+        setAiFeedback('Não foi possível aprimorar o texto.');
+      }
+      setTimeout(() => setAiFeedback(''), 5000);
     } finally {
       setIsImprovingText(false);
     }

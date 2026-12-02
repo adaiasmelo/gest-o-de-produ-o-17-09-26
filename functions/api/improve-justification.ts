@@ -13,18 +13,25 @@ const JSON_HEADERS = {
   "Access-Control-Allow-Headers": "Content-Type"
 };
 
+function resolveCloudflareGeminiKey(env: Record<string, string | undefined>): string {
+  return (
+    env.CUSTOM_GEMINI_API_KEY ||
+    env.GEMINI_API_KEY_CUSTOM ||
+    env.GEMINI_API_KEY ||
+    env.GOOGLE_GEMINI_API_KEY ||
+    env.GOOGLE_API_KEY ||
+    env.API_KEY ||
+    ""
+  ).trim();
+}
+
 export async function onRequestOptions(): Promise<Response> {
   return new Response(null, { status: 204, headers: JSON_HEADERS });
 }
 
 export async function onRequestPost(context: CfContext): Promise<Response> {
   try {
-    const apiKey = (
-      context.env.CUSTOM_GEMINI_API_KEY ||
-      context.env.GEMINI_API_KEY_CUSTOM ||
-      context.env.GEMINI_API_KEY ||
-      ""
-    ).trim();
+    const apiKey = resolveCloudflareGeminiKey(context.env || {});
 
     const body = (await context.request.json().catch(() => ({}))) as Record<string, unknown>;
     const rawText = typeof body?.text === "string" ? body.text.trim() : "";
@@ -33,14 +40,20 @@ export async function onRequestPost(context: CfContext): Promise<Response> {
 
     if (!rawText || rawText.length < 3) {
       return new Response(
-        JSON.stringify({ error: "Digite pelo menos uma frase ou descrição curta para melhorar com IA." }),
+        JSON.stringify({
+          code: "TEXT_TOO_SHORT",
+          error: "Digite pelo menos uma frase ou descrição curta para melhorar com IA."
+        }),
         { status: 400, headers: JSON_HEADERS }
       );
     }
 
     if (rawText.length > 2500) {
       return new Response(
-        JSON.stringify({ error: "O texto excede o limite de 2.500 caracteres." }),
+        JSON.stringify({
+          code: "TEXT_TOO_LONG",
+          error: "O texto excede o limite de 2.500 caracteres."
+        }),
         { status: 400, headers: JSON_HEADERS }
       );
     }
@@ -48,7 +61,8 @@ export async function onRequestPost(context: CfContext): Promise<Response> {
     if (!apiKey) {
       return new Response(
         JSON.stringify({
-          error: "Serviço de IA indisponível no momento. Configure a chave GEMINI_API_KEY nas variáveis de ambiente do servidor."
+          code: "MISSING_API_KEY",
+          error: "Chave GEMINI_API_KEY não configurada nas variáveis de ambiente do Cloudflare Pages."
         }),
         { status: 503, headers: JSON_HEADERS }
       );
@@ -93,35 +107,69 @@ ${rawText}`;
 
     const defaultStyles = ["Técnica e Detalhada", "Direta e Objetiva", "Gerencial / Relatório"];
 
-    const response = await ai.models.generateContent({
-      model: "gemini-4-hydrogen",
-      contents: prompt,
-      config: {
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        systemInstruction:
-          "Você é um engenheiro de produção e manutenção industrial especialista em redação técnica em português brasileiro. Sua missão é transformar relatos informais de operadores sobre paradas de máquina e perdas de produção/eco em textos profissionais, precisos e fiéis aos fatos relatados.",
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            options: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  style: { type: Type.STRING },
-                  text: { type: Type.STRING }
-                },
-                required: ["style", "text"]
-              }
+    let response: any = null;
+    let lastError: any = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        response = await ai.models.generateContent({
+          model: "gemini-4-hydrogen",
+          contents: prompt,
+          config: {
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            systemInstruction:
+              "Você é um engenheiro de produção e manutenção industrial especialista em redação técnica em português brasileiro. Sua missão é transformar relatos informais de operadores sobre paradas de máquina e perdas de produção/eco em textos profissionais, precisos e fiéis aos fatos relatados.",
+            responseMimeType: "application/json",
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                options: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      style: { type: Type.STRING },
+                      text: { type: Type.STRING }
+                    },
+                    required: ["style", "text"]
+                  }
+                }
+              },
+              required: ["options"]
             }
-          },
-          required: ["options"]
+          }
+        });
+        break;
+      } catch (err: any) {
+        lastError = err;
+        const errMsg = String(err?.message || err || "");
+        const isNonRetryable =
+          errMsg.includes("API key") ||
+          errMsg.includes("API_KEY_INVALID") ||
+          errMsg.includes("PERMISSION_DENIED") ||
+          errMsg.includes("RESOURCE_EXHAUSTED") ||
+          err?.status === 400 ||
+          err?.status === 403 ||
+          err?.status === 404 ||
+          err?.status === 429;
+        if (isNonRetryable || attempt === 1) {
+          throw err;
         }
+        await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
       }
-    });
+    }
+
+    if (!response && lastError) {
+      throw lastError;
+    }
 
     let rawJson = (response?.text ?? "").trim();
+    if (!rawJson && Array.isArray(response?.candidates)) {
+      const parts = response.candidates?.[0]?.content?.parts;
+      if (Array.isArray(parts)) {
+        rawJson = parts.map((p: any) => (typeof p?.text === "string" ? p.text : "")).join("").trim();
+      }
+    }
+
     if (rawJson.startsWith("```")) {
       rawJson = rawJson.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
     }
@@ -132,9 +180,14 @@ ${rawText}`;
         parsed = JSON.parse(rawJson);
       } catch {
         const objMatch = rawJson.match(/\{[\s\S]*\}/);
+        const arrMatch = rawJson.match(/\[[\s\S]*\]/);
         if (objMatch) {
           try {
             parsed = JSON.parse(objMatch[0]);
+          } catch {}
+        } else if (arrMatch) {
+          try {
+            parsed = JSON.parse(arrMatch[0]);
           } catch {}
         }
       }
@@ -144,18 +197,26 @@ ${rawText}`;
       ? parsed
       : Array.isArray(parsed?.options)
         ? parsed.options
-        : [];
+        : Array.isArray(parsed?.opcoes)
+          ? parsed.opcoes
+          : [];
 
     const options = candidateList
       .map((o: any, idx: number) => {
         if (typeof o === "string" && o.trim()) {
           return { style: defaultStyles[idx] || `Opção ${idx + 1}`, text: o.trim() };
         }
-        if (o && typeof o === "object" && typeof o.text === "string" && o.text.trim()) {
-          return {
-            style: typeof o.style === "string" && o.style.trim() ? o.style.trim() : defaultStyles[idx] || `Opção ${idx + 1}`,
-            text: o.text.trim()
-          };
+        if (o && typeof o === "object") {
+          const textVal = typeof o.text === "string" ? o.text.trim() : typeof o.texto === "string" ? o.texto.trim() : "";
+          if (textVal) {
+            const styleVal =
+              typeof o.style === "string" && o.style.trim()
+                ? o.style.trim()
+                : typeof o.estilo === "string" && o.estilo.trim()
+                  ? o.estilo.trim()
+                  : defaultStyles[idx] || `Opção ${idx + 1}`;
+            return { style: styleVal, text: textVal };
+          }
         }
         return null;
       })
@@ -164,28 +225,49 @@ ${rawText}`;
 
     if (options.length === 0) {
       return new Response(
-        JSON.stringify({ error: "A IA não retornou opções válidas. Tente novamente em instantes." }),
+        JSON.stringify({
+          code: "EMPTY_OPTIONS",
+          error: "A IA não retornou opções válidas. Tente novamente em instantes."
+        }),
         { status: 502, headers: JSON_HEADERS }
       );
     }
 
-    return new Response(JSON.stringify({ options }), { status: 200, headers: JSON_HEADERS });
+    return new Response(JSON.stringify({ options, source: "gemini" }), { status: 200, headers: JSON_HEADERS });
   } catch (error: any) {
     const msg = String(error?.message || error || "");
-    if (msg.includes("API key") || msg.includes("API_KEY_INVALID") || msg.includes("PERMISSION_DENIED")) {
+    if (msg.includes("API key") || msg.includes("API_KEY_INVALID") || msg.includes("PERMISSION_DENIED") || error?.status === 403) {
       return new Response(
-        JSON.stringify({ error: "A chave GEMINI_API_KEY configurada no servidor é inválida ou expirou." }),
+        JSON.stringify({
+          code: "INVALID_API_KEY",
+          error: "A chave GEMINI_API_KEY configurada no servidor é inválida ou sem permissão."
+        }),
         { status: 403, headers: JSON_HEADERS }
       );
     }
     if (msg.includes("RESOURCE_EXHAUSTED") || error?.status === 429) {
       return new Response(
-        JSON.stringify({ error: "Limite de requisições da IA atingido temporariamente. Aguarde alguns segundos e tente novamente." }),
+        JSON.stringify({
+          code: "QUOTA_EXCEEDED",
+          error: "Limite de requisições da IA atingido temporariamente. Aguarde alguns segundos e tente novamente."
+        }),
         { status: 429, headers: JSON_HEADERS }
       );
     }
+    if (msg.includes("NOT_FOUND") || error?.status === 404) {
+      return new Response(
+        JSON.stringify({
+          code: "MODEL_UNAVAILABLE",
+          error: "Modelo de IA indisponível para a chave configurada neste servidor."
+        }),
+        { status: 502, headers: JSON_HEADERS }
+      );
+    }
     return new Response(
-      JSON.stringify({ error: "Erro ao processar melhoria de texto com IA. Tente novamente." }),
+      JSON.stringify({
+        code: "UPSTREAM_ERROR",
+        error: "Erro ao processar melhoria de texto com IA. Tente novamente."
+      }),
       { status: 500, headers: JSON_HEADERS }
     );
   }

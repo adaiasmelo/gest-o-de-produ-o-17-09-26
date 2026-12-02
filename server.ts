@@ -9,9 +9,14 @@ let aiClient: GoogleGenAI | null = null;
 let aiClientKey: string = '';
 
 function resolveGeminiApiKey(): string {
-  const customKey = (process.env.CUSTOM_GEMINI_API_KEY || process.env.GEMINI_API_KEY_CUSTOM || '').trim();
-  if (customKey) return customKey;
-  return (process.env.GEMINI_API_KEY || '').trim();
+  return (
+    process.env.CUSTOM_GEMINI_API_KEY ||
+    process.env.GEMINI_API_KEY_CUSTOM ||
+    process.env.GEMINI_API_KEY ||
+    process.env.GOOGLE_GEMINI_API_KEY ||
+    process.env.GOOGLE_API_KEY ||
+    ''
+  ).trim();
 }
 
 function isGeminiAvailable(): boolean {
@@ -1146,42 +1151,67 @@ async function startServer() {
   });
 
   app.post("/api/polish-cause", async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     try {
-      const { text } = req.body;
-      if (!text) return res.status(400).json({ error: "Text is required" });
+      const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+      if (!text) {
+        return res.status(400).json({ code: 'TEXT_REQUIRED', error: "Digite uma descrição para melhorar com IA." });
+      }
 
-      if (isGeminiAvailable()) {
-        const ai = getGeminiClient();
-        if (ai) {
-          try {
-            const response = await ai.models.generateContent({
-              model: "gemini-4-hydrogen",
-              contents: `Melhore o seguinte texto de descrição de uma causa/problema de manutenção industrial para torná-lo altamente profissional, claro, técnico e objetivo (em português brasileiro). Corrija ortografia e gramática, mantendo exatamente o mesmo sentido original.
+      if (!isGeminiAvailable()) {
+        return res.status(503).json({
+          code: 'MISSING_API_KEY',
+          error: "Serviço de IA indisponível no momento. Verifique a chave GEMINI_API_KEY em Settings > Secrets."
+        });
+      }
+
+      const ai = getGeminiClient();
+      if (!ai) {
+        return res.status(503).json({
+          code: 'CLIENT_INIT_FAILED',
+          error: "Não foi possível inicializar o cliente Gemini no servidor."
+        });
+      }
+
+      const response = await ai.models.generateContent({
+        model: "gemini-4-hydrogen",
+        contents: `Melhore o seguinte texto de descrição de uma causa/problema de manutenção industrial para torná-lo altamente profissional, claro, técnico e objetivo (em português brasileiro). Corrija ortografia e gramática, mantendo exatamente o mesmo sentido original.
 
 Retorne APENAS o texto aprimorado final, sem explicações, sem introduções e sem aspas.
 
 Texto original:
 "${text}"`,
-              config: {
-                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-                systemInstruction: "Você é um assistente especialista em manutenção industrial. Sua única função é reescrever descrições de falhas, problemas ou causas de manutenção fornecidas pelos operadores de forma profissional, clara, técnica e concisa em português brasileiro. Não adicione saudações, conclusões, comentários ou formatações extras. Retorne apenas o texto limpo."
-              }
-            });
-
-            const polishedText = response.text?.trim() || text;
-            return res.json({ polishedText });
-          } catch (error: any) {
-            console.warn("Erro no /api/polish-cause:", error?.message || error);
-          }
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          systemInstruction: "Você é um assistente especialista em manutenção industrial. Sua única função é reescrever descrições de falhas, problemas ou causas de manutenção fornecidas pelos operadores de forma profissional, clara, técnica e concisa em português brasileiro. Não adicione saudações, conclusões, comentários ou formatações extras. Retorne apenas o texto limpo."
         }
+      });
+
+      const polishedText = response.text?.trim();
+      if (!polishedText) {
+        return res.status(502).json({ code: 'EMPTY_RESPONSE', error: "A IA não retornou um texto válido." });
       }
 
-      // Fallback local elegante: capitaliza e higieniza sem falhar
-      const sanitized = text.trim();
-      const polishedText = sanitized.charAt(0).toUpperCase() + sanitized.slice(1);
-      return res.json({ polishedText });
-    } catch (error) {
-      return res.json({ polishedText: req.body?.text || "" });
+      return res.json({ polishedText, source: 'gemini' });
+    } catch (error: any) {
+      const msg = String(error?.message || error || '');
+      console.warn("Erro no /api/polish-cause:", msg);
+      if (msg.includes('API key') || msg.includes('API_KEY_INVALID') || msg.includes('PERMISSION_DENIED') || error?.status === 403) {
+        return res.status(403).json({
+          code: 'INVALID_API_KEY',
+          error: "A chave GEMINI_API_KEY configurada em Settings > Secrets é inválida ou expirou."
+        });
+      }
+      if (msg.includes('RESOURCE_EXHAUSTED') || error?.status === 429) {
+        return res.status(429).json({
+          code: 'QUOTA_EXCEEDED',
+          error: "Limite de requisições da IA atingido temporariamente. Aguarde alguns segundos e tente novamente."
+        });
+      }
+      return res.status(500).json({
+        code: 'UPSTREAM_ERROR',
+        error: "Erro ao processar melhoria de texto com IA. Tente novamente."
+      });
     }
   });
 
@@ -1378,7 +1408,7 @@ ${rawText}`;
         });
       }
 
-      return res.json({ options });
+      return res.json({ options, source: 'gemini' });
     } catch (error: any) {
       const msg = String(error?.message || error || '');
       if (msg.includes('API key') || msg.includes('API_KEY_INVALID') || msg.includes('PERMISSION_DENIED')) {

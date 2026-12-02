@@ -5,6 +5,7 @@ import {
   saveReasonToSupabase,
   deleteReasonFromSupabase
 } from '../lib/supabase';
+import { improveJustificationLocally } from '../utils/localTextPolisher';
 
 export interface AiImprovedOption {
   style: string;
@@ -160,6 +161,9 @@ export const ReasonInputWithSave: React.FC<ReasonInputWithSaveProps> = ({
   const [showAiPanel, setShowAiPanel] = useState(false);
   const [originalTextBeforeAI, setOriginalTextBeforeAI] = useState<string | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
+  const [aiSource, setAiSource] = useState<'gemini' | 'local' | null>(null);
+  const [aiFallbackReason, setAiFallbackReason] = useState<string | null>(null);
+  const [localVariationSeed, setLocalVariationSeed] = useState(0);
 
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -352,11 +356,31 @@ export const ReasonInputWithSave: React.FC<ReasonInputWithSaveProps> = ({
       }
 
       setAiOptions(options);
+      setAiSource('gemini');
+      setAiFallbackReason(null);
       setShowAiPanel(true);
       onChange(options[0].text);
     } catch (err: any) {
-      console.warn('Aviso ao melhorar justificativa com IA:', err?.message || err);
-      setAiError(err?.message || 'Erro ao conectar com o serviço de IA.');
+      const reason = typeof err?.message === 'string' && err.message.trim()
+        ? err.message.trim()
+        : 'Serviço de IA Gemini indisponível neste servidor.';
+      console.warn('Serviço Gemini indisponível, utilizando corretor integrado do sistema:', reason);
+      const nextSeed = useOriginalSource ? localVariationSeed + 1 : 0;
+      const localOptions = improveJustificationLocally(
+        sourceText,
+        category,
+        aiContext || label || '',
+        nextSeed
+      );
+      setLocalVariationSeed(nextSeed);
+      setAiOptions(localOptions);
+      setAiSource('local');
+      setAiFallbackReason(reason);
+      setAiError(null);
+      setShowAiPanel(true);
+      if (localOptions.length > 0) {
+        onChange(localOptions[0].text);
+      }
     } finally {
       setIsImprovingAI(false);
     }
@@ -423,6 +447,9 @@ export const ReasonInputWithSave: React.FC<ReasonInputWithSaveProps> = ({
                 setShowAiPanel(false);
                 setOriginalTextBeforeAI(null);
                 setAiError(null);
+                setAiSource(null);
+                setAiFallbackReason(null);
+                setLocalVariationSeed(0);
               }}
               className="p-1 text-slate-400 hover:text-slate-600 rounded-md hover:bg-slate-200/60 transition-colors cursor-pointer"
               title="Limpar texto"
@@ -526,9 +553,23 @@ export const ReasonInputWithSave: React.FC<ReasonInputWithSaveProps> = ({
       {showAiPanel && aiOptions.length > 0 && (
         <div className="p-2.5 bg-gradient-to-br from-indigo-50/90 via-white to-violet-50/80 border border-indigo-200 rounded-2xl space-y-2 shadow-sm animate-in fade-in duration-150">
           <div className="flex items-center justify-between gap-2 border-b border-indigo-100 pb-1.5">
-            <div className="flex items-center gap-1.5 text-indigo-950 font-black text-[10px] uppercase tracking-wider">
+            <div className="flex flex-wrap items-center gap-1.5 text-indigo-950 font-black text-[10px] uppercase tracking-wider">
               <Sparkles size={13} className="text-indigo-600 shrink-0" />
-              <span>Opções geradas pela IA ({aiOptions.length}) — clique para usar</span>
+              <span>
+                {aiSource === 'local'
+                  ? `Corretor ortográfico alternativo (${aiOptions.length}) — clique para usar`
+                  : `Opções geradas pela IA Gemini (${aiOptions.length}) — clique para usar`}
+              </span>
+              {aiSource === 'gemini' && (
+                <span className="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[9px] font-black uppercase tracking-wide">
+                  IA Gemini
+                </span>
+              )}
+              {aiSource === 'local' && (
+                <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[9px] font-black uppercase tracking-wide">
+                  Alternativa Local
+                </span>
+              )}
             </div>
             <div className="flex items-center gap-1 shrink-0">
               <button
@@ -536,9 +577,9 @@ export const ReasonInputWithSave: React.FC<ReasonInputWithSaveProps> = ({
                 onClick={() => handleImproveWithAI(true)}
                 disabled={isImprovingAI}
                 className="px-2 py-0.5 rounded-md text-[9px] font-black uppercase bg-white hover:bg-indigo-100 text-indigo-700 border border-indigo-200 transition-colors cursor-pointer disabled:opacity-50"
-                title="Gerar novas variações a partir do texto original"
+                title={aiSource === 'local' ? 'Tentar novamente com a IA Gemini' : 'Gerar novas variações a partir do texto original'}
               >
-                Gerar novas
+                {aiSource === 'local' ? 'Tentar IA novamente' : 'Gerar novas'}
               </button>
               <button
                 type="button"
@@ -550,6 +591,15 @@ export const ReasonInputWithSave: React.FC<ReasonInputWithSaveProps> = ({
               </button>
             </div>
           </div>
+
+          {aiSource === 'local' && aiFallbackReason && (
+            <div className="px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-[10px] text-amber-900 flex items-start gap-1.5 leading-snug">
+              <AlertCircle size={12} className="text-amber-600 shrink-0 mt-0.5" />
+              <span>
+                <strong>IA Gemini indisponível neste servidor:</strong> {aiFallbackReason} Enquanto isso, o corretor ortográfico local gerou as opções abaixo.
+              </span>
+            </div>
+          )}
 
           <div className="space-y-1.5">
             {aiOptions.map((opt, idx) => {
