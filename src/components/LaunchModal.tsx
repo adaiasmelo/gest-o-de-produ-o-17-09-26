@@ -5,7 +5,7 @@ import { ProductionEntry, RibbonCuttingEntry, Shift, Collaborator, Employee, Vac
 import { extractProductionData } from '../services/aiService';
 import { extractDowntimeMotives } from '../constants/downtimeReasons';
 import { StopItemCard } from './StopItemCard';
-import { ReasonInputWithSave, saveReasonToLibrary } from './ReasonInputWithSave';
+import { ReasonInputWithSave } from './ReasonInputWithSave';
 import { isEmployeeSilenced, isCollaboratorSilenced, getSilencedNamesSet } from '../utils/silenceUtils';
 import { isOperatorOnVacation, getVacationingOperatorNamesSet } from '../utils/vacationUtils';
 import { triggerHaptic } from '../utils/haptics';
@@ -26,6 +26,7 @@ interface EcoBReasonCardProps {
   onMotivoChange: (fieldName: 'ecoBPMotivo' | 'ecoBMMotivo', newValue: string) => void;
   onCategoryChange: (fieldName: 'ecoBPCategory' | 'ecoBMCategory', newCategory: string) => void;
   loggedUserName?: string;
+  sectorPrefix?: 'extrusao' | 'erema';
 }
 
 const EcoBReasonCard: React.FC<EcoBReasonCardProps> = ({
@@ -39,7 +40,8 @@ const EcoBReasonCard: React.FC<EcoBReasonCardProps> = ({
   onWeightChange,
   onMotivoChange,
   onCategoryChange,
-  loggedUserName = 'Sistema'
+  loggedUserName = 'Sistema',
+  sectorPrefix = 'extrusao'
 }) => {
   const lossCategoryKey = motivoName === 'ecoBPMotivo' ? 'ecoBP' : 'ecoBM';
 
@@ -67,7 +69,7 @@ const EcoBReasonCard: React.FC<EcoBReasonCardProps> = ({
             <span className="text-[8px] text-amber-600 font-bold lowercase">*descreva como e por que aconteceu</span>
           </label>
           <ReasonInputWithSave
-            category={motivoName === 'ecoBPMotivo' ? 'extrusao_ecobp' : 'extrusao_ecobm'}
+            category={motivoName === 'ecoBPMotivo' ? `${sectorPrefix}_ecobp_manual` : `${sectorPrefix}_ecobm_manual`}
             value={(motivoValue || '').replace(/^\[[^\]]+\]\s*:?\s*/, '')}
             onChange={(val) => {
               onMotivoChange(motivoName, val);
@@ -580,6 +582,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
   }, [collaborators, employees, vacations, initialData, formData.machine, formData.shift]);
 
   const isErema = getCanonicalExtrusionMachine(formData.machine) === 'erema' || formData.machine.toLowerCase().includes('erema');
+  const launchSectorPrefix: 'extrusao' | 'erema' = isErema ? 'erema' : 'extrusao';
 
   const parseMotivo = (motivo: string | undefined, min: number): StopItem[] => {
     if (!motivo) return [];
@@ -1335,19 +1338,10 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
       pendingEntries.forEach((entry, idx) => {
         const targetData = idx === currentIndex ? formData : entry;
         const compiled = compileEntry(targetData);
-        if (compiled.ecoBPMotivo) saveReasonToLibrary('extrusao_ecobp', compiled.ecoBPMotivo, compiled.operator);
-        if (compiled.ecoBMMotivo) saveReasonToLibrary('extrusao_ecobm', compiled.ecoBMMotivo, compiled.operator);
-        if (compiled.ecoAMotivo) saveReasonToLibrary('extrusao_ecoa', compiled.ecoAMotivo, compiled.operator);
-        if (compiled.borraTotalMotivo) saveReasonToLibrary('extrusao_borra', compiled.borraTotalMotivo, compiled.operator);
         onSave(compiled);
       });
     } else {
       const compiled = compileEntry(formData);
-      if (compiled.ecoBPMotivo) saveReasonToLibrary('extrusao_ecobp', compiled.ecoBPMotivo, compiled.operator);
-      if (compiled.ecoBMMotivo) saveReasonToLibrary('extrusao_ecobm', compiled.ecoBMMotivo, compiled.operator);
-      if (compiled.ecoAMotivo) saveReasonToLibrary('extrusao_ecoa', compiled.ecoAMotivo, compiled.operator);
-      if (compiled.borraTotalMotivo) saveReasonToLibrary('extrusao_borra', compiled.borraTotalMotivo, compiled.operator);
-      if (activeStoppageReason) saveReasonToLibrary('paradas_extrusao', activeStoppageReason, compiled.operator);
       onSave(initialData ? { ...compiled, id: initialData.id } : compiled);
     }
     clearLaunchDraft(formData.machine);
@@ -2389,7 +2383,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
               <div>
                 <label className="text-[8px] font-black text-red-500 uppercase block mb-1">Descrição do Motivo</label>
                 <ReasonInputWithSave
-                  category="paradas_outros"
+                  category={`${launchSectorPrefix}_maquina_parada`}
                   value={formData.noWorkReason}
                   onChange={(val) => setFormData(prev => ({ ...prev, noWorkReason: val }))}
                   placeholder="Ex: Falta de energia, feriado, falta de pessoal..."
@@ -2524,7 +2518,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                         label="Motivo / Justificativa da Parada"
                         value={activeStoppageReason}
                         onChange={(val) => handleStandaloneReasonChange(val)}
-                        category={`paradas_${activeStoppageCategory}`}
+                        category={`${launchSectorPrefix}_paradas_${activeStoppageCategory}`}
                         placeholder="Descreva a justificativa desta parada ou selecione da relação cadastrada..."
                         multiline={true}
                         rows={2}
@@ -3052,7 +3046,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                           <span className="text-[8px] text-indigo-600 font-bold lowercase">*descreva como e por que aconteceu</span>
                         </label>
                         <ReasonInputWithSave
-                          category="extrusao_ecoa"
+                          category={`${launchSectorPrefix}_ecoa_manual`}
                           value={(formData.ecoAMotivo || '').replace(/^\[[^\]]+\]\s*:?\s*/, '')}
                           onChange={(val) => {
                             setFormData((prev) => ({
@@ -3155,7 +3149,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                               </span>
                             </label>
                             <ReasonInputWithSave
-                              category="extrusao_ecobp"
+                              category={`${launchSectorPrefix}_ecobp_manual`}
                               value={(item.motivo || '').replace(/^\[[^\]]+\]\s*:?\s*/, '')}
                               onChange={(val) => handleUpdateEcoBPItem(item.id, 'motivo', val)}
                               placeholder="Descreva o motivo (ex: ajuste de bobina, troca de micragem, acerto de velocidade...)"
@@ -3239,7 +3233,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                           </span>
                         </label>
                         <ReasonInputWithSave
-                          category="extrusao_ecobm"
+                          category={`${launchSectorPrefix}_ecobm_manual`}
                           value={(formData.ecoBMMotivo || '').replace(/^\[[^\]]+\]\s*:?\s*/, '')}
                           onChange={(val) => {
                             setFormData(prev => ({
@@ -3307,7 +3301,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                           <span className="text-[8px] text-red-600 font-bold lowercase">*descreva como e por que aconteceu</span>
                         </label>
                         <ReasonInputWithSave
-                          category="extrusao_borra"
+                          category={`${launchSectorPrefix}_borra_manual`}
                           value={(formData.borraTotalMotivo || '').replace(/^\[[^\]]+\]\s*:?\s*/, '')}
                           onChange={(val) => {
                             setFormData((prev) => ({
@@ -3436,7 +3430,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                                     durationMinutes: 0
                                   }]);
                                 }}
-                                category="paradas_manutencao"
+                                category={`${launchSectorPrefix}_paradas_manutencao`}
                                 placeholder="Digite o motivo da parada por manutenção ou selecione da relação..."
                                 multiline={false}
                                 hideLabel={true}
@@ -3453,6 +3447,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                                 key={stop.id}
                                 stop={stop}
                                 type="manutencao"
+                                sectorPrefix={launchSectorPrefix}
                                 onUpdate={(id, field, value) => handleUpdateStop('manutencao', id, field, value)}
                                 onRemove={(id) => handleRemoveStop('manutencao', id)}
                               />
@@ -3504,6 +3499,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                                     key={stop.id}
                                     stop={stop}
                                     type="processo"
+                                    sectorPrefix={launchSectorPrefix}
                                     onUpdate={(id, field, value) => handleUpdateStop('processo', id, field, value)}
                                     onRemove={(id) => handleRemoveStop('processo', id)}
                                   />
@@ -3553,6 +3549,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                                     key={stop.id}
                                     stop={stop}
                                     type="outros"
+                                    sectorPrefix={launchSectorPrefix}
                                     onUpdate={(id, field, value) => handleUpdateStop('outros', id, field, value)}
                                     onRemove={(id) => handleRemoveStop('outros', id)}
                                   />

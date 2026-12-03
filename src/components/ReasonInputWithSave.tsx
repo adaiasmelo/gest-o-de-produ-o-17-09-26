@@ -29,80 +29,7 @@ export interface ReasonInputWithSaveProps {
   aiContext?: string;
 }
 
-const DEFAULT_PRESETS_BY_CATEGORY: Record<string, string[]> = {
-  overtime: [
-    'Atendimento emergencial de produção',
-    'Manutenção corretiva de linha de extrusão',
-    'Finalização de ordem de produção prioritária',
-    'Cobertura de falta não programada de operador',
-    'Setup e troca de matriz de alta complexidade',
-    'Carregamento emergencial de expedição',
-    'Auditoria de inventário e qualidade'
-  ],
-  extrusao_ecob: [
-    'Troca de bobina / Refile de borda',
-    'Acerto de espessura de filme',
-    'Setup de matriz e anel de ar',
-    'Quebra de balão durante passagem',
-    'Oscilação de temperatura do cabeçote'
-  ],
-  extrusao_ecobp: [
-    'Troca de bobina em fluxo contínuo',
-    'Acerto de espessura durante produção',
-    'Refile lateral fora da tolerância',
-    'Variação de dosagem de resina'
-  ],
-  extrusao_ecobm: [
-    'Setup mecânico e alinhamento',
-    'Troca de rosca ou matriz Cast',
-    'Aparamento em teste de manutenção',
-    'Limpeza técnica pós-intervenção'
-  ],
-  extrusao_ecoa: [
-    'Refugo limpo para reutilização na matriz',
-    'Apara nobre de inicialização',
-    'Envio para reprocessamento na sede Curitiba'
-  ],
-  extrusao_borra: [
-    'Purga de limpeza de canhão',
-    'Descontaminação por troca de polímero',
-    'Troca de telas e filtros de cabeçote',
-    'Inicialização térmica de extrusora'
-  ],
-  paradas_manutencao: [
-    'Manutenção corretiva mecânica no enrolador',
-    'Falha elétrica no inversor do canhão',
-    'Troca de facas e lâminas de refile',
-    'Vazamento hidráulico no cast',
-    'Reparo no anel de resfriamento'
-  ],
-  paradas_processo: [
-    'Acerto de espessura e largura de filme',
-    'Limpeza de matriz e lábio de sopro',
-    'Troca de rolo e tubetes',
-    'Transição de formulação de resina',
-    'Aquecimento e estabilização térmica'
-  ],
-  paradas_outros: [
-    'Falta de matéria-prima ou aditivo',
-    'Oscilação ou queda de energia da concessionária',
-    'Treinamento e DDS operacional de equipe',
-    'Pausa regulamentar de refeição / transição de turno'
-  ],
-  paradas_extrusao: [
-    'Manutenção preventiva programada',
-    'Troca de formato e lâminas',
-    'Ajuste técnico de estiramento',
-    'Falha elétrica ou de automação'
-  ],
-  paradas_fita: [
-    'Troca de lâminas da cortadeira',
-    'Abastecimento de tubetes e bobinas mãe',
-    'Acerto de tensão do rebobinador',
-    'Manutenção corretiva da esteira',
-    'Limpeza periódica de navalhas'
-  ]
-};
+const REASONS_UPDATED_EVENT = 'manupackaging_reasons_library_updated';
 
 // Função auxiliar reutilizável em qualquer componente para salvar motivos na relação (100% Supabase)
 export const saveReasonToLibrary = async (category: string, reasonText: string, _userName = 'Sistema') => {
@@ -137,19 +64,23 @@ export const ReasonInputWithSave: React.FC<ReasonInputWithSaveProps> = ({
   enableAiImprove = true,
   aiContext
 }) => {
-  const [savedReasons, setSavedReasons] = useState<Array<{ id?: string; reason: string }>>(() => {
+  const readCategoryCache = (cat: string): Array<{ id?: string; reason: string }> => {
+    if (!cat) return [];
     try {
-      const cached = localStorage.getItem(`reasons_cache_${category}`);
+      const cached = localStorage.getItem(`reasons_cache_${cat}`);
       if (cached) {
         const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed)) return parsed;
       }
-    } catch (e) {
+    } catch {
       // ignore
     }
-    const defaults = DEFAULT_PRESETS_BY_CATEGORY[category] || [];
-    return defaults.map((r) => ({ reason: r }));
-  });
+    return [];
+  };
+
+  const [savedReasons, setSavedReasons] = useState<Array<{ id?: string; reason: string }>>(() =>
+    readCategoryCache(category)
+  );
 
   const [isOpen, setIsOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -167,31 +98,34 @@ export const ReasonInputWithSave: React.FC<ReasonInputWithSaveProps> = ({
 
   const containerRef = useRef<HTMLDivElement>(null);
 
-  // Escuta em tempo real no Supabase para a categoria
+  // Isola estritamente por categoria: ao trocar de setor/card, recarrega apenas os motivos salvos daquela categoria
   useEffect(() => {
-    if (!category) return;
+    if (!category) {
+      setSavedReasons([]);
+      return;
+    }
     let mounted = true;
+
+    // Reseta imediatamente para o cache exclusivo desta categoria (nunca mantém resíduos da categoria anterior)
+    setSavedReasons(readCategoryCache(category));
 
     const loadReasons = async () => {
       try {
         const list = await fetchReasonsByCategoryFromSupabase(category);
         if (!mounted) return;
 
-        // Se o banco ainda tiver registros para essa categoria, sincroniza e deduplica
-        if (list.length > 0) {
-          const uniqueMap = new Map<string, { id?: string; reason: string }>();
-          list.forEach((item) => {
-            const key = item.reason.toLowerCase();
-            if (!uniqueMap.has(key)) {
-              uniqueMap.set(key, { id: item.id, reason: item.reason });
-            }
-          });
-          const uniqueList = Array.from(uniqueMap.values());
-          setSavedReasons(uniqueList);
-          try {
-            localStorage.setItem(`reasons_cache_${category}`, JSON.stringify(uniqueList));
-          } catch {}
-        }
+        const uniqueMap = new Map<string, { id?: string; reason: string }>();
+        list.forEach((item) => {
+          const key = item.reason.toLowerCase();
+          if (!uniqueMap.has(key)) {
+            uniqueMap.set(key, { id: item.id, reason: item.reason });
+          }
+        });
+        const uniqueList = Array.from(uniqueMap.values());
+        setSavedReasons(uniqueList);
+        try {
+          localStorage.setItem(`reasons_cache_${category}`, JSON.stringify(uniqueList));
+        } catch {}
       } catch (err) {
         console.warn(`Erro ao sincronizar reasons_library (${category}) no Supabase:`, err);
       }
@@ -199,8 +133,17 @@ export const ReasonInputWithSave: React.FC<ReasonInputWithSaveProps> = ({
 
     loadReasons();
 
+    const handleSiblingUpdate = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ category?: string; items?: Array<{ id?: string; reason: string }> }>).detail;
+      if (detail?.category === category && Array.isArray(detail.items)) {
+        setSavedReasons(detail.items);
+      }
+    };
+    window.addEventListener(REASONS_UPDATED_EVENT, handleSiblingUpdate);
+
     return () => {
       mounted = false;
+      window.removeEventListener(REASONS_UPDATED_EVENT, handleSiblingUpdate);
     };
   }, [category]);
 
@@ -243,6 +186,7 @@ export const ReasonInputWithSave: React.FC<ReasonInputWithSaveProps> = ({
         try {
           localStorage.setItem(`reasons_cache_${category}`, JSON.stringify(next));
         } catch {}
+        window.dispatchEvent(new CustomEvent(REASONS_UPDATED_EVENT, { detail: { category, items: next } }));
         return next;
       });
 
@@ -264,6 +208,7 @@ export const ReasonInputWithSave: React.FC<ReasonInputWithSaveProps> = ({
         try {
           localStorage.setItem(`reasons_cache_${category}`, JSON.stringify(next));
         } catch {}
+        window.dispatchEvent(new CustomEvent(REASONS_UPDATED_EVENT, { detail: { category, items: next } }));
         return next;
       });
 

@@ -1336,13 +1336,23 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
       };
 
       // Direct personal incidents (manual + automatic cleaning > 30 min deductions)
-      const manualPersonalIncidents = cycleIncidents.filter(matchesEmployeeIncident);
+      // A partir de 01/11/2026, metas de Corte de Fita são descontadas automaticamente de forma proporcional (igual à Extrusão),
+      // evitando dupla penalidade caso exista algum lançamento legado manual (-30%) de meta_maquina_nao_atingida vindo de corte_fita.
+      const isLegacyAutoReplacedRibbonGoalInc = (i: BonusIncident) =>
+        i.type === 'meta_maquina_nao_atingida' &&
+        (i as any).source === 'corte_fita' &&
+        (!i.date || i.date >= '2026-11-01');
+
+      const manualPersonalIncidents = cycleIncidents.filter(
+        i => !isLegacyAutoReplacedRibbonGoalInc(i) && matchesEmployeeIncident(i)
+      );
       const empAutoCleaningIncidents = autoCleaningIncidents.filter(matchesEmployeeIncident);
       const personalIncidents = [...manualPersonalIncidents, ...empAutoCleaningIncidents];
 
       // Machine goal incidents / penalties affecting this employee's sector/machine/shift
       const machineIncidents = cycleIncidents.filter(i => {
         if (i.type !== 'meta_maquina_nao_atingida') return false;
+        if (isLegacyAutoReplacedRibbonGoalInc(i)) return false;
         const matchesMachine = !i.targetMachine || empMachinesSet.has(i.targetMachine);
         const matchesShift = !i.targetShift || i.targetShift === 'Todos' || empShiftsList.includes(i.targetShift) || empShiftNormsSet.has(i.targetShift);
         return matchesMachine && matchesShift;
@@ -1524,6 +1534,13 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
 
   const combinedIncidents = useMemo(() => {
     const filteredCycleIncidents = cycleIncidents.filter(inc => {
+      if (
+        inc.type === 'meta_maquina_nao_atingida' &&
+        (inc as any).source === 'corte_fita' &&
+        (!inc.date || inc.date >= '2026-11-01')
+      ) {
+        return false;
+      }
       if (isLeadershipEmployee({ sector: inc.sector })) return false;
       if (inc.employeeId && leadershipExclusionLookup.ids.has(inc.employeeId)) return false;
       const incReg = normalizeRegistration(inc.registration);

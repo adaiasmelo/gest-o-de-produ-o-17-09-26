@@ -6,6 +6,7 @@ import { ReasonInputWithSave } from './ReasonInputWithSave';
 interface StopItemCardProps {
   stop: StopItem;
   type: 'manutencao' | 'processo' | 'outros';
+  sectorPrefix?: 'extrusao' | 'erema' | 'fita';
   onUpdate: (id: string, field: keyof StopItem, value: any) => void;
   onRemove: (id: string) => void;
 }
@@ -40,6 +41,7 @@ const formatDurationHuman = (mins: number) => {
 export const StopItemCard: React.FC<StopItemCardProps> = ({
   stop,
   type,
+  sectorPrefix = 'extrusao',
   onUpdate,
   onRemove,
 }) => {
@@ -242,7 +244,7 @@ export const StopItemCard: React.FC<StopItemCardProps> = ({
             onUpdate(stop.id, 'justification', val);
             onUpdate(stop.id, 'motivo', val);
           }}
-          category={`paradas_${type}`}
+          category={`${sectorPrefix}_paradas_${type}`}
           placeholder={
             type === 'manutencao'
               ? 'Digite o motivo da parada por manutenção ou selecione da relação...'

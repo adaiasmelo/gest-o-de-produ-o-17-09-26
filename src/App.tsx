@@ -78,7 +78,7 @@ import { VacationReturnModal } from './components/VacationReturnModal';
 import { Cast1CalculatorModal } from './components/Cast1CalculatorModal';
 import { Cast1CalculatorStandalone } from './components/Cast1CalculatorStandalone';
 import { RibbonMachineGoalsModal } from './components/RibbonMachineGoalsModal';
-import { ReasonInputWithSave, saveReasonToLibrary } from './components/ReasonInputWithSave';
+import { ReasonInputWithSave } from './components/ReasonInputWithSave';
 import { AuditTrailModal } from './components/AuditTrailModal';
 import { logAuditEvent } from './services/auditLogger';
 import { triggerHaptic } from './utils/haptics';
@@ -108,7 +108,7 @@ import {
 import { generateRibbonMonthlyReportPDF, generateIntegratedMonthlyReportPDF } from './utils/monthlyReportsPdf';
 import { generateWeeklyCompleteReportPDF } from './utils/weeklyCompleteReportPdf';
 import { generateWeeklyExecutiveBoardReportPDF } from './utils/weeklyExecutiveBoardReportPdf';
-import { recalculateNov2026RibbonTargets } from './utils/bonusRuleHelpers';
+import { recalculateNov2026RibbonTargets, calculateRibbonStopBreakdownFromArrays } from './utils/bonusRuleHelpers';
 import { 
   getScreensaverSettings, 
   saveScreensaverSettings, 
@@ -1472,24 +1472,21 @@ export const App: React.FC = () => {
   const [ribbonNoWorkStartTime, setRibbonNoWorkStartTime] = useState('07:30');
   const [ribbonNoWorkEndTime, setRibbonNoWorkEndTime] = useState('17:18');
 
-  const totalRibbonDeductibleStopsMinutes = useMemo(() => {
+  const ribbonStopBreakdown = useMemo(() => {
     // REGRA DE METAS (Corte de Fita a partir de 01/11/2026):
-    // TODAS as paradas (Manutenção, Processo e Outros) abatem integralmente da meta (regra de 30 min de limpeza não se aplica).
-    const isFromNov2026 = !ribbonDate || ribbonDate >= '2026-11-01';
-    if (isFromNov2026) {
-      return calcStopsTotalMinutes(ribbonManutencaoStops) + 
-             calcStopsTotalMinutes(ribbonProcessoStops) + 
-             calcStopsTotalMinutes(ribbonOutrosStops);
-    }
-    return calcStopsTotalMinutes(ribbonManutencaoStops) + 
-           calcStopsTotalMinutes(ribbonOutrosStops);
+    // Paradas de TROCA DE JUMBO e INTERVALO / DESCANSO / REFEIÇÃO já estão incluídas na meta diária (8,8h),
+    // portanto NÃO abatem a meta e contabilizam como máquina rodando. Demais paradas abatem 100%.
+    return calculateRibbonStopBreakdownFromArrays(
+      ribbonManutencaoStops,
+      ribbonProcessoStops,
+      ribbonOutrosStops,
+      ribbonDate
+    );
   }, [ribbonManutencaoStops, ribbonProcessoStops, ribbonOutrosStops, ribbonDate]);
 
-  const totalRibbonAllStopsMinutes = useMemo(() => {
-    return calcStopsTotalMinutes(ribbonManutencaoStops) + 
-           calcStopsTotalMinutes(ribbonProcessoStops) + 
-           calcStopsTotalMinutes(ribbonOutrosStops);
-  }, [ribbonManutencaoStops, ribbonProcessoStops, ribbonOutrosStops]);
+  const totalRibbonDeductibleStopsMinutes = ribbonStopBreakdown.deductibleStopsMin;
+  const totalRibbonIncludedInGoalStopsMinutes = ribbonStopBreakdown.includedInGoalStopsMin;
+  const totalRibbonAllStopsMinutes = ribbonStopBreakdown.totalStopsMin;
 
   const totalRibbonStopsMinutes = totalRibbonAllStopsMinutes;
 
@@ -7922,7 +7919,6 @@ Atenciosamente,
         noWorkReason: noWorkReasonClean,
         hasBonusOccurrence: false,
       };
-      saveReasonToLibrary('paradas_fita', noWorkReasonClean, loggedUser?.name || 'Sistema');
     } else if (ribbonIsMaintenanceEntry) {
       payload = {
         id: entryId,
@@ -7950,12 +7946,6 @@ Atenciosamente,
         noWorkReason: '',
         hasBonusOccurrence: false,
       };
-      ribbonManutencaoStops.forEach((stop) => {
-        const text = (stop.explicacao || stop.motivo || '').trim();
-        if (text) {
-          saveReasonToLibrary('paradas_fita', text, ribbonOperator || loggedUser?.name || 'Sistema');
-        }
-      });
     } else {
       const prodVal = parseFloat(ribbonProducedM2) || 0;
       const rejVal = parseFloat(ribbonRejectedM2) || 0;
@@ -8040,14 +8030,6 @@ Atenciosamente,
           description: ribbonBonusOccurrenceReason || `Meta de corte de fita (${ribbonMachine}): ${prodVal} m² vs meta ${finalTargetDailyM2} m²`
         } : undefined,
       };
-
-      // Grava motivos preenchidos na biblioteca de motivos de fita
-      [...ribbonManutencaoStops, ...ribbonProcessoStops, ...ribbonOutrosStops].forEach((stop) => {
-        const text = (stop.explicacao || stop.motivo || '').trim();
-        if (text) {
-          saveReasonToLibrary('paradas_fita', text, ribbonOperator || loggedUser?.name || 'Sistema');
-        }
-      });
     }
 
     try {
@@ -21506,7 +21488,7 @@ Atenciosamente,
                             label="Observações / Motivo da Máquina Parada *"
                             value={ribbonNoWorkReason}
                             onChange={(val) => setRibbonNoWorkReason(val)}
-                            category="paradas_fita"
+                            category="fita_maquina_parada"
                             placeholder="Ex: Falta de material (Jumbo), falta de energia, feriado, sem demanda..."
                             multiline={false}
                             inputClassName="!py-3.5 !text-sm sm:!text-base font-semibold rounded-xl !border-red-200"
@@ -21603,7 +21585,7 @@ Atenciosamente,
                                         handleUpdateRibbonStop('manutencao', stop.id, 'motivo', val);
                                         handleUpdateRibbonStop('manutencao', stop.id, 'explicacao', val);
                                       }}
-                                      category="paradas_fita"
+                                      category="fita_paradas_manutencao"
                                       placeholder="Descreva a manutenção preventiva/corretiva ou selecione da relação..."
                                       multiline={false}
                                       inputClassName="!py-3 sm:!py-3.5 !text-sm sm:!text-base font-semibold rounded-xl"
@@ -21656,7 +21638,6 @@ Atenciosamente,
                         if (norm.includes('wut') || norm.includes('rebobinad')) return WUTEC_TECHNICAL_PRESETS;
                         return [];
                       })();
-                      const hasBonusLinked = ribbonHasBonusOccurrence && ribbonBonusOccurrenceType === 'meta_maquina_nao_atingida';
 
                       return (
                         <div className={`border rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-xs animate-in fade-in duration-200 transition-all ${
@@ -21811,62 +21792,36 @@ Atenciosamente,
                                 <span className="text-slate-400">Tipo 1 + Tipo 2 + Lixo abatem da produtividade</span>
                               </div>
 
-                              {/* Botão de Lançar Desconto no Bônus por Meta Não Batida */}
-                              {!hasMetGoal && effectiveTargetM2 > 0 && effectiveProdM2 > 0 && !hasBonusLinked && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setRibbonHasBonusOccurrence(true);
-                                    setRibbonBonusOccurrenceType('meta_maquina_nao_atingida');
-                                    setRibbonBonusOccurrenceDiscount(30);
-                                    const reasonText = isMultiOP
-                                      ? `Meta composta de corte de fita (${ribbonMachine}) não atingida: ${effectiveProdM2.toLocaleString('pt-BR')} m² produzidos vs ${effectiveTargetM2.toLocaleString('pt-BR')} m² de meta proporcional ponderada (${netAttainment.toFixed(0)}% atingido em ${proportionalGoalsResult.itemCount} OPs, já considerando ${proportionalGoalsResult.stoppedMinutes}min parados).`
-                                      : `Meta de corte de fita (${ribbonMachine}) não atingida: ${effectiveProdM2.toLocaleString('pt-BR')} m² produzidos vs ${effectiveTargetM2.toLocaleString('pt-BR')} m² de meta ajustada (${netAttainment.toFixed(0)}% atingido, já considerando ${proportionalGoalsResult.stoppedMinutes}min parados).`;
-                                    setRibbonBonusOccurrenceReason(reasonText);
-                                  }}
-                                  className="mt-1 w-full py-1.5 px-2.5 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-[9px] font-black uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all shadow-xs cursor-pointer"
-                                >
-                                  <Zap className="w-3.5 h-3.5" />
-                                  Lançar Desconto de Bônus (-30% Meta de Fita Não Atingida)
-                                </button>
-                              )}
-
-                              {hasBonusLinked && (
-                                <div className="mt-1 p-1.5 rounded-lg bg-amber-50 border border-amber-300 flex items-center justify-between gap-1 text-[9px]">
-                                  <div className="flex items-center gap-1 text-amber-900 font-black">
-                                    <Zap className="w-3 h-3 text-amber-600 shrink-0" />
-                                    <span>Desconto de 30% no Bônus vinculado ao lançamento</span>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setRibbonHasBonusOccurrence(false);
-                                      setRibbonBonusOccurrenceType('');
-                                      setRibbonBonusOccurrenceDiscount(0);
-                                      setRibbonBonusOccurrenceReason('');
-                                    }}
-                                    className="text-[8px] font-bold text-amber-700 underline hover:text-amber-900 cursor-pointer"
-                                  >
-                                    Remover
-                                  </button>
+                              {/* Desconto proporcional automático no Bônus de Produção (igual à Extrusão) */}
+                              {!hasMetGoal && effectiveTargetM2 > 0 && effectiveProdM2 > 0 && (
+                                <div className="mt-1 px-2 py-1.5 rounded-lg bg-indigo-50/90 border border-indigo-200 flex items-center gap-1.5 text-[9px] text-indigo-900 font-bold">
+                                  <Zap className="w-3 h-3 text-indigo-600 shrink-0" />
+                                  <span>
+                                    Desconto proporcional calculado automaticamente na Gestão de Bônus de Produção (sem necessidade de lançamento manual).
+                                  </span>
                                 </div>
                               )}
                             </div>
 
                           </div>
 
-                          {/* Barra de impacto de paradas no horário e na meta (Almoço, Reunião, Intervalo, Manutenção) */}
-                          {proportionalGoalsResult.stoppedMinutes > 0 && (
+                          {/* Barra de impacto de paradas no horário e na meta (Troca de Jumbo e Intervalo contam como máquina rodando) */}
+                          {(proportionalGoalsResult.stoppedMinutes > 0 || totalRibbonIncludedInGoalStopsMinutes > 0) && (
                             <div className="bg-amber-50/90 border border-amber-300 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[10px] animate-in fade-in duration-150">
                               <div className="flex items-center gap-2 font-black text-amber-950">
                                 <Clock className="w-4 h-4 text-amber-600 shrink-0" />
                                 <div>
                                   <span>Abatimento de Paradas: <strong>{proportionalGoalsResult.stoppedMinutes} min ({proportionalGoalsResult.stoppedHours}h)</strong></span>
                                   <span className="text-amber-800 font-semibold ml-1">• Tempo Útil de Máquina: <strong>{proportionalGoalsResult.netWorkingHours}h</strong> de {proportionalGoalsResult.grossShiftHours}h</span>
+                                  {totalRibbonIncludedInGoalStopsMinutes > 0 && (
+                                    <span className="block text-[9px] text-indigo-800 font-bold mt-0.5">
+                                      • {totalRibbonIncludedInGoalStopsMinutes} min de Troca de Jumbo / Intervalo já inclusos na meta (contabilizados como máquina rodando, sem abater a meta)
+                                    </span>
+                                  )}
                                 </div>
                               </div>
                               <div className="font-bold text-amber-950 text-right">
-                                <span>Meta Nominal: <span className="line-through text-slate-400 font-mono">{nominalBaseTargetM2.toLocaleString('pt-BR')} m²</span></span>
+                                <span>Meta Nominal: <span className={deductedStoppageM2 > 0 ? 'line-through text-slate-400 font-mono' : 'text-slate-700 font-mono'}>{nominalBaseTargetM2.toLocaleString('pt-BR')} m²</span></span>
                                 <span className="text-slate-400 mx-1">➔</span>
                                 <strong className="text-emerald-800 font-mono">Meta Justa Líquida: {effectiveTargetM2.toLocaleString('pt-BR')} m²</strong>
                                 <span className="text-amber-700 ml-1 text-[9px] font-extrabold">(-{deductedStoppageM2.toLocaleString('pt-BR')} m² abatidos)</span>
@@ -22656,7 +22611,7 @@ Atenciosamente,
                                           handleUpdateRibbonStop('manutencao', stop.id, 'motivo', val);
                                           handleUpdateRibbonStop('manutencao', stop.id, 'explicacao', val);
                                         }}
-                                        category="paradas_fita"
+                                        category="fita_paradas_manutencao"
                                         placeholder="Digite a justificativa da parada ou selecione da relação..."
                                         multiline={false}
                                         inputClassName="!py-3 sm:!py-3.5 !text-sm sm:!text-base font-semibold rounded-xl"
@@ -22738,7 +22693,7 @@ Atenciosamente,
                                           handleUpdateRibbonStop('processo', stop.id, 'motivo', val);
                                           handleUpdateRibbonStop('processo', stop.id, 'explicacao', val);
                                         }}
-                                        category="paradas_fita"
+                                        category="fita_paradas_processo"
                                         placeholder="Digite a justificativa da parada ou selecione da relação..."
                                         multiline={false}
                                         inputClassName="!py-3 sm:!py-3.5 !text-sm sm:!text-base font-semibold rounded-xl"
@@ -22820,7 +22775,7 @@ Atenciosamente,
                                           handleUpdateRibbonStop('outros', stop.id, 'motivo', val);
                                           handleUpdateRibbonStop('outros', stop.id, 'explicacao', val);
                                         }}
-                                        category="paradas_fita"
+                                        category="fita_paradas_outros"
                                         placeholder="Digite a justificativa da parada ou selecione da relação..."
                                         multiline={false}
                                         inputClassName="!py-3 sm:!py-3.5 !text-sm sm:!text-base font-semibold rounded-xl"
@@ -22876,7 +22831,7 @@ Atenciosamente,
                               4. Ocorrência de Desconto no Bônus (Opcional)
                             </h5>
                             <span className="text-[10px] text-amber-700 font-bold block">
-                              Integração oficial de penalidades e descontos com o Bônus de Produção
+                              Somente ocorrências disciplinares ou de qualidade (metas de produção já são descontadas automaticamente)
                             </span>
                           </div>
                         </div>
@@ -22889,13 +22844,9 @@ Atenciosamente,
                               const checked = e.target.checked;
                               setRibbonHasBonusOccurrence(checked);
                               if (checked) {
-                                setRibbonBonusOccurrenceType('meta_maquina_nao_atingida');
-                                setRibbonBonusOccurrenceDiscount(30);
-                                const targetM2 = parseFloat(ribbonTargetDailyM2) || 0;
-                                const prodM2 = parseFloat(ribbonProducedM2) || 0;
-                                if (targetM2 > 0 && prodM2 < targetM2) {
-                                  setRibbonBonusOccurrenceReason(`Meta de corte de fita (${ribbonMachine}) não atingida: ${prodM2.toLocaleString('pt-BR')} m² vs meta ${targetM2.toLocaleString('pt-BR')} m²`);
-                                }
+                                setRibbonBonusOccurrenceType('mau_preenchimento');
+                                setRibbonBonusOccurrenceDiscount(10);
+                                setRibbonBonusOccurrenceReason('');
                               } else {
                                 setRibbonBonusOccurrenceType('');
                                 setRibbonBonusOccurrenceDiscount(0);
@@ -22905,7 +22856,7 @@ Atenciosamente,
                             className="w-4 h-4 text-amber-600 rounded border-amber-300 focus:ring-amber-500 cursor-pointer"
                           />
                           <span className="text-xs font-black uppercase text-amber-950">
-                            Lançar Ocorrência no Bônus
+                            Lançar Ocorrência Disciplinar
                           </span>
                         </label>
                       </div>
@@ -22919,12 +22870,11 @@ Atenciosamente,
                                 Tipo de Ocorrência *
                               </label>
                               <select
-                                value={ribbonBonusOccurrenceType || 'meta_maquina_nao_atingida'}
+                                value={ribbonBonusOccurrenceType && ribbonBonusOccurrenceType !== 'meta_maquina_nao_atingida' ? ribbonBonusOccurrenceType : 'mau_preenchimento'}
                                 onChange={(e) => {
                                   const val = e.target.value;
                                   let defaultDiscount = 20;
-                                  if (val === 'meta_maquina_nao_atingida') defaultDiscount = 30;
-                                  else if (val === 'mau_preenchimento') defaultDiscount = 10;
+                                  if (val === 'mau_preenchimento') defaultDiscount = 10;
                                   else if (val === 'parada_limpeza_nao_realizada') defaultDiscount = 50;
                                   else if (val === 'informacao_falsa' || val === 'falta_injustificada' || val === 'atestado') defaultDiscount = 100;
                                   else if (val === 'devolucao_externa' || val === 'reclamacao_interna' || val === 'uso_celular' || val === 'fumar_trabalho' || val === 'nao_uso_epi') defaultDiscount = 20;
@@ -22933,15 +22883,12 @@ Atenciosamente,
                                 }}
                                 className="w-full bg-white border border-amber-300 rounded-xl px-3 py-2 text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500 shadow-2xs"
                               >
-                                <optgroup label="1. Metas e Produtividade">
-                                  <option value="meta_maquina_nao_atingida">📉 Meta de Produção / m² Não Atingida (-30% Desconto)</option>
-                                </optgroup>
-                                <optgroup label="2. Qualidade e Apontamentos">
+                                <optgroup label="1. Qualidade e Apontamentos">
                                   <option value="mau_preenchimento">📝 Mau Preenchimento de Ficha/Apontamento (-10%)</option>
                                   <option value="devolucao_externa">📦 Erro Operacional / Bobina Não Conforme (-20%)</option>
                                   <option value="reclamacao_interna">⚠️ Reclamação Interna / Retrabalho (-20%)</option>
                                 </optgroup>
-                                <optgroup label="3. Disciplina & Operacional">
+                                <optgroup label="2. Disciplina & Operacional">
                                   <option value="parada_limpeza_nao_realizada">🛑 Limpeza de Máquina Não Realizada (-50%)</option>
                                   <option value="informacao_falsa">🚨 Informação Falsa / Fraude (Desqualificação 100%)</option>
                                   <option value="nao_uso_epi">🦺 Não Uso de EPIs (-20%)</option>

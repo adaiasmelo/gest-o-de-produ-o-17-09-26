@@ -15,8 +15,10 @@
  *
  * 3. Paradas de Máquina (Corte de Fita e Erema - a partir de 01/11/2026):
  *    - A regra dos 30 min de limpeza NÃO se aplica a Corte de Fita nem à Erema.
- *    - TODAS as paradas registradas (Manutenção, Processo e Outros) descontam 100% do tempo produtivo,
- *      reduzindo proporcionalmente a meta do turno (12h na Erema, 8,8h na Fita).
+ *    - Na Erema: TODAS as paradas registradas (Manutenção, Processo e Outros) descontam 100% da jornada de 12h.
+ *    - No Corte de Fita: paradas de TROCA DE JUMBO e INTERVALO / DESCANSO / REFEIÇÃO já estão embutidas na meta
+ *      diária padrão de 8,8h (528 min), portanto NÃO abatem a meta e contabilizam como máquina rodando.
+ *      As demais paradas (Manutenção, Processo e Outros) descontam 100% do tempo produtivo de 8,8h.
  */
 
 import {
@@ -30,6 +32,7 @@ export const BONUS_RULES_EFFECTIVE_DATE = '2026-11-01';
 export interface ParsedStop {
   id: string;
   motivo: string;
+  rawCombinedText?: string;
   durationMinutes: number;
   de?: string;
   ate?: string;
@@ -70,6 +73,173 @@ export const isCleaningStoppageReason = (text?: string): boolean => {
 };
 
 /**
+ * Identifica se uma parada no setor de Corte de Fita se refere a TROCA DE JUMBO
+ * ou INTERVALO / DESCANSO / REFEIÇÃO — eventos já embutidos no cálculo da meta diária
+ * padrão (8,8h + setups previstos) e que, portanto, NÃO abatem a meta (contam como máquina rodando)
+ * a partir de 01/11/2026.
+ */
+export const isRibbonIncludedInGoalStoppage = (text?: string): boolean => {
+  if (!text) return false;
+  const norm = text
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!norm) return false;
+
+  // 1. Intervalo / Descanso / Refeição (já descontado na jornada de 8,8h)
+  const isBreakOrMeal =
+    norm.includes('intervalo') ||
+    norm.includes('descanso') ||
+    norm.includes('refeicao') ||
+    norm.includes('almoco') ||
+    norm.includes('janta') ||
+    norm.includes('jantar') ||
+    norm.includes('lanche') ||
+    norm.includes('intrajornada') ||
+    norm.includes('pausa regulamentar') ||
+    norm.includes('pausa para descanso') ||
+    norm.includes('pausa de descanso') ||
+    norm.includes('pausa para refeicao') ||
+    norm.includes('pausa de refeicao') ||
+    /\bcafe\b/.test(norm);
+
+  if (isBreakOrMeal) return true;
+
+  // 2. Troca / Setup / Abastecimento de Jumbo (já previsto na meta técnica de m² da máquina)
+  const isJumboChange =
+    norm.includes('troca de jumbo') ||
+    norm.includes('troca do jumbo') ||
+    norm.includes('troca jumbo') ||
+    norm.includes('trocar jumbo') ||
+    norm.includes('trocando jumbo') ||
+    norm.includes('substituicao de jumbo') ||
+    norm.includes('substituicao do jumbo') ||
+    norm.includes('substituir jumbo') ||
+    norm.includes('abastecimento de jumbo') ||
+    norm.includes('abastecendo jumbo') ||
+    norm.includes('carregamento de jumbo') ||
+    norm.includes('carregando jumbo') ||
+    norm.includes('colocacao de jumbo') ||
+    norm.includes('passagem de jumbo') ||
+    norm.includes('setup de jumbo') ||
+    norm.includes('setup jumbo') ||
+    norm.includes('troca de bobina mae') ||
+    norm.includes('troca bobina mae') ||
+    norm.includes('abastecimento de bobina mae') ||
+    /^jumbos?$/.test(norm) ||
+    (norm.includes('jumbo') &&
+      (norm.includes('troca') ||
+        norm.includes('setup') ||
+        norm.includes('carreg') ||
+        norm.includes('abastec') ||
+        norm.includes('substit') ||
+        norm.includes('coloc') ||
+        norm.includes('repor') ||
+        norm.includes('reposicao') ||
+        norm.includes('virada')));
+
+  return isJumboChange;
+};
+
+const getRawStopDurationMinutes = (item: any): number => {
+  if (!item) return 0;
+  const manual = Number(item.durationMinutes ?? item.minutos ?? item.minutes ?? 0);
+  if (item.de === '07:30' && item.ate === '17:18' && manual === 528) {
+    return 528;
+  }
+  if (item.isAvulso || (!item.de && !item.ate)) {
+    return isNaN(manual) ? 0 : Math.max(0, manual);
+  }
+  if (item.de && item.ate) {
+    const diff = getDiffMinutesBetweenTimes(item.de, item.ate);
+    if (diff > 0) return diff;
+  }
+  return isNaN(manual) ? 0 : Math.max(0, manual);
+};
+
+const getRawStopCombinedText = (item: any): string => {
+  if (!item) return '';
+  return [
+    item.explicacao,
+    item.justification,
+    item.observacao,
+    item.observacoes,
+    item.descricao,
+    item.motivo,
+    item.keyword,
+    item.defect,
+    item.component,
+    item.category,
+  ]
+    .filter((v) => typeof v === 'string' && v.trim().length > 0)
+    .join(' ')
+    .trim();
+};
+
+export interface RibbonStopBreakdownResult {
+  totalStopsMin: number;
+  deductibleStopsMin: number;
+  includedInGoalStopsMin: number;
+}
+
+/**
+ * Calcula separadamente os minutos de paradas que abatem a meta e os minutos
+ * de Troca de Jumbo / Intervalo / Descanso (já incluídos na meta — contam como máquina rodando)
+ * a partir dos arrays de paradas usados no formulário de Corte de Fita.
+ */
+export const calculateRibbonStopBreakdownFromArrays = (
+  manutencaoStops: any[] = [],
+  processoStops: any[] = [],
+  outrosStops: any[] = [],
+  dateStr?: string
+): RibbonStopBreakdownResult => {
+  const isFromNov2026 = !dateStr || dateStr >= BONUS_RULES_EFFECTIVE_DATE;
+  const sumArr = (arr: any[]) =>
+    (Array.isArray(arr) ? arr : []).reduce((s, item) => s + getRawStopDurationMinutes(item), 0);
+
+  if (!isFromNov2026) {
+    const manutMin = sumArr(manutencaoStops);
+    const procMin = sumArr(processoStops);
+    const outMin = sumArr(outrosStops);
+    return {
+      totalStopsMin: manutMin + procMin + outMin,
+      deductibleStopsMin: manutMin + outMin,
+      includedInGoalStopsMin: 0,
+    };
+  }
+
+  let totalStopsMin = 0;
+  let deductibleStopsMin = 0;
+  let includedInGoalStopsMin = 0;
+
+  const all = [
+    ...(Array.isArray(manutencaoStops) ? manutencaoStops : []),
+    ...(Array.isArray(processoStops) ? processoStops : []),
+    ...(Array.isArray(outrosStops) ? outrosStops : []),
+  ];
+
+  all.forEach((item) => {
+    const dur = getRawStopDurationMinutes(item);
+    if (dur <= 0) return;
+    totalStopsMin += dur;
+    const text = getRawStopCombinedText(item);
+    if (isRibbonIncludedInGoalStoppage(text)) {
+      includedInGoalStopsMin += dur;
+    } else {
+      deductibleStopsMin += dur;
+    }
+  });
+
+  return {
+    totalStopsMin,
+    deductibleStopsMin,
+    includedInGoalStopsMin,
+  };
+};
+
+/**
  * Converte o motivo armazenado (JSON ou texto puro) em lista de paradas com duração calculada.
  */
 export const parseStopsFromField = (motivo: string | undefined, totalMin: number): ParsedStop[] => {
@@ -100,6 +270,21 @@ export const parseStopsFromField = (motivo: string | undefined, totalMin: number
             item.keyword ||
             ''
           ).trim();
+          const combinedText = [
+            item.explicacao,
+            item.justification,
+            item.observacao,
+            item.observacoes,
+            item.descricao,
+            item.motivo,
+            item.keyword,
+            item.defect,
+            item.component,
+            item.category
+          ]
+            .filter((v) => typeof v === 'string' && v.trim().length > 0)
+            .join(' ')
+            .trim();
           const manual = Number(item.durationMinutes || item.minutos || item.minutes || 0);
           let duration = manual;
           if (!item.isAvulso && item.de && item.ate) {
@@ -111,7 +296,8 @@ export const parseStopsFromField = (motivo: string | undefined, totalMin: number
           }
           return {
             id: item.id || `stop-${idx}`,
-            motivo: written || 'Parada',
+            motivo: written || combinedText || 'Parada',
+            rawCombinedText: combinedText || written || 'Parada',
             durationMinutes: duration,
             de: item.de || '',
             ate: item.ate || '',
@@ -127,6 +313,7 @@ export const parseStopsFromField = (motivo: string | undefined, totalMin: number
   return [{
     id: `stop-text-${Date.now()}`,
     motivo: motivo,
+    rawCombinedText: motivo,
     durationMinutes: totalMin,
     isAvulso: true
   }];
@@ -292,12 +479,16 @@ export interface RecalculatedRibbonTargetResult {
   netWorkingHours: number;
   availabilityFactor: number;
   totalStopsMin: number;
+  deductibleStopsMin: number;
+  includedInGoalStopsMin: number;
   wasRecalculated: boolean;
 }
 
 /**
- * Recalcula automaticamente a meta justa do setor de Corte de Fita para apontamentos a partir de 01/11/2026,
- * considerando TODAS as paradas (Manutenção + Processo + Outros) sem aplicar limite de 30 min de limpeza.
+ * Recalcula automaticamente a meta justa do setor de Corte de Fita para apontamentos a partir de 01/11/2026:
+ * - Paradas de TROCA DE JUMBO e INTERVALO / DESCANSO / REFEIÇÃO já estão incluídas na meta padrão (8,8h)
+ *   e portanto NÃO abatem a meta (contabilizam como máquina rodando).
+ * - Todas as demais paradas (Manutenção, Processo e Outros) descontam 100% do tempo produtivo de 8,8h.
  */
 export const recalculateNov2026RibbonTargets = (entry: {
   date?: string;
@@ -314,6 +505,7 @@ export const recalculateNov2026RibbonTargets = (entry: {
   processoMotivo?: string;
   outrosMotivo?: string;
   stoppedMinutes?: number;
+  stoppedReason?: string;
   jumboItems?: any[];
   isProportionalGoal?: boolean;
   isNoWorkDay?: boolean;
@@ -322,18 +514,71 @@ export const recalculateNov2026RibbonTargets = (entry: {
   const mach = (entry.machine || '').toLowerCase();
   const defaultMachineTarget = mach.includes('lintech') ? 50000 : mach.includes('wutec') || mach.includes('wultec') ? 40000 : 60000;
 
-  const mMin = Number(entry.manutencaoMin) > 0
-    ? Number(entry.manutencaoMin)
-    : parseStopsFromField(entry.manutencaoMotivo, 0).reduce((s, p) => s + (p.durationMinutes || 0), 0);
-  const pMin = Number(entry.processoMin) > 0
-    ? Number(entry.processoMin)
-    : parseStopsFromField(entry.processoMotivo, 0).reduce((s, p) => s + (p.durationMinutes || 0), 0);
-  const oMin = Number(entry.outrosMin) > 0
-    ? Number(entry.outrosMin)
-    : parseStopsFromField(entry.outrosMotivo, 0).reduce((s, p) => s + (p.durationMinutes || 0), 0);
+  const entryDate = entry.date || '';
+  const isFromNov2026 = !entryDate || entryDate >= BONUS_RULES_EFFECTIVE_DATE;
 
-  const categorizedSum = mMin + pMin + oMin;
-  const totalStopsMin = categorizedSum > 0 ? categorizedSum : (Number(entry.stoppedMinutes) || 0);
+  const classifyCategoryStops = (motivo: string | undefined, storedMinVal: number | undefined) => {
+    const storedMin = Math.max(0, Number(storedMinVal) || 0);
+    const parsed = parseStopsFromField(motivo, storedMin);
+    let total = 0;
+    let deductible = 0;
+    let included = 0;
+
+    if (parsed.length > 0) {
+      parsed.forEach((p) => {
+        const dur = Math.max(0, Number(p.durationMinutes) || 0);
+        if (dur <= 0) return;
+        total += dur;
+        if (isFromNov2026 && isRibbonIncludedInGoalStoppage(p.rawCombinedText || p.motivo)) {
+          included += dur;
+        } else {
+          deductible += dur;
+        }
+      });
+
+      // Se houver minutos numéricos extras além da soma dos itens detalhados
+      if (storedMin > total) {
+        const extra = storedMin - total;
+        total = storedMin;
+        const isWholeMotivoIncluded =
+          isFromNov2026 &&
+          typeof motivo === 'string' &&
+          !motivo.trim().startsWith('[') &&
+          isRibbonIncludedInGoalStoppage(motivo);
+        if (isWholeMotivoIncluded) {
+          included += extra;
+        } else {
+          deductible += extra;
+        }
+      }
+    } else if (storedMin > 0) {
+      total = storedMin;
+      deductible = storedMin;
+    }
+
+    return { total, deductible, included };
+  };
+
+  const mCat = classifyCategoryStops(entry.manutencaoMotivo, entry.manutencaoMin);
+  const pCat = classifyCategoryStops(entry.processoMotivo, entry.processoMin);
+  const oCat = classifyCategoryStops(entry.outrosMotivo, entry.outrosMin);
+
+  const categorizedSum = mCat.total + pCat.total + oCat.total;
+  let totalStopsMin = categorizedSum;
+  let deductibleStopsMin = mCat.deductible + pCat.deductible + oCat.deductible;
+  let includedInGoalStopsMin = mCat.included + pCat.included + oCat.included;
+
+  if (categorizedSum === 0 && (Number(entry.stoppedMinutes) || 0) > 0) {
+    const legacyMin = Number(entry.stoppedMinutes) || 0;
+    totalStopsMin = legacyMin;
+    if (isFromNov2026 && isRibbonIncludedInGoalStoppage(entry.stoppedReason)) {
+      deductibleStopsMin = 0;
+      includedInGoalStopsMin = legacyMin;
+    } else {
+      deductibleStopsMin = legacyMin;
+      includedInGoalStopsMin = 0;
+    }
+  }
 
   const storedTarget = Number(entry.targetDailyM2) || 0;
   let nominalBase = Number(entry.nominalBaseTargetM2) || 0;
@@ -351,9 +596,6 @@ export const recalculateNov2026RibbonTargets = (entry: {
     }
   }
 
-  const entryDate = entry.date || '';
-  const isFromNov2026 = !entryDate || entryDate >= BONUS_RULES_EFFECTIVE_DATE;
-
   if (!isFromNov2026 || entry.isNoWorkDay || entry.isMaintenanceEntry) {
     const netH = Number(entry.netWorkingHours) || Math.max(0, Number((8.8 - totalStopsMin / 60).toFixed(2)));
     const avail = Number(entry.availabilityFactor) || (8.8 > 0 ? Math.min(1, Math.max(0, netH / 8.8)) : 1);
@@ -365,6 +607,8 @@ export const recalculateNov2026RibbonTargets = (entry: {
       netWorkingHours: netH,
       availabilityFactor: avail,
       totalStopsMin,
+      deductibleStopsMin: totalStopsMin,
+      includedInGoalStopsMin: 0,
       wasRecalculated: false,
     };
   }
@@ -373,7 +617,7 @@ export const recalculateNov2026RibbonTargets = (entry: {
     const prop = calculateProportionalRibbonGoals({
       machine: entry.machine,
       items: entry.jumboItems,
-      stoppedMinutes: totalStopsMin,
+      stoppedMinutes: deductibleStopsMin,
       fallbackTargetM2: nominalBase,
       defaultShiftHours: 8.8,
     });
@@ -384,12 +628,14 @@ export const recalculateNov2026RibbonTargets = (entry: {
       netWorkingHours: prop.netWorkingHours,
       availabilityFactor: prop.availabilityFactor,
       totalStopsMin,
+      deductibleStopsMin,
+      includedInGoalStopsMin,
       wasRecalculated: true,
     };
   }
 
   const grossShiftHours = 8.8;
-  const stoppedHours = Number((totalStopsMin / 60).toFixed(2));
+  const stoppedHours = Number((deductibleStopsMin / 60).toFixed(2));
   const netWorkingHours = Math.max(0, Number((grossShiftHours - stoppedHours).toFixed(2)));
   const availabilityFactor = grossShiftHours > 0 ? Math.min(1, Math.max(0, netWorkingHours / grossShiftHours)) : 1;
   const adjustedTarget = Math.round(nominalBase * availabilityFactor);
@@ -402,6 +648,8 @@ export const recalculateNov2026RibbonTargets = (entry: {
     netWorkingHours,
     availabilityFactor: Number(availabilityFactor.toFixed(3)),
     totalStopsMin,
+    deductibleStopsMin,
+    includedInGoalStopsMin,
     wasRecalculated: true,
   };
 };
@@ -488,6 +736,8 @@ export interface TapeProductivityEvaluation {
   nominalBaseTargetM2: number;
   deductedStoppageTargetM2: number;
   totalStopsMin: number;
+  deductibleStopsMin: number;
+  includedInGoalStopsMin: number;
   netWorkingHours: number;
   producedM2: number;
   lossTipo1M2: number;
@@ -521,6 +771,7 @@ export const evaluateTapeProductivityAndLosses = (entry: {
   processoMotivo?: string;
   outrosMotivo?: string;
   stoppedMinutes?: number;
+  stoppedReason?: string;
   jumboItems?: any[];
   isProportionalGoal?: boolean;
   isNoWorkDay?: boolean;
@@ -585,6 +836,8 @@ export const evaluateTapeProductivityAndLosses = (entry: {
     nominalBaseTargetM2: recalc.nominalBaseTargetM2,
     deductedStoppageTargetM2: recalc.deductedStoppageTargetM2,
     totalStopsMin: recalc.totalStopsMin,
+    deductibleStopsMin: recalc.deductibleStopsMin,
+    includedInGoalStopsMin: recalc.includedInGoalStopsMin,
     netWorkingHours: recalc.netWorkingHours,
     producedM2: produced,
     lossTipo1M2: lossTipo1,
@@ -665,7 +918,14 @@ export const evaluateEmployeeDailyGoalEntry = (entry: any): DailyGoalAuditItem =
     const tapeEval = evaluateTapeProductivityAndLosses(entry);
     const deficit = Math.max(0, tapeEval.targetDailyM2 - tapeEval.producedM2);
     const surplus = Math.max(0, tapeEval.producedM2 - tapeEval.targetDailyM2);
-    const stopsSummary = tapeEval.totalStopsMin > 0 ? `Paradas: ${tapeEval.totalStopsMin}m (Abat.)` : '0 min';
+    const stopsSummary =
+      tapeEval.deductibleStopsMin > 0 && tapeEval.includedInGoalStopsMin > 0
+        ? `Paradas: ${tapeEval.deductibleStopsMin}m (Abat.) | ${tapeEval.includedInGoalStopsMin}m (Jumbo/Interv. s/ abat.)`
+        : tapeEval.deductibleStopsMin > 0
+          ? `Paradas: ${tapeEval.deductibleStopsMin}m (Abat.)`
+          : tapeEval.includedInGoalStopsMin > 0
+            ? `0m abat. (${tapeEval.includedInGoalStopsMin}m Jumbo/Interv. rodando)`
+            : '0 min';
 
     return {
       id: String(entry?.id || `${entryDate}_${entry?.machine || 'Fita'}`),
