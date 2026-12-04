@@ -958,7 +958,7 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
                   </button>
                 )}
 
-                {(isAdmin || !!userPerms.maintenance?.analytics) && (
+                {(isAdmin || !!userPerms.maintenance?.inventory) && (
                   <button
                     type="button"
                     onClick={() => handleSelectOption(() => onNavigateMaintenance('inventory'))}

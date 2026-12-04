@@ -78,6 +78,7 @@ interface MaintenanceTabProps {
   onConsumeCreateRequestOpen?: () => void;
   canViewRequests?: boolean;
   canViewAnalytics?: boolean;
+  canViewInventory?: boolean;
   canCreateRequest?: boolean;
   canEditRequest?: boolean;
   canDeleteRequest?: boolean;
@@ -165,6 +166,7 @@ export const MaintenanceTab: React.FC<MaintenanceTabProps> = ({
   onConsumeCreateRequestOpen,
   canViewRequests = true,
   canViewAnalytics = true,
+  canViewInventory = true,
   canCreateRequest = true,
   canEditRequest = true,
   canDeleteRequest = true,
@@ -184,36 +186,44 @@ export const MaintenanceTab: React.FC<MaintenanceTabProps> = ({
   const hasCardEditOrDelete = allowEditButton || allowDeleteButton;
   const allowRequestsView = canViewRequests || allowCreateButton || allowEditButton || allowDeleteButton || canViewMachineStops || canExportPdf || (canSendOutlook && !isReadOnly);
   const allowAnalyticsView = canViewAnalytics;
+  const allowInventoryView = canViewInventory;
   const allowMachineStopsButton = canViewMachineStops;
   const allowExportPdfButton = canExportPdf;
   const allowSendOutlookButton = canSendOutlook && !isReadOnly;
 
   const [activeSubTab, setActiveSubTab] = useState<'causes' | 'analytics' | 'inventory'>(() => {
-    if (initialSubTab === 'inventory') return 'inventory';
+    if (initialSubTab === 'inventory' && allowInventoryView) return 'inventory';
     if (initialSubTab === 'analytics' && allowAnalyticsView) return 'analytics';
+    if (!allowRequestsView && allowInventoryView) return 'inventory';
     if (!allowRequestsView && allowAnalyticsView) return 'analytics';
     return 'causes';
   });
 
   useEffect(() => {
-    if (initialSubTab === 'inventory') {
+    if (initialSubTab === 'inventory' && allowInventoryView) {
       setActiveSubTab('inventory');
     } else if (initialSubTab === 'analytics' && allowAnalyticsView) {
       setActiveSubTab('analytics');
     } else if (initialSubTab !== 'analytics' && initialSubTab !== 'inventory' && allowRequestsView) {
       setActiveSubTab('causes');
+    } else if (allowInventoryView && !allowRequestsView && !allowAnalyticsView) {
+      setActiveSubTab('inventory');
     } else if (allowAnalyticsView && !allowRequestsView) {
       setActiveSubTab('analytics');
     }
-  }, [initialSubTab, allowAnalyticsView, allowRequestsView]);
+  }, [initialSubTab, allowAnalyticsView, allowRequestsView, allowInventoryView]);
 
   useEffect(() => {
-    if (activeSubTab === 'analytics' && !allowAnalyticsView && allowRequestsView) {
+    if (activeSubTab === 'inventory' && !allowInventoryView) {
+      if (allowRequestsView) setActiveSubTab('causes');
+      else if (allowAnalyticsView) setActiveSubTab('analytics');
+    } else if (activeSubTab === 'analytics' && !allowAnalyticsView && allowRequestsView) {
       setActiveSubTab('causes');
-    } else if (activeSubTab !== 'analytics' && !allowRequestsView && allowAnalyticsView) {
-      setActiveSubTab('analytics');
+    } else if (activeSubTab !== 'analytics' && activeSubTab !== 'inventory' && !allowRequestsView) {
+      if (allowInventoryView) setActiveSubTab('inventory');
+      else if (allowAnalyticsView) setActiveSubTab('analytics');
     }
-  }, [activeSubTab, allowAnalyticsView, allowRequestsView]);
+  }, [activeSubTab, allowAnalyticsView, allowRequestsView, allowInventoryView]);
 
   useEffect(() => {
     if (initialCreateRequestOpen) {
@@ -2151,6 +2161,13 @@ export const MaintenanceTab: React.FC<MaintenanceTabProps> = ({
   }
 
   if (activeSubTab === 'inventory') {
+    if (!allowInventoryView) {
+      return (
+        <div className="p-8 text-center bg-white rounded-3xl border border-slate-200 shadow-xs">
+          <p className="text-sm font-bold text-slate-600">Você não possui permissão para acessar o Estoque e Almoxarifado.</p>
+        </div>
+      );
+    }
     return (
       <div id="maintenance-tab-content" className="space-y-6 animate-in fade-in duration-500 p-1">
         <MaintenanceInventoryView

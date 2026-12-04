@@ -270,6 +270,7 @@ export const GranularPermissionsEditor: React.FC<GranularPermissionsEditorProps>
     if (disabled) return;
     const allActive = norm.maintenance?.requests && 
                       norm.maintenance?.analytics && 
+                      norm.maintenance?.inventory &&
                       norm.maintenance?.newRequest &&
                       norm.maintenance?.editRequest &&
                       norm.maintenance?.deleteRequest &&
@@ -282,6 +283,7 @@ export const GranularPermissionsEditor: React.FC<GranularPermissionsEditorProps>
       enabled: newVal,
       requests: newVal,
       analytics: newVal,
+      inventory: newVal,
       newRequest: newVal,
       editRequest: newVal,
       deleteRequest: newVal,
@@ -293,13 +295,14 @@ export const GranularPermissionsEditor: React.FC<GranularPermissionsEditorProps>
   };
 
   const handleMaintenanceSubToggle = (
-    key: 'requests' | 'analytics' | 'newRequest' | 'editRequest' | 'deleteRequest' | 'machineStops' | 'exportPdf' | 'sendOutlook'
+    key: 'requests' | 'analytics' | 'inventory' | 'newRequest' | 'editRequest' | 'deleteRequest' | 'machineStops' | 'exportPdf' | 'sendOutlook'
   ) => {
     if (disabled) return;
     const current = norm.maintenance || {
       enabled: false,
       requests: false,
       analytics: false,
+      inventory: false,
       newRequest: false,
       editRequest: false,
       deleteRequest: false,
@@ -312,6 +315,7 @@ export const GranularPermissionsEditor: React.FC<GranularPermissionsEditorProps>
       enabled: false,
       requests: !!current.requests,
       analytics: !!current.analytics,
+      inventory: !!current.inventory,
       newRequest: !!current.newRequest,
       editRequest: !!current.editRequest,
       deleteRequest: !!current.deleteRequest,
@@ -328,6 +332,7 @@ export const GranularPermissionsEditor: React.FC<GranularPermissionsEditorProps>
     const anyActive =
       updated.requests ||
       updated.analytics ||
+      updated.inventory ||
       updated.newRequest ||
       updated.editRequest ||
       updated.deleteRequest ||
@@ -441,6 +446,7 @@ export const GranularPermissionsEditor: React.FC<GranularPermissionsEditorProps>
   const countMaintenance = [
     norm.maintenance?.requests,
     norm.maintenance?.analytics,
+    norm.maintenance?.inventory,
     norm.maintenance?.newRequest,
     norm.maintenance?.editRequest,
     norm.maintenance?.deleteRequest,
@@ -919,7 +925,7 @@ export const GranularPermissionsEditor: React.FC<GranularPermissionsEditorProps>
                 <span className={`text-[9px] font-black px-1.5 py-0.5 rounded-md ${
                   countMaintenance > 0 ? 'bg-amber-100 text-amber-800' : 'bg-slate-200 text-slate-500'
                 }`}>
-                  {countMaintenance}/8 ativas
+                  {countMaintenance}/9 ativas
                 </span>
               </div>
               <p className="text-[8.5px] font-medium text-slate-400">Solicitações, paradas &amp; disponibilidade e botões de ação</p>
@@ -931,14 +937,14 @@ export const GranularPermissionsEditor: React.FC<GranularPermissionsEditorProps>
               type="button"
               onClick={handleMaintenanceMasterToggle}
               className={`px-3 py-1.5 rounded-xl text-[9px] font-black uppercase tracking-wider transition-all cursor-pointer active:scale-95 ${
-                countMaintenance === 8
+                countMaintenance === 9
                   ? 'bg-amber-600 text-white shadow-xs'
                   : countMaintenance > 0
                     ? 'bg-amber-100 text-amber-800 hover:bg-amber-200'
                     : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
               }`}
             >
-              {countMaintenance === 8 ? 'Desmarcar Tudo' : 'Selecionar Tudo'}
+              {countMaintenance === 9 ? 'Desmarcar Tudo' : 'Selecionar Tudo'}
             </button>
             <button
               type="button"
@@ -954,6 +960,7 @@ export const GranularPermissionsEditor: React.FC<GranularPermissionsEditorProps>
           <div className="p-3 sm:p-4 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
             {[
               { key: 'requests' as const, label: 'Solicitações de Manutenção', desc: 'Visualizar e gerenciar chamados e soluções' },
+              { key: 'inventory' as const, label: 'Estoque & Almoxarifado', desc: 'Controle de rolamentos, peças, retiradas e indicadores' },
               { key: 'analytics' as const, label: 'Paradas & Disponibilidade', desc: 'Aba de gráficos de paradas, OEE e disponibilidade' },
               { key: 'newRequest' as const, label: 'Nova Solicitação', desc: 'Criar nova solicitação (seleciona Editar e Excluir automaticamente)' },
               { key: 'editRequest' as const, label: 'Editar Solicitação', desc: 'Exibir botão Editar ao clicar no card da solicitação' },

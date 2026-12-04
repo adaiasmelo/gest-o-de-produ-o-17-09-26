@@ -26320,6 +26320,7 @@ Atenciosamente,
             onConsumeCreateRequestOpen={() => setMaintenanceInitialCreateOpen(false)}
             canViewRequests={isAdmin || !!userPerms.maintenance.requests}
             canViewAnalytics={isAdmin || !!userPerms.maintenance.analytics}
+            canViewInventory={isAdmin || !!userPerms.maintenance.inventory}
             canCreateRequest={isAdmin || (!!userPerms.maintenance.newRequest && !isReadOnlyAccount)}
             canEditRequest={isAdmin || (!!userPerms.maintenance.editRequest && !isReadOnlyAccount)}
             canDeleteRequest={isAdmin || (!!userPerms.maintenance.deleteRequest && !isReadOnlyAccount)}

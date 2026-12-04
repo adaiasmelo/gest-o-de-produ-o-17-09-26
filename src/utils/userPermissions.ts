@@ -165,6 +165,7 @@ export function createPresetPermissions(preset: 'readOnly' | 'operator' | 'super
         enabled: false,
         requests: false,
         analytics: false,
+        inventory: false,
         newRequest: false,
         editRequest: false,
         deleteRequest: false,
@@ -247,6 +248,7 @@ export function createPresetPermissions(preset: 'readOnly' | 'operator' | 'super
         enabled: true,
         requests: true,
         analytics: true,
+        inventory: true,
         newRequest: false,
         editRequest: false,
         deleteRequest: false,
@@ -329,6 +331,7 @@ export function createPresetPermissions(preset: 'readOnly' | 'operator' | 'super
         enabled: true,
         requests: true,
         analytics: true,
+        inventory: true,
         newRequest: true,
         editRequest: true,
         deleteRequest: true,
@@ -411,6 +414,7 @@ export function createPresetPermissions(preset: 'readOnly' | 'operator' | 'super
         enabled: true,
         requests: true,
         analytics: true,
+        inventory: true,
         newRequest: true,
         editRequest: true,
         deleteRequest: true,
@@ -483,6 +487,7 @@ export function createPresetPermissions(preset: 'readOnly' | 'operator' | 'super
       enabled: true,
       requests: true,
       analytics: true,
+      inventory: true,
       newRequest: true,
       editRequest: true,
       deleteRequest: true,
@@ -673,6 +678,9 @@ export function normalizeUserPermissions(perms?: UserPermissions | null, role?: 
   const maintAnalytics = rawMaint
     ? (rawMaint.analytics !== undefined ? !!rawMaint.analytics : !!rawMaint.causes)
     : (hasGranular ? false : true);
+  const maintInventory = rawMaint
+    ? (rawMaint.inventory !== undefined ? !!rawMaint.inventory : maintRequests)
+    : (hasGranular ? false : true);
   const maintNewRequest = !isReadOnly && (rawMaint ? !!rawMaint.newRequest : (hasGranular ? false : true));
   const maintEditRequest = !isReadOnly && (rawMaint
     ? (rawMaint.editRequest !== undefined ? !!rawMaint.editRequest : maintNewRequest)
@@ -689,7 +697,7 @@ export function normalizeUserPermissions(perms?: UserPermissions | null, role?: 
   const maintSendOutlook = !isReadOnly && (rawMaint
     ? (rawMaint.sendOutlook !== undefined ? !!rawMaint.sendOutlook : maintRequests)
     : (hasGranular ? false : true));
-  const maintHasAny = maintRequests || maintAnalytics || maintNewRequest || maintEditRequest || maintDeleteRequest || maintMachineStops || maintExportPdf || maintSendOutlook;
+  const maintHasAny = maintRequests || maintAnalytics || maintInventory || maintNewRequest || maintEditRequest || maintDeleteRequest || maintMachineStops || maintExportPdf || maintSendOutlook;
   const maintEnabled = maintHasAny || (rawMaint?.enabled === true);
 
   // Projeção
@@ -776,6 +784,7 @@ export function normalizeUserPermissions(perms?: UserPermissions | null, role?: 
       enabled: maintEnabled,
       requests: maintRequests,
       analytics: maintAnalytics,
+      inventory: maintInventory,
       newRequest: maintNewRequest,
       editRequest: maintEditRequest,
       deleteRequest: maintDeleteRequest,
