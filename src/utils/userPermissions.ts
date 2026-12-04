@@ -63,6 +63,7 @@ export const DEFAULT_MAINTENANCE_PERMISSIONS: MaintenancePermissions = {
   enabled: true,
   requests: true,
   analytics: true,
+  inventory: true,
   newRequest: true,
   editRequest: true,
   deleteRequest: true,
@@ -804,7 +805,7 @@ export interface UserLandingTarget {
   ribbonSubTab?: 'dashboard' | 'reports' | 'productivity';
   ribbonDashboardSubTab?: 'summary' | 'charts' | 'comparison';
   personnelSubView?: 'board' | 'vacations' | 'training' | 'lunch' | 'overtime' | 'overtime_entries' | 'evaluations' | 'bonus';
-  maintenanceSubTab?: 'causes' | 'analytics';
+  maintenanceSubTab?: 'causes' | 'analytics' | 'inventory';
 }
 
 /**

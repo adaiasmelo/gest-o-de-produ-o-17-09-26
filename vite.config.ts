@@ -156,6 +156,7 @@ export default defineConfig({
     dedupe: ['react', 'react-dom'],
   },
   optimizeDeps: {
+    entries: ['index.html', 'tv.html', 'projecao.html'],
     holdUntilCrawlEnd: true,
     include: [
       'react',
@@ -173,6 +174,9 @@ export default defineConfig({
       'jspdf',
       'jspdf-autotable',
       'html2canvas',
+      'html-to-image',
+      'docx',
+      'pptxgenjs',
       'xlsx',
       'canvas-confetti',
       'react-quill-new',

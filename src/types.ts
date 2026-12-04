@@ -334,6 +334,7 @@ export interface MaintenancePermissions {
   enabled: boolean;
   requests: boolean;     // Solicitações de Manutenção
   analytics?: boolean;   // Paradas & Disponibilidade (Gráficos e OEE)
+  inventory?: boolean;   // Estoque & Almoxarifado
   newRequest: boolean;   // Nova Solicitação (exibir ou ocultar botão)
   editRequest?: boolean; // Editar Solicitação (exibir botão Editar ao clicar no card)
   deleteRequest?: boolean; // Excluir Solicitação (exibir botão Excluir ao clicar no card)
@@ -752,6 +753,43 @@ export interface EcoBalanceSettings {
   calculationPeriodDays?: string[];  // Dias considerados no ciclo (ex: ['2026-09-25', '2026-09-26', '2026-09-27'])
   notes?: string;                    // Observações do balanço / inventário
   updatedAt?: string;
+}
+
+export type MaintenanceInventoryCategory = 'Rolamentos' | 'Fixadores & Parafusos' | 'Conexões & Tubos' | 'Mangueiras' | 'Elétrica' | 'Hidráulica' | 'Pneumática' | 'Ferramentas' | 'Diversos';
+
+export interface MaintenanceInventoryItem {
+  id: string;
+  code: string; // SKU / Código do Produto
+  name: string; // Ex: Rolamento 6204 2RS, Parafuso M8x30 Inox, Mangueira PU 8mm
+  category: MaintenanceInventoryCategory | string;
+  unit: string; // Un, metros, kg, etc.
+  minStock: number; // Estoque mínimo de alerta
+  currentStock: number; // Estoque atual em mãos
+  unitCost?: number; // Custo unitário estimado (R$)
+  location?: string; // Prateleira / Localização no Almoxarifado
+  imageUrl?: string; // URL ou Base64 da imagem do produto
+  updatedAt: string;
+  userId?: string;
+}
+
+export type MaintenanceInventoryTransactionType = 'entrada' | 'retirada' | 'ajuste';
+
+export interface MaintenanceInventoryTransaction {
+  id: string;
+  itemId: string;
+  itemName: string;
+  itemCode?: string;
+  type: MaintenanceInventoryTransactionType;
+  quantity: number; // Quantidade movimentada (positiva)
+  machine: string; // Cast 1, Cast 2, Lintech, Wultec/Autech, Ghezzi, Erema, Geral/Oficina
+  sector: string; // Extrusão, Corte de Fita, Reciclagem, Manutenção, etc.
+  technician: string; // Técnico / Solicitante / Responsável
+  date: string; // ISO datetime ou YYYY-MM-DD
+  workOrderId?: string; // ID da Solicitação de Manutenção vinculada (opcional)
+  notes?: string; // Observações / Motivo
+  unitCost?: number;
+  updatedAt: string;
+  userId?: string;
 }
 
 

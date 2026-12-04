@@ -27,7 +27,8 @@ import {
   ChevronDown,
   ChevronUp,
   Database,
-  RefreshCw
+  RefreshCw,
+  Package
 } from 'lucide-react';
 import {
   generateSupabaseId,
@@ -42,6 +43,7 @@ import {
 } from '../lib/supabase';
 import { MaintenanceIssue, MaintenancePriority, MaintenanceStatus, MaintenanceProgressEntry, SystemUser, Employee, ProductionEntry, RibbonCuttingEntry, Shift } from '../types';
 import { MaintenanceDowntimeAnalyticsView } from './MaintenanceDowntimeAnalyticsView';
+import { MaintenanceInventoryView } from './MaintenanceInventoryView';
 import { polishMaintenanceCauseLocally } from '../utils/localTextPolisher';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -71,7 +73,7 @@ interface MaintenanceTabProps {
   employees: Employee[];
   isReadOnly?: boolean;
   onBlockedAction?: (title?: string, message?: string) => void;
-  initialSubTab?: 'causes' | 'analytics';
+  initialSubTab?: 'causes' | 'analytics' | 'inventory';
   initialCreateRequestOpen?: boolean;
   onConsumeCreateRequestOpen?: () => void;
   canViewRequests?: boolean;
@@ -186,16 +188,19 @@ export const MaintenanceTab: React.FC<MaintenanceTabProps> = ({
   const allowExportPdfButton = canExportPdf;
   const allowSendOutlookButton = canSendOutlook && !isReadOnly;
 
-  const [activeSubTab, setActiveSubTab] = useState<'causes' | 'analytics'>(() => {
+  const [activeSubTab, setActiveSubTab] = useState<'causes' | 'analytics' | 'inventory'>(() => {
+    if (initialSubTab === 'inventory') return 'inventory';
     if (initialSubTab === 'analytics' && allowAnalyticsView) return 'analytics';
     if (!allowRequestsView && allowAnalyticsView) return 'analytics';
     return 'causes';
   });
 
   useEffect(() => {
-    if (initialSubTab === 'analytics' && allowAnalyticsView) {
+    if (initialSubTab === 'inventory') {
+      setActiveSubTab('inventory');
+    } else if (initialSubTab === 'analytics' && allowAnalyticsView) {
       setActiveSubTab('analytics');
-    } else if (initialSubTab !== 'analytics' && allowRequestsView) {
+    } else if (initialSubTab !== 'analytics' && initialSubTab !== 'inventory' && allowRequestsView) {
       setActiveSubTab('causes');
     } else if (allowAnalyticsView && !allowRequestsView) {
       setActiveSubTab('analytics');
@@ -2128,43 +2133,9 @@ export const MaintenanceTab: React.FC<MaintenanceTabProps> = ({
     );
   };
 
-  return (
-    <div id="maintenance-tab-content" className="space-y-6 animate-in fade-in duration-500 p-1">
-      
-      {/* Sub-navegação interna de Manutenção */}
-      <div className="bg-white p-2 rounded-2xl sm:rounded-3xl border border-slate-200/80 shadow-xs flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 max-w-2xl mx-auto">
-        {allowRequestsView && (
-          <button
-            type="button"
-            onClick={() => setActiveSubTab('causes')}
-            className={`flex-1 py-2.5 px-4 rounded-xl sm:rounded-2xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 transition-all cursor-pointer ${
-              activeSubTab === 'causes'
-                ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            <Wrench size={15} />
-            <span>Solicitações de Manutenção</span>
-          </button>
-        )}
-
-        {allowAnalyticsView && (
-          <button
-            type="button"
-            onClick={() => setActiveSubTab('analytics')}
-            className={`flex-1 py-2.5 px-4 rounded-xl sm:rounded-2xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 transition-all cursor-pointer ${
-              activeSubTab === 'analytics'
-                ? 'bg-slate-900 text-white shadow-md shadow-slate-900/20'
-                : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            <BarChart3 size={15} />
-            <span>Paradas &amp; Disponibilidade</span>
-          </button>
-        )}
-      </div>
-
-      {activeSubTab === 'analytics' ? (
+  if (activeSubTab === 'analytics') {
+    return (
+      <div id="maintenance-tab-content" className="space-y-6 animate-in fade-in duration-500 p-1">
         <MaintenanceDowntimeAnalyticsView
           productionData={productionData}
           ribbonEntries={ribbonEntries}
@@ -2175,8 +2146,24 @@ export const MaintenanceTab: React.FC<MaintenanceTabProps> = ({
           loggedUserName={loggedUser?.name}
           loggedUserRole={loggedUser?.role}
         />
-      ) : (
-        <>
+      </div>
+    );
+  }
+
+  if (activeSubTab === 'inventory') {
+    return (
+      <div id="maintenance-tab-content" className="space-y-6 animate-in fade-in duration-500 p-1">
+        <MaintenanceInventoryView
+          loggedUser={loggedUser}
+          systemLogo={systemLogo}
+          systemName={systemName}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div id="maintenance-tab-content" className="space-y-6 animate-in fade-in duration-500 p-1">
           {/* Banner / Header */}
           <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-indigo-950 rounded-[2.5rem] p-8 md:p-10 text-white shadow-xl relative overflow-hidden border border-slate-700">
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
@@ -3739,9 +3726,6 @@ export const MaintenanceTab: React.FC<MaintenanceTabProps> = ({
           </motion.div>
         </div>
       )}
-        </>
-      )}
-
     </div>
   );
 };

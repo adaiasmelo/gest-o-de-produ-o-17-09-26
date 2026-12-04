@@ -22,7 +22,8 @@ import {
   AlertCircle,
   ChevronRight,
   Utensils,
-  Award
+  Award,
+  Package
 } from 'lucide-react';
 import { UserPermissions } from '../types';
 
@@ -954,6 +955,30 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
                       <span>Solicitações de Manutenção</span>
                     </div>
                     <ChevronRight size={13} className="opacity-0 group-hover:opacity-100 transition-opacity text-blue-600" />
+                  </button>
+                )}
+
+                {(isAdmin || !!userPerms.maintenance?.analytics) && (
+                  <button
+                    type="button"
+                    onClick={() => handleSelectOption(() => onNavigateMaintenance('inventory'))}
+                    className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold transition-all text-left cursor-pointer group ${
+                      activeTab === 'maintenance' && maintenanceSubTab === 'inventory'
+                        ? 'bg-cyan-600 text-white font-black shadow-sm'
+                        : 'text-slate-700 hover:bg-gradient-to-r hover:from-cyan-50 hover:to-blue-50/50 hover:text-cyan-600 hover:translate-x-1'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <div className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                        activeTab === 'maintenance' && maintenanceSubTab === 'inventory'
+                          ? 'bg-white/20 text-white'
+                          : 'bg-cyan-50 text-cyan-600 group-hover:bg-cyan-600 group-hover:text-white'
+                      }`}>
+                        <Package size={14} />
+                      </div>
+                      <span>Estoque &amp; Almoxarifado</span>
+                    </div>
+                    <ChevronRight size={13} className="opacity-0 group-hover:opacity-100 transition-opacity text-cyan-600" />
                   </button>
                 )}
 

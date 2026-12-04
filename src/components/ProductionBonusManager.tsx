@@ -2216,9 +2216,19 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
             </div>
 
             <div className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-xs space-y-1">
-              <div className="text-[10px] font-black uppercase tracking-wider text-amber-600">Total de Descontos</div>
+              <div className="flex items-center justify-between">
+                <div className="text-[10px] font-black uppercase tracking-wider text-amber-600">Total de Descontos</div>
+                <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-[9px] font-extrabold uppercase">
+                  {new Date().toISOString().substring(0, 7) === selectedCycle ? 'Projeção Ativa' : 'Fechamento Mensal'}
+                </span>
+              </div>
               <div className="text-3xl font-black text-amber-600">{formatBRL(stats.totalDeductions)}</div>
-              <div className="text-xs text-amber-600 font-semibold">{stats.partialCount + stats.zeroCount} colaboradores com abatimento</div>
+              <div className="text-xs text-amber-600 font-semibold flex items-center justify-between pt-0.5">
+                <span>{stats.partialCount + stats.zeroCount} colaboradores com abatimento</span>
+                <span className="text-[9px] text-slate-400 font-normal" title="Acumulado proporcional compensado entre dias bons e dias ruins do ciclo">
+                  (Saldo Líquido do Ciclo)
+                </span>
+              </div>
             </div>
 
             <div className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-xs space-y-1">

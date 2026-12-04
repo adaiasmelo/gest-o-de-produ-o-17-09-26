@@ -1333,7 +1333,7 @@ export const App: React.FC = () => {
     }
   }, [activeTab]);
 
-  const [maintenanceSubTab, setMaintenanceSubTab] = useState<'causes' | 'analytics'>('causes');
+  const [maintenanceSubTab, setMaintenanceSubTab] = useState<'causes' | 'analytics' | 'inventory'>('causes');
   const [maintenanceInitialCreateOpen, setMaintenanceInitialCreateOpen] = useState<boolean>(false);
   // Protetor de Tela (Projeção TV após 2 minutos de inatividade no computador)
   const [isScreensaverActive, setIsScreensaverActive] = useState<boolean>(false);

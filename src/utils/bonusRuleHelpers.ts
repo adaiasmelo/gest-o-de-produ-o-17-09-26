@@ -692,21 +692,68 @@ export const evaluateEremaProductivityAndStops = (entry: {
       ? Number(entry.eremaDailyGoal)
       : (Number(entry.kgPerHour) > 0 ? Number(entry.kgPerHour) * 12 : configuredDefault);
 
-  const manutMin = Number(entry.manutencaoMin) > 0
-    ? Number(entry.manutencaoMin)
-    : parseStopsFromField(entry.manutencaoMotivo, 0).reduce((s, p) => s + (p.durationMinutes || 0), 0);
-  const procMin = Number(entry.processoMin) > 0
-    ? Number(entry.processoMin)
-    : parseStopsFromField(entry.processoMotivo, 0).reduce((s, p) => s + (p.durationMinutes || 0), 0);
-  const outMin = Number(entry.outrosMin) > 0
-    ? Number(entry.outrosMin)
-    : parseStopsFromField(entry.outrosMotivo, 0).reduce((s, p) => s + (p.durationMinutes || 0), 0);
-
-  const totalStopsMin = manutMin + procMin + outMin;
   const entryDate = entry.date || '';
   const isFromNov2026 = !entryDate || entryDate >= BONUS_RULES_EFFECTIVE_DATE;
 
-  const deductibleStopsMin = isFromNov2026 ? totalStopsMin : (manutMin + outMin);
+  const classifyEremaStops = (motivo: string | undefined, storedMinVal: number | undefined) => {
+    const storedMin = Math.max(0, Number(storedMinVal) || 0);
+    const parsed = parseStopsFromField(motivo, storedMin);
+    let total = 0;
+    let deductible = 0;
+    let included = 0;
+
+    if (parsed.length > 0) {
+      parsed.forEach((p) => {
+        const dur = Math.max(0, Number(p.durationMinutes) || 0);
+        if (dur <= 0) return;
+        total += dur;
+        if (isFromNov2026 && isRibbonIncludedInGoalStoppage(p.rawCombinedText || p.motivo)) {
+          included += dur;
+        } else {
+          deductible += dur;
+        }
+      });
+
+      if (storedMin > total) {
+        const extra = storedMin - total;
+        total = storedMin;
+        const isWholeMotivoIncluded =
+          isFromNov2026 &&
+          typeof motivo === 'string' &&
+          !motivo.trim().startsWith('[') &&
+          isRibbonIncludedInGoalStoppage(motivo);
+        if (isWholeMotivoIncluded) {
+          included += extra;
+        } else {
+          deductible += extra;
+        }
+      }
+    } else if (storedMin > 0) {
+      total = storedMin;
+      if (isFromNov2026 && isRibbonIncludedInGoalStoppage(motivo)) {
+        included = storedMin;
+        deductible = 0;
+      } else {
+        deductible = storedMin;
+      }
+    }
+
+    return { total, deductible, included };
+  };
+
+  const mCat = classifyEremaStops(entry.manutencaoMotivo, entry.manutencaoMin);
+  const pCat = classifyEremaStops(entry.processoMotivo, entry.processoMin);
+  const oCat = classifyEremaStops(entry.outrosMotivo, entry.outrosMin);
+
+  const manutMin = mCat.total;
+  const procMin = pCat.total;
+  const outMin = oCat.total;
+
+  const totalStopsMin = manutMin + procMin + outMin;
+  const deductibleStopsMin = isFromNov2026
+    ? (mCat.deductible + pCat.deductible + oCat.deductible)
+    : (manutMin + outMin);
+
   const effectiveOperatingHours = Math.max(0, 12 - deductibleStopsMin / 60);
   const deductedStoppageKg = Math.round(baseGoalKg * (deductibleStopsMin / 720));
   const effectiveGoalKg = Math.max(0, baseGoalKg - deductedStoppageKg);

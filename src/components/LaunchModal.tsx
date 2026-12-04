@@ -10,7 +10,7 @@ import { isEmployeeSilenced, isCollaboratorSilenced, getSilencedNamesSet } from 
 import { isOperatorOnVacation, getVacationingOperatorNamesSet } from '../utils/vacationUtils';
 import { triggerHaptic } from '../utils/haptics';
 import { getEremaStandardGoal, DEFAULT_EREMA_STANDARD_GOAL } from '../utils/ribbonStandardGoals';
-import { evaluateExtrusionStoppageAbatement, ParsedStop } from '../utils/bonusRuleHelpers';
+import { evaluateExtrusionStoppageAbatement, ParsedStop, evaluateEremaProductivityAndStops } from '../utils/bonusRuleHelpers';
 
 
 interface EcoBReasonCardProps {
@@ -2754,98 +2754,15 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                                 </div>
                               )}
 
-                              {/* Vinculação do Desconto de Bônus da Erema */}
-                              {!isMet && netVal > 0 && !hasBonusLinked && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setFormData(prev => ({
-                                      ...prev,
-                                      hasBonusOccurrence: true,
-                                      bonusOccurrenceType: 'meta_maquina_nao_atingida',
-                                      bonusOccurrenceDiscount: 30,
-                                      bonusOccurrenceReason: formattedReason,
-                                      hasPenalty: true,
-                                      infractionType: '📉 Meta de Produção Não Atingida (30% Desconto)',
-                                      penaltyType: 'deduction_percent',
-                                      deductionValue: 30,
-                                      penaltyReason: formattedReason
-                                    }));
-                                  }}
-                                  className="w-full py-2 px-3 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-white rounded-xl text-[9.5px] font-black uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all shadow-xs cursor-pointer"
-                                >
-                                  <Zap className="w-3.5 h-3.5" />
-                                  Lançar Desconto de Bônus (-30% Meta Erema Não Atingida)
-                                </button>
-                              )}
-
-                              {hasBonusLinked && !isMet && (
-                                <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
-                                  <div className="space-y-0.5">
-                                    <div className="flex items-center gap-1.5 text-amber-950 text-[10px] font-black">
-                                      <Zap className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                                      <span>Desconto de 30% no Bônus vinculado (Meta Proporcional Não Atingida)</span>
-                                    </div>
-                                    <p className="text-[8.5px] text-amber-800 font-medium">
-                                      Considerando {totalStopsMin} min de paradas (sendo {manutMin} min de manutenção) • Meta justa: {formatWeight(effectiveGoalKg)}
-                                    </p>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setFormData(prev => ({
-                                        ...prev,
-                                        hasBonusOccurrence: false,
-                                        bonusOccurrenceType: '',
-                                        bonusOccurrenceDiscount: 0,
-                                        bonusOccurrenceReason: '',
-                                        hasPenalty: false,
-                                        infractionType: '',
-                                        penaltyType: 'deduction_kg',
-                                        deductionValue: 0,
-                                        penaltyReason: ''
-                                      }));
-                                    }}
-                                    className="px-2.5 py-1 bg-white hover:bg-amber-100 border border-amber-300 text-[9px] font-black uppercase text-amber-900 rounded-lg cursor-pointer transition-all self-end sm:self-auto shadow-2xs"
-                                  >
-                                    Remover Desconto
-                                  </button>
-                                </div>
-                              )}
-
-                              {hasBonusLinked && isMet && (
-                                <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-300 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
-                                  <div>
-                                    <div className="flex items-center gap-1.5 text-emerald-950 text-[10px] font-black">
-                                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                                      <span>Meta Ajustada Batida com Sucesso ({netAttainmentPct}%)!</span>
-                                    </div>
-                                    <p className="text-[8.5px] text-emerald-800 font-medium">
-                                      Com o abatimento das paradas da Erema ({totalStopsMin} min parados), a meta exigida foi de {formatWeight(effectiveGoalKg)} e o operador produziu {formatWeight(netVal)}.
-                                    </p>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setFormData(prev => ({
-                                        ...prev,
-                                        hasBonusOccurrence: false,
-                                        bonusOccurrenceType: '',
-                                        bonusOccurrenceDiscount: 0,
-                                        bonusOccurrenceReason: '',
-                                        hasPenalty: false,
-                                        infractionType: '',
-                                        penaltyType: 'deduction_kg',
-                                        deductionValue: 0,
-                                        penaltyReason: ''
-                                      }));
-                                    }}
-                                    className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-[9px] font-black uppercase rounded-lg cursor-pointer transition-all shadow-xs self-end sm:self-auto"
-                                  >
-                                    Limpar Desconto Indevido
-                                  </button>
-                                </div>
-                              )}
+                               {/* Aviso de Cálculo Automático Mensal na Gestão de Bônus */}
+                               {!isMet && netVal > 0 && (
+                                 <div className="mt-1 px-2.5 py-1.5 rounded-xl bg-indigo-50/90 border border-indigo-200 flex items-center gap-1.5 text-[9.5px] text-indigo-900 font-bold">
+                                   <Zap className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                                   <span>
+                                     Meta ajustada diária não atingida. O saldo acumulado e a projeção de desconto proporcional são calculados automaticamente no fechamento mensal na Gestão de Bônus de Produção (sem necessidade de lançamento manual).
+                                   </span>
+                                 </div>
+                               )}
                             </div>
                           );
                         })()}
