@@ -1164,7 +1164,15 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
 
       const sanitizeStops = (stops: StopItem[]) => {
         return stops.map(s => {
-          const written = (s.explicacao || s.justification || s.motivo || '').trim();
+          const written = (
+            s.explicacao ||
+            s.justification ||
+            s.motivo ||
+            s.keyword ||
+            (s as any).observacao ||
+            (s as any).descricao ||
+            ''
+          ).trim();
           return {
             ...s,
             motivo: written,
@@ -1208,6 +1216,22 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
           ]
         : ((data as any).ecoBItems || []);
 
+      const eremaEvalForSave = isErema
+        ? evaluateEremaProductivityAndStops({
+            date: data.date,
+            eremaDailyGoal: Number(data.eremaDailyGoal) || (getEremaStandardGoal() || DEFAULT_EREMA_STANDARD_GOAL),
+            kgPerHour: Number(data.kgPerHour) || 0,
+            netWeight: Number(data.netWeight) || 0,
+            ecoBM: finalEcoBM,
+            manutencaoMin: finalManutencaoMin,
+            processoMin: finalProcessoMin,
+            outrosMin: finalOutrosMin,
+            manutencaoMotivo: finalManutencaoMotivo,
+            processoMotivo: finalProcessoMotivo,
+            outrosMotivo: finalOutrosMotivo,
+          })
+        : null;
+
       const baseWithStops = {
         ...data,
         kgPerHour: Number(data.kgPerHour) || 0,
@@ -1228,31 +1252,12 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
         outrosMotivo: finalOutrosMotivo,
         materials: isCurrent ? materials : (data as any).materials || [],
         eremaDailyGoal: Number(data.eremaDailyGoal) || (getEremaStandardGoal() || DEFAULT_EREMA_STANDARD_GOAL),
-        eremaNetTargetKg: isErema 
-          ? (() => {
-              const eGoal = Number(data.eremaDailyGoal) || (getEremaStandardGoal() || DEFAULT_EREMA_STANDARD_GOAL);
-              const isFromNov = !data.date || data.date >= '2026-11-01';
-              const abatedMin = isFromNov ? (finalManutencaoMin + finalProcessoMin + finalOutrosMin) : (finalManutencaoMin + finalOutrosMin);
-              const abatedEcoBM = isFromNov ? finalEcoBM : 0;
-              return Math.max(0, eGoal - Math.round(eGoal * (abatedMin / 720)) - abatedEcoBM);
-            })()
-          : undefined,
-        eremaDeductedStoppageKg: isErema 
-          ? (() => {
-              const eGoal = Number(data.eremaDailyGoal) || (getEremaStandardGoal() || DEFAULT_EREMA_STANDARD_GOAL);
-              const isFromNov = !data.date || data.date >= '2026-11-01';
-              const abatedMin = isFromNov ? (finalManutencaoMin + finalProcessoMin + finalOutrosMin) : (finalManutencaoMin + finalOutrosMin);
-              return Math.round(eGoal * (abatedMin / 720));
-            })()
-          : undefined,
-        eremaMaintenanceStopsMin: isErema ? finalManutencaoMin : undefined,
-        eremaTotalStopsMin: isErema ? (finalManutencaoMin + finalProcessoMin + finalOutrosMin) : undefined,
-        eremaNetWorkingHours: isErema
-          ? (() => {
-              const isFromNov = !data.date || data.date >= '2026-11-01';
-              const abatedMin = isFromNov ? (finalManutencaoMin + finalProcessoMin + finalOutrosMin) : (finalManutencaoMin + finalOutrosMin);
-              return Number((Math.max(0, 720 - abatedMin) / 60).toFixed(1));
-            })()
+        eremaNetTargetKg: eremaEvalForSave ? eremaEvalForSave.effectiveGoalKg : undefined,
+        eremaDeductedStoppageKg: eremaEvalForSave ? eremaEvalForSave.deductedStoppageKg : undefined,
+        eremaMaintenanceStopsMin: eremaEvalForSave ? eremaEvalForSave.deductibleManutMin : undefined,
+        eremaTotalStopsMin: eremaEvalForSave ? eremaEvalForSave.totalStopsMin : undefined,
+        eremaNetWorkingHours: eremaEvalForSave
+          ? Number(eremaEvalForSave.effectiveOperatingHours.toFixed(1))
           : undefined,
         bonusOccurrence: data.hasBonusOccurrence ? {
           enabled: true,
@@ -2131,9 +2136,26 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                 const diff = getDiffMinutes(s.de, s.ate);
                 dur = diff > 0 ? diff : (isNaN(manual) ? 0 : manual);
               }
+              const written = (s.explicacao || s.justification || s.motivo || '').trim();
+              const combined = [
+                s.explicacao,
+                s.justification,
+                s.motivo,
+                s.keyword,
+                (s as any).observacao,
+                (s as any).observacoes,
+                (s as any).descricao,
+                (s as any).defect,
+                (s as any).component,
+                (s as any).category,
+              ]
+                .filter((v) => typeof v === 'string' && v.trim().length > 0)
+                .join(' ')
+                .trim();
               return {
                 id: s.id || `stop-${idx}`,
-                motivo: s.explicacao || s.justification || s.motivo || '',
+                motivo: written || combined || '',
+                rawCombinedText: combined || written || '',
                 durationMinutes: dur,
                 de: s.de,
                 ate: s.ate,
@@ -2314,6 +2336,14 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                             title={`Abatido ${totalAbatedStopsMin} min da meta (Paradas de Máquina/Energia/Processo: ${nonCleaningMinutes}m + Limpeza até 30m: ${allowedCleaningMinutes}m). Tempo útil: ${effectiveOperatingHours.toFixed(1)}h`}
                           >
                             -{totalAbatedStopsMin}m ({effectiveOperatingHours.toFixed(1)}h)
+                          </span>
+                        )}
+                        {abatement.breakMinutes > 0 && (
+                          <span
+                            className="text-[7px] font-black text-slate-600 bg-slate-100 px-1 rounded border border-slate-200"
+                            title={`Intervalo/Refeição (${abatement.breakMinutes}m) já contabilizado na meta: não desconta do tempo produtivo.`}
+                          >
+                            Interv. {abatement.breakMinutes}m (s/ abat.)
                           </span>
                         )}
                         {ecoBMKg > 0 && (
@@ -2651,47 +2681,43 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                           </div>
                         </div>
 
-                        {/* Comparativo de Atingimento da Meta Diária da Erema com Abatimento Integral de Paradas (Sem regra de 30 min) */}
+                        {/* Comparativo de Atingimento da Meta Diária da Erema (Intervalo já contabilizado na meta e não desconta) */}
                         {(() => {
-                          const eBaseGoal = Number(formData.eremaDailyGoal) || (getEremaStandardGoal() || DEFAULT_EREMA_STANDARD_GOAL);
-                          const netVal = Number(formData.netWeight) || 0;
+                          const eremaEval = evaluateEremaProductivityAndStops({
+                            date: formData.date,
+                            eremaDailyGoal: Number(formData.eremaDailyGoal) || (getEremaStandardGoal() || DEFAULT_EREMA_STANDARD_GOAL),
+                            netWeight: Number(formData.netWeight) || 0,
+                            ecoBM: Number(formData.ecoBM) || 0,
+                            manutencaoMin: manutencaoMinCalculado || 0,
+                            processoMin: processoMinCalculado || 0,
+                            outrosMin: outrosMinCalculado || 0,
+                            manutencaoMotivo: manutencaoStops.length > 0 ? JSON.stringify(manutencaoStops) : '',
+                            processoMotivo: processoStops.length > 0 ? JSON.stringify(processoStops) : '',
+                            outrosMotivo: outrosStops.length > 0 ? JSON.stringify(outrosStops) : '',
+                          });
 
-                          // Paradas da Erema
-                          const manutMin = manutencaoMinCalculado || 0;
-                          const procMin = processoMinCalculado || 0;
-                          const outMin = outrosMinCalculado || 0;
-                          const totalStopsMin = manutMin + procMin + outMin;
-
-                          // REGRA OPERACIONAL EREMA (a partir de 01/11/2026):
-                          // - TODAS as paradas (Manutenção, Processo e Outros) abatem 100% do tempo produtivo na meta.
-                          // - Regra dos 30 min de limpeza NÃO se aplica à Erema.
+                          const eBaseGoal = eremaEval.baseGoalKg;
+                          const netVal = eremaEval.netWeightKg;
+                          const manutMin = eremaEval.manutMin;
+                          const procMin = eremaEval.procMin;
+                          const outMin = eremaEval.outMin;
+                          const totalStopsMin = eremaEval.totalStopsMin;
                           const eremaFromNov = !formData.date || formData.date >= '2026-11-01';
-                          const deductibleStopsMin = eremaFromNov ? totalStopsMin : (manutMin + outMin);
+                          const deductibleStopsMin = eremaEval.deductibleStopsMin;
+                          const includedInGoalStopsMin = eremaEval.includedInGoalStopsMin;
+                          const netWorkingHours = eremaEval.effectiveOperatingHours;
 
-                          const grossShiftHours = 12;
                           const grossShiftMinutes = 720; // 12h * 60 min
-
-                          const deductibleStoppedHours = deductibleStopsMin / 60;
-                          const netWorkingHours = Math.max(0, grossShiftHours - deductibleStoppedHours);
-
-                          // Abatimento proporcional da meta devido a paradas e 100% de Eco B Manutenção
-                          const deductedStoppageKg = Math.round(eBaseGoal * (deductibleStopsMin / grossShiftMinutes));
-                          const maintenanceDeductedKg = Math.round(eBaseGoal * (manutMin / grossShiftMinutes));
-                          const processoDeductedKg = Math.round(eBaseGoal * (procMin / grossShiftMinutes));
-                          const outrosDeductedKg = Math.round(eBaseGoal * (outMin / grossShiftMinutes));
-                          const deductedEcoBMKg = eremaFromNov ? Math.max(0, Number(formData.ecoBM) || 0) : 0;
+                          const deductedStoppageKg = eremaEval.deductedStoppageKg;
+                          const maintenanceDeductedKg = Math.round(eBaseGoal * (eremaEval.deductibleManutMin / grossShiftMinutes));
+                          const processoDeductedKg = Math.round(eBaseGoal * (eremaEval.deductibleProcMin / grossShiftMinutes));
+                          const outrosDeductedKg = Math.round(eBaseGoal * (eremaEval.deductibleOutMin / grossShiftMinutes));
+                          const deductedEcoBMKg = eremaEval.deductedEcoBMKg;
                           const totalAbatedKg = deductedStoppageKg + deductedEcoBMKg;
-                          const effectiveGoalKg = Math.max(0, eBaseGoal - totalAbatedKg);
+                          const effectiveGoalKg = eremaEval.effectiveGoalKg;
 
-                          // Atingimento sobre a meta ajustada
-                          const isMet = (effectiveGoalKg === 0 && netVal >= 0) || (netVal >= effectiveGoalKg && netVal > 0);
-                          const netAttainmentPct = effectiveGoalKg > 0 ? ((netVal / effectiveGoalKg) * 100).toFixed(0) : (netVal > 0 ? '100' : '0');
-                          const nominalAttainmentPct = eBaseGoal > 0 ? ((netVal / eBaseGoal) * 100).toFixed(0) : '0';
-                          const hasBonusLinked = formData.hasBonusOccurrence && formData.bonusOccurrenceType === 'meta_maquina_nao_atingida';
-
-                          const formattedReason = (deductibleStopsMin > 0 || deductedEcoBMKg > 0)
-                            ? `Meta da Erema não atingida: ${formatWeight(netVal)} produzido vs ${formatWeight(effectiveGoalKg)} de meta ajustada (${netAttainmentPct}% atingido, abatendo ${formatWeight(deductedStoppageKg)} de ${deductibleStopsMin} min de paradas [Manut: ${manutMin} min, Proc: ${procMin} min, Outros: ${outMin} min]${deductedEcoBMKg > 0 ? ` e ${formatWeight(deductedEcoBMKg)} de EcoBM` : ''} da meta nominal de ${formatWeight(eBaseGoal)}).`
-                            : `Meta diária padrão da Erema não atingida: ${formatWeight(netVal)} produzido vs ${formatWeight(eBaseGoal)} de meta (${nominalAttainmentPct}% atingido em 12h sem paradas).`;
+                          const isMet = eremaEval.isGoalMet;
+                          const netAttainmentPct = eremaEval.attainmentPercent.toFixed(0);
 
                           return (
                             <div className="bg-white p-3.5 rounded-2xl border border-emerald-200 space-y-3 shadow-2xs">
@@ -2751,24 +2777,32 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                                   <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-amber-200/60 text-[9px]">
                                     {manutMin > 0 && (
                                       <span className="inline-flex items-center gap-1 font-bold text-orange-800 bg-orange-100 px-2 py-0.5 rounded border border-orange-200">
-                                        <Wrench size={10} /> Manutenção: <strong>{manutMin} min</strong> (-{formatWeight(maintenanceDeductedKg)} na meta)
+                                        <Wrench size={10} /> Manutenção: <strong>{manutMin} min</strong> ({eremaEval.deductibleManutMin > 0 ? `-${formatWeight(maintenanceDeductedKg)} na meta` : '0 kg na meta'})
                                       </span>
                                     )}
                                     {outMin > 0 && (
                                       <span className="inline-flex items-center gap-1 font-bold text-slate-800 bg-slate-200/80 px-2 py-0.5 rounded border border-slate-300">
-                                        Outros/Energia: <strong>{outMin} min</strong> (-{formatWeight(outrosDeductedKg)} na meta)
+                                        Outros/Energia: <strong>{outMin} min</strong> ({eremaEval.deductibleOutMin > 0 ? `-${formatWeight(outrosDeductedKg)} na meta` : '0 kg na meta'})
                                       </span>
                                     )}
                                     {procMin > 0 && (
                                       eremaFromNov ? (
                                         <span className="inline-flex items-center gap-1 font-bold text-blue-800 bg-blue-100 px-2 py-0.5 rounded border border-blue-200">
-                                          <Layers size={10} /> Processo: <strong>{procMin} min</strong> (-{formatWeight(processoDeductedKg)} na meta)
+                                          <Layers size={10} /> Processo: <strong>{procMin} min</strong> ({eremaEval.deductibleProcMin > 0 ? `-${formatWeight(processoDeductedKg)} na meta` : '0 kg na meta'})
                                         </span>
                                       ) : (
                                         <span className="inline-flex items-center gap-1 font-bold text-blue-800 bg-blue-50 px-2 py-0.5 rounded border border-blue-200" title="Registro anterior a 01/11/2026: processo não abatia da meta">
                                           <Layers size={10} /> Processo (Troca Filtro/Faca): <strong>{procMin} min</strong> (Pré-Nov)
                                         </span>
                                       )
+                                    )}
+                                    {includedInGoalStopsMin > 0 && (
+                                      <span
+                                        className="inline-flex items-center gap-1 font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded border border-emerald-300"
+                                        title="O intervalo de 1h já está contabilizado na meta padrão e não gera abatimento."
+                                      >
+                                        ☕ Intervalo/Refeição: <strong>{includedInGoalStopsMin} min</strong> (já incluso na meta • não desconta)
+                                      </span>
                                     )}
                                   </div>
                                 </div>
@@ -3753,13 +3787,21 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                       )}
 
                       {isErema && formData.bonusOccurrenceType === 'meta_maquina_nao_atingida' && (() => {
-                        const isFromNov = !formData.date || formData.date >= '2026-11-01';
-                        const eBase = Number(formData.eremaDailyGoal) || (getEremaStandardGoal() || DEFAULT_EREMA_STANDARD_GOAL);
-                        const abatedEremaMin = isFromNov
-                          ? (manutencaoMinCalculado + processoMinCalculado + outrosMinCalculado)
-                          : (manutencaoMinCalculado + outrosMinCalculado);
-                        const abatedEcoBM = isFromNov ? Math.max(0, Number(formData.ecoBM) || 0) : 0;
-                        const adjustedEremaGoal = Math.max(0, eBase - Math.round(eBase * (abatedEremaMin / 720)) - abatedEcoBM);
+                        const eremaPreviewEval = evaluateEremaProductivityAndStops({
+                          date: formData.date,
+                          eremaDailyGoal: Number(formData.eremaDailyGoal) || (getEremaStandardGoal() || DEFAULT_EREMA_STANDARD_GOAL),
+                          netWeight: Number(formData.netWeight) || 0,
+                          ecoBM: Number(formData.ecoBM) || 0,
+                          manutencaoMin: manutencaoMinCalculado || 0,
+                          processoMin: processoMinCalculado || 0,
+                          outrosMin: outrosMinCalculado || 0,
+                          manutencaoMotivo: manutencaoStops.length > 0 ? JSON.stringify(manutencaoStops) : '',
+                          processoMotivo: processoStops.length > 0 ? JSON.stringify(processoStops) : '',
+                          outrosMotivo: outrosStops.length > 0 ? JSON.stringify(outrosStops) : '',
+                        });
+                        const eBase = eremaPreviewEval.baseGoalKg;
+                        const abatedEremaMin = eremaPreviewEval.deductibleStopsMin;
+                        const adjustedEremaGoal = eremaPreviewEval.effectiveGoalKg;
                         return (
                         <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-[10px] text-amber-950 space-y-1.5">
                           <div className="flex items-center justify-between font-black uppercase text-amber-900 border-b border-amber-200 pb-1">
@@ -3778,7 +3820,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                             </div>
                             <div className="bg-white p-1.5 rounded-lg border border-amber-200">
                               <span className="text-orange-600 block text-[7.5px] uppercase font-bold">Paradas Manutenção:</span>
-                              <span className="font-black text-orange-800">{manutencaoMinCalculado} min</span>
+                              <span className="font-black text-orange-800">{eremaPreviewEval.deductibleManutMin} min</span>
                             </div>
                             <div className="bg-white p-1.5 rounded-lg border border-amber-200">
                               <span className="text-amber-600 block text-[7.5px] uppercase font-bold">Total Abatido:</span>
@@ -3790,7 +3832,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                             </div>
                           </div>
                           <p className="text-[8.5px] text-amber-800 font-medium italic">
-                            * Todas as paradas da Erema (Manutenção, Processo e Outros/Energia) abatem 100% do tempo produtivo na meta diária (regra dos 30 min de limpeza não se aplica).
+                            * Paradas de Intervalo/Refeição já estão contabilizadas na meta e não geram abatimento{eremaPreviewEval.includedInGoalStopsMin > 0 ? ` (${eremaPreviewEval.includedInGoalStopsMin} min s/ abat.)` : ''}. As demais paradas (Manutenção, Processo e Outros/Energia) abatem 100% da meta diária.
                           </p>
                         </div>
                         );

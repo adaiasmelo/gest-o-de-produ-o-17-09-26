@@ -7,7 +7,9 @@
  *    - Apenas perdas de produção (Eco A > 8%, Eco BP marcado e Borra Total) contam para a tolerância de refugo.
  * 
  * 2. Paradas de Máquina (Extrusão Cast - a partir de 01/11/2026):
- *    - TODAS as paradas não-limpeza (manutenção, queda de energia, aquecimento de água, raio, processo, outros)
+ *    - Paradas de INTERVALO / DESCANSO / REFEIÇÃO (Almoço, Janta, etc.) já estão contabilizadas na meta
+ *      e NÃO abatem a meta em nenhuma máquina ou setor.
+ *    - TODAS as demais paradas não-limpeza (manutenção, queda de energia, aquecimento de água, raio, processo, outros)
  *      descontam 100% do tempo produtivo (12h) para recalcular a meta justa de produção do operador.
  *    - A ÚNICA parada que penaliza a meta e gera desconto no bônus é a LIMPEZA DE MÁQUINA / MATRIZ que ultrapassar 30 minutos:
  *      • Até 30 min por parada individual de limpeza: abate normalmente do tempo de produção (12h).
@@ -15,7 +17,8 @@
  *
  * 3. Paradas de Máquina (Corte de Fita e Erema - a partir de 01/11/2026):
  *    - A regra dos 30 min de limpeza NÃO se aplica a Corte de Fita nem à Erema.
- *    - Na Erema: TODAS as paradas registradas (Manutenção, Processo e Outros) descontam 100% da jornada de 12h.
+ *    - Paradas de INTERVALO / DESCANSO / REFEIÇÃO (Almoço, Janta, etc.) NÃO abatem a meta em nenhum setor.
+ *    - Na Erema: TODAS as demais paradas registradas (Manutenção, Processo e Outros) descontam 100% da jornada de 12h.
  *    - No Corte de Fita: paradas de TROCA DE JUMBO e INTERVALO / DESCANSO / REFEIÇÃO já estão embutidas na meta
  *      diária padrão de 8,8h (528 min), portanto NÃO abatem a meta e contabilizam como máquina rodando.
  *      As demais paradas (Manutenção, Processo e Outros) descontam 100% do tempo produtivo de 8,8h.
@@ -73,12 +76,10 @@ export const isCleaningStoppageReason = (text?: string): boolean => {
 };
 
 /**
- * Identifica se uma parada no setor de Corte de Fita se refere a TROCA DE JUMBO
- * ou INTERVALO / DESCANSO / REFEIÇÃO — eventos já embutidos no cálculo da meta diária
- * padrão (8,8h + setups previstos) e que, portanto, NÃO abatem a meta (contam como máquina rodando)
- * a partir de 01/11/2026.
+ * Identifica se a parada se refere a INTERVALO / DESCANSO / REFEIÇÃO (Almoço, Janta, Lanche, Café).
+ * Esses períodos já estão contabilizados na jornada padrão e NÃO descontam da meta em nenhuma máquina ou setor.
  */
-export const isRibbonIncludedInGoalStoppage = (text?: string): boolean => {
+export const isBreakOrMealStoppage = (text?: string): boolean => {
   if (!text) return false;
   const norm = text
     .toLowerCase()
@@ -88,8 +89,7 @@ export const isRibbonIncludedInGoalStoppage = (text?: string): boolean => {
     .trim();
   if (!norm) return false;
 
-  // 1. Intervalo / Descanso / Refeição (já descontado na jornada de 8,8h)
-  const isBreakOrMeal =
+  return (
     norm.includes('intervalo') ||
     norm.includes('descanso') ||
     norm.includes('refeicao') ||
@@ -103,9 +103,30 @@ export const isRibbonIncludedInGoalStoppage = (text?: string): boolean => {
     norm.includes('pausa de descanso') ||
     norm.includes('pausa para refeicao') ||
     norm.includes('pausa de refeicao') ||
-    /\bcafe\b/.test(norm);
+    norm.includes('pausa para cafe') ||
+    norm.includes('pausa cafe') ||
+    /\bcafe\b/.test(norm) ||
+    /\bcafezinho\b/.test(norm)
+  );
+};
 
-  if (isBreakOrMeal) return true;
+/**
+ * Identifica se uma parada no setor de Corte de Fita se refere a TROCA DE JUMBO
+ * ou INTERVALO / DESCANSO / REFEIÇÃO — eventos já embutidos no cálculo da meta diária
+ * padrão (8,8h + setups previstos) e que, portanto, NÃO abatem a meta (contam como máquina rodando)
+ * a partir de 01/11/2026.
+ */
+export const isRibbonIncludedInGoalStoppage = (text?: string): boolean => {
+  if (!text) return false;
+  if (isBreakOrMealStoppage(text)) return true;
+
+  const norm = text
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!norm) return false;
 
   // 2. Troca / Setup / Abastecimento de Jumbo (já previsto na meta técnica de m² da máquina)
   const isJumboChange =
@@ -196,41 +217,30 @@ export const calculateRibbonStopBreakdownFromArrays = (
   dateStr?: string
 ): RibbonStopBreakdownResult => {
   const isFromNov2026 = !dateStr || dateStr >= BONUS_RULES_EFFECTIVE_DATE;
-  const sumArr = (arr: any[]) =>
-    (Array.isArray(arr) ? arr : []).reduce((s, item) => s + getRawStopDurationMinutes(item), 0);
-
-  if (!isFromNov2026) {
-    const manutMin = sumArr(manutencaoStops);
-    const procMin = sumArr(processoStops);
-    const outMin = sumArr(outrosStops);
-    return {
-      totalStopsMin: manutMin + procMin + outMin,
-      deductibleStopsMin: manutMin + outMin,
-      includedInGoalStopsMin: 0,
-    };
-  }
 
   let totalStopsMin = 0;
   let deductibleStopsMin = 0;
   let includedInGoalStopsMin = 0;
 
-  const all = [
-    ...(Array.isArray(manutencaoStops) ? manutencaoStops : []),
-    ...(Array.isArray(processoStops) ? processoStops : []),
-    ...(Array.isArray(outrosStops) ? outrosStops : []),
-  ];
+  const classifyArray = (arr: any[], deductBeforeNov: boolean) => {
+    (Array.isArray(arr) ? arr : []).forEach((item) => {
+      const dur = getRawStopDurationMinutes(item);
+      if (dur <= 0) return;
+      totalStopsMin += dur;
+      const text = getRawStopCombinedText(item);
+      const isBreak = isBreakOrMealStoppage(text);
+      const isIncluded = isBreak || (isFromNov2026 && isRibbonIncludedInGoalStoppage(text));
+      if (isIncluded) {
+        includedInGoalStopsMin += dur;
+      } else if (isFromNov2026 || deductBeforeNov) {
+        deductibleStopsMin += dur;
+      }
+    });
+  };
 
-  all.forEach((item) => {
-    const dur = getRawStopDurationMinutes(item);
-    if (dur <= 0) return;
-    totalStopsMin += dur;
-    const text = getRawStopCombinedText(item);
-    if (isRibbonIncludedInGoalStoppage(text)) {
-      includedInGoalStopsMin += dur;
-    } else {
-      deductibleStopsMin += dur;
-    }
-  });
+  classifyArray(manutencaoStops, true);
+  classifyArray(processoStops, false);
+  classifyArray(outrosStops, true);
 
   return {
     totalStopsMin,
@@ -335,7 +345,10 @@ export interface CleaningStopsEvaluation {
  * - Cada parada individual não pode exceder 30 minutos (não é a soma!).
  */
 export const evaluateCleaningStoppages = (allStops: ParsedStop[]): CleaningStopsEvaluation => {
-  const cleaningStops = allStops.filter(s => isCleaningStoppageReason(s.motivo));
+  const cleaningStops = allStops.filter((s) => {
+    const text = s.rawCombinedText || s.motivo;
+    return !isBreakOrMealStoppage(text) && isCleaningStoppageReason(text);
+  });
   const cleaningStopsOver30 = cleaningStops.filter(s => s.durationMinutes > 30);
   const hasCleaningOver30 = cleaningStopsOver30.length > 0;
 
@@ -372,6 +385,7 @@ export const evaluateCleaningStoppages = (allStops: ParsedStop[]): CleaningStops
 
 export interface ExtrusionStoppageAbatementResult {
   totalStopMinutes: number;
+  breakMinutes: number;
   nonCleaningMinutes: number;
   cleaningTotalMinutes: number;
   allowedCleaningMinutes: number;
@@ -383,7 +397,8 @@ export interface ExtrusionStoppageAbatementResult {
 
 /**
  * Calcula o tempo útil de produção (sobre jornada de 12h = 720 min) e a avaliação de limpeza:
- * - Todas as paradas que NÃO são de limpeza (Manutenção, Processo, Outros — queda de energia, aquecimento de água, raio, etc.)
+ * - Paradas de INTERVALO / DESCANSO / REFEIÇÃO já estão incluídas na meta e NÃO descontam da jornada de 12h.
+ * - Todas as demais paradas que NÃO são de limpeza (Manutenção, Processo, Outros — queda de energia, aquecimento de água, raio, etc.)
  *   descontam 100% dos minutos da jornada de 12h.
  * - Paradas de limpeza (matriz, cabeçote, rosca, rolo, tela, bico):
  *   • Até 30 min por evento individual descontam do tempo de produção.
@@ -394,6 +409,7 @@ export const evaluateExtrusionStoppageAbatement = (
   shiftHours = 12
 ): ExtrusionStoppageAbatementResult => {
   const cleaningEval = evaluateCleaningStoppages(allStops);
+  let breakMinutes = 0;
   let nonCleaningMinutes = 0;
   let cleaningTotalMinutes = 0;
   let allowedCleaningMinutes = 0;
@@ -402,7 +418,10 @@ export const evaluateExtrusionStoppageAbatement = (
   allStops.forEach((s) => {
     const dur = Math.max(0, Number(s.durationMinutes) || 0);
     if (dur <= 0) return;
-    if (isCleaningStoppageReason(s.motivo)) {
+    const stopText = s.rawCombinedText || s.motivo;
+    if (isBreakOrMealStoppage(stopText)) {
+      breakMinutes += dur;
+    } else if (isCleaningStoppageReason(stopText)) {
       cleaningTotalMinutes += dur;
       const allowed = Math.min(30, dur);
       allowedCleaningMinutes += allowed;
@@ -412,12 +431,13 @@ export const evaluateExtrusionStoppageAbatement = (
     }
   });
 
-  const totalStopMinutes = nonCleaningMinutes + cleaningTotalMinutes;
+  const totalStopMinutes = breakMinutes + nonCleaningMinutes + cleaningTotalMinutes;
   const totalAbatedMinutes = nonCleaningMinutes + allowedCleaningMinutes;
   const effectiveOperatingHours = Math.max(0, shiftHours - totalAbatedMinutes / 60);
 
   return {
     totalStopMinutes,
+    breakMinutes,
     nonCleaningMinutes,
     cleaningTotalMinutes,
     allowedCleaningMinutes,
@@ -666,16 +686,22 @@ export interface EremaProductivityEvaluation {
   manutMin: number;
   procMin: number;
   outMin: number;
+  deductibleManutMin: number;
+  deductibleProcMin: number;
+  deductibleOutMin: number;
   totalStopsMin: number;
   deductibleStopsMin: number;
+  includedInGoalStopsMin: number;
   effectiveOperatingHours: number;
   attainmentPercent: number;
   isGoalMet: boolean;
 }
 
 /**
- * Avalia a meta e o abatimento integral de paradas da Erema (Reciclagem):
- * - A partir de 01/11/2026: TODAS as paradas (Manutenção + Processo + Outros) descontam 100% da jornada de 12h
+ * Avalia a meta e o abatimento de paradas da Erema (Reciclagem):
+ * - Paradas de INTERVALO / DESCANSO / REFEIÇÃO já estão incluídas na meta diária padrão
+ *   e NÃO abatem a meta em nenhuma data ou categoria.
+ * - A partir de 01/11/2026: todas as demais paradas (Manutenção + Processo + Outros) descontam 100% da jornada de 12h
  *   e 100% do ECOBM (Eco B de Manutenção) é abatido da meta líquida ajustada.
  * - A regra dos 30 min de limpeza NÃO se aplica à Erema.
  */
@@ -701,6 +727,9 @@ export const evaluateEremaProductivityAndStops = (entry: {
   const entryDate = entry.date || '';
   const isFromNov2026 = !entryDate || entryDate >= BONUS_RULES_EFFECTIVE_DATE;
 
+  const isExcludedStop = (text?: string) =>
+    isBreakOrMealStoppage(text) || (isFromNov2026 && isRibbonIncludedInGoalStoppage(text));
+
   const classifyEremaStops = (motivo: string | undefined, storedMinVal: number | undefined) => {
     const storedMin = Math.max(0, Number(storedMinVal) || 0);
     const parsed = parseStopsFromField(motivo, storedMin);
@@ -713,7 +742,7 @@ export const evaluateEremaProductivityAndStops = (entry: {
         const dur = Math.max(0, Number(p.durationMinutes) || 0);
         if (dur <= 0) return;
         total += dur;
-        if (isFromNov2026 && isRibbonIncludedInGoalStoppage(p.rawCombinedText || p.motivo)) {
+        if (isExcludedStop(p.rawCombinedText || p.motivo)) {
           included += dur;
         } else {
           deductible += dur;
@@ -724,10 +753,9 @@ export const evaluateEremaProductivityAndStops = (entry: {
         const extra = storedMin - total;
         total = storedMin;
         const isWholeMotivoIncluded =
-          isFromNov2026 &&
           typeof motivo === 'string' &&
           !motivo.trim().startsWith('[') &&
-          isRibbonIncludedInGoalStoppage(motivo);
+          isExcludedStop(motivo);
         if (isWholeMotivoIncluded) {
           included += extra;
         } else {
@@ -736,7 +764,7 @@ export const evaluateEremaProductivityAndStops = (entry: {
       }
     } else if (storedMin > 0) {
       total = storedMin;
-      if (isFromNov2026 && isRibbonIncludedInGoalStoppage(motivo)) {
+      if (isExcludedStop(motivo)) {
         included = storedMin;
         deductible = 0;
       } else {
@@ -755,10 +783,13 @@ export const evaluateEremaProductivityAndStops = (entry: {
   const procMin = pCat.total;
   const outMin = oCat.total;
 
+  const deductibleManutMin = mCat.deductible;
+  const deductibleProcMin = isFromNov2026 ? pCat.deductible : 0;
+  const deductibleOutMin = oCat.deductible;
+
   const totalStopsMin = manutMin + procMin + outMin;
-  const deductibleStopsMin = isFromNov2026
-    ? (mCat.deductible + pCat.deductible + oCat.deductible)
-    : (manutMin + outMin);
+  const deductibleStopsMin = deductibleManutMin + deductibleProcMin + deductibleOutMin;
+  const includedInGoalStopsMin = mCat.included + pCat.included + oCat.included;
 
   const effectiveOperatingHours = Math.max(0, 12 - deductibleStopsMin / 60);
   const deductedStoppageKg = Math.round(baseGoalKg * (deductibleStopsMin / 720));
@@ -778,8 +809,12 @@ export const evaluateEremaProductivityAndStops = (entry: {
     manutMin,
     procMin,
     outMin,
+    deductibleManutMin,
+    deductibleProcMin,
+    deductibleOutMin,
     totalStopsMin,
     deductibleStopsMin,
+    includedInGoalStopsMin,
     effectiveOperatingHours,
     attainmentPercent,
     isGoalMet,
@@ -1033,9 +1068,12 @@ export const evaluateEmployeeDailyGoalEntry = (entry: any): DailyGoalAuditItem =
     const eremaEval = evaluateEremaProductivityAndStops(entry);
     const deficit = Math.max(0, eremaEval.effectiveGoalKg - eremaEval.netWeightKg);
     const surplus = Math.max(0, eremaEval.netWeightKg - eremaEval.effectiveGoalKg);
-    const eStops = eremaEval.deductibleStopsMin > 0 ? eremaEval.deductibleStopsMin : eremaEval.totalStopsMin;
+    const eStops = eremaEval.deductibleStopsMin;
     const eremaSummaryParts: string[] = [];
     if (eStops > 0) eremaSummaryParts.push(`Paradas: ${eStops}m (Abat.)`);
+    if (eremaEval.includedInGoalStopsMin > 0) {
+      eremaSummaryParts.push(`Interv.: ${eremaEval.includedInGoalStopsMin}m (s/ abat.)`);
+    }
     if (eremaEval.deductedEcoBMKg > 0) eremaSummaryParts.push(`EcoBM: -${formatAuditWeight(eremaEval.deductedEcoBMKg)} (Abat.)`);
 
     return {
@@ -1099,6 +1137,9 @@ export const evaluateEmployeeDailyGoalEntry = (entry: any): DailyGoalAuditItem =
   }
   if (abatement.nonCleaningMinutes > 0) {
     stopsParts.push(`Paradas: ${abatement.nonCleaningMinutes}m (Abat.)`);
+  }
+  if (abatement.breakMinutes > 0) {
+    stopsParts.push(`Interv.: ${abatement.breakMinutes}m (s/ abat.)`);
   }
   if (deductedEcoBMKg > 0) {
     stopsParts.push(`EcoBM: -${formatAuditWeight(deductedEcoBMKg)} (Abat.)`);

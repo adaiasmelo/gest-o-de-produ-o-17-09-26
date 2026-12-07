@@ -7327,13 +7327,21 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
             const written = (item.explicacao || item.justification || item.justificativa || item.observacao || item.observacoes || item.descricao || item.causa || item.motivo || '').trim();
             const fullMotivo = written || defaultCategory;
             const calcMin = getDiffMin(de, ate);
+            const manualMin = Number(item.durationMinutes ?? item.minutos ?? item.minutes ?? item.min ?? 0);
+            const resolvedMin = (item.isAvulso || (!de && !ate))
+              ? (isNaN(manualMin) ? 0 : Math.max(0, manualMin))
+              : (calcMin > 0 ? calcMin : (isNaN(manualMin) ? 0 : Math.max(0, manualMin)));
             return {
               de,
               ate,
               motivo: fullMotivo,
-              min: calcMin > 0 ? calcMin : (item.min ? Number(item.min) : 0)
+              min: resolvedMin
             };
           }).filter(item => item.de || item.ate || item.motivo || item.min > 0);
+
+          if (list.length === 1 && list[0].min <= 0 && defaultMin > 0) {
+            list[0].min = defaultMin;
+          }
 
           if (list.length > 0) return list;
         }
@@ -7348,7 +7356,14 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       return [];
     };
 
-    const formatRibbonStopsForEmail = (entriesList: RibbonCuttingEntry[]) => {
+    const escapeEmailHtml = (str: string): string =>
+      str
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+
+    const formatRibbonStopsForEmail = (entriesList: RibbonCuttingEntry[], labelTitle = 'Tempo Parado') => {
       const allStopsList: { de: string; ate: string; motivo: string; min: number }[] = [];
       let totalStops = 0;
 
@@ -7391,7 +7406,11 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       });
 
       if (totalStops === 0 && allStopsList.length === 0) {
-        return 'Sem paradas';
+        return {
+          inline: 'Sem paradas',
+          plainMultiline: 'Sem paradas',
+          htmlBlock: `<p style="margin: 2px 0;">• <strong>${escapeEmailHtml(labelTitle)}:</strong> Sem paradas</p>`,
+        };
       }
 
       if (allStopsList.length > 0) {
@@ -7403,7 +7422,9 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
           return true;
         });
 
-        const formattedStops = uniqueStops.map(stop => {
+        const sortedStops = [...uniqueStops].sort((a, b) => (b.min || 0) - (a.min || 0));
+
+        const formattedStops = sortedStops.map(stop => {
           const timeRange = (stop.de && stop.ate) ? `${stop.de} às ${stop.ate}` : '';
           const minText = stop.min > 0 ? ` (${stop.min} min)` : '';
           const motivoText = stop.motivo ? `: ${stop.motivo}` : '';
@@ -7417,10 +7438,20 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
           }
         });
 
-        return `${totalStops} min - ${formattedStops.join(' | ')}`;
+        const totalLabel = `${totalStops} min`;
+        return {
+          inline: `${totalLabel} - ${formattedStops.join(' | ')}`,
+          plainMultiline: `${totalLabel}\n${formattedStops.map(s => `  - ${s}`).join('\n')}`,
+          htmlBlock: `<p style="margin: 2px 0;">• <strong>${escapeEmailHtml(labelTitle)}:</strong> ${totalLabel}</p>${formattedStops.map(s => `<p style="margin: 2px 0 2px 14px;">- ${escapeEmailHtml(s)}</p>`).join('')}`,
+        };
       }
 
-      return `${totalStops} min`;
+      const fallbackLabel = `${totalStops} min`;
+      return {
+        inline: fallbackLabel,
+        plainMultiline: fallbackLabel,
+        htmlBlock: `<p style="margin: 2px 0;">• <strong>${escapeEmailHtml(labelTitle)}:</strong> ${fallbackLabel}</p>`,
+      };
     };
 
     const calcMachine = (machineKey: 'ghezzi' | 'lintech' | 'wutec' | 'total', name: string, badge: string, entriesList: RibbonCuttingEntry[]) => {
@@ -7485,10 +7516,16 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       const netKg = Math.max(0, prodKg - rejKg);
       const yieldPercent = prodM2 > 0 ? (netM2 / prodM2) * 100 : 100;
       
-      const detailedStopsFormatted = formatRibbonStopsForEmail(entriesList);
+      const detailedStops = formatRibbonStopsForEmail(entriesList, machineKey === 'total' ? 'Tempo Parado Total' : 'Tempo Parado');
       const stopsFormatted = machineKey === 'total'
         ? (stoppedMinutes > 0 ? `${stoppedMinutes} min` : 'Sem paradas')
-        : detailedStopsFormatted;
+        : detailedStops.inline;
+      const stopsEmailPlain = machineKey === 'total'
+        ? (stoppedMinutes > 0 ? `${stoppedMinutes} min` : 'Sem paradas')
+        : detailedStops.plainMultiline;
+      const stopsEmailHtml = machineKey === 'total'
+        ? `<p style="margin: 2px 0;">• <strong>Tempo Parado Total:</strong> ${stoppedMinutes > 0 ? `${stoppedMinutes} min` : 'Sem paradas'}</p>`
+        : detailedStops.htmlBlock;
 
       return {
         key: machineKey,
@@ -7508,7 +7545,9 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
         yieldPercent,
         stoppedMinutes,
         stopsFormatted,
-        stopsText: detailedStopsFormatted,
+        stopsEmailPlain,
+        stopsEmailHtml,
+        stopsText: detailedStops.inline,
         entries: entriesList
       };
     };
@@ -7557,7 +7596,7 @@ ${b('Lixo Coletado')} ${formatWeight(ribbonDailyShareMetrics.ghezzi.wasteKg)} ($
 ${b('Jumbo Consumido')} ${formatJumboUnits(calcJumboUnits(ribbonDailyShareMetrics.ghezzi.jumboM2))} (${formatM2(ribbonDailyShareMetrics.ghezzi.jumboM2)})
 ${b('Aproveitamento')} ${ribbonDailyShareMetrics.ghezzi.yieldPercent.toFixed(1).replace('.', ',')}%
 ${b('Rolos Produzidos')} ${ribbonDailyShareMetrics.ghezzi.rolls.toLocaleString('pt-BR')} un
-${b('Tempo Parado')} ${ribbonDailyShareMetrics.ghezzi.stopsFormatted}
+${b('Tempo Parado')} ${ribbonDailyShareMetrics.ghezzi.stopsEmailPlain}
 
 ---------------------------------------------------
 ${header('LINTECH')}
@@ -7568,7 +7607,7 @@ ${b('Lixo Coletado')} ${formatWeight(ribbonDailyShareMetrics.lintech.wasteKg)} (
 ${b('Jumbo Consumido')} ${formatJumboUnits(calcJumboUnits(ribbonDailyShareMetrics.lintech.jumboM2))} (${formatM2(ribbonDailyShareMetrics.lintech.jumboM2)})
 ${b('Aproveitamento')} ${ribbonDailyShareMetrics.lintech.yieldPercent.toFixed(1).replace('.', ',')}%
 ${b('Rolos Produzidos')} ${ribbonDailyShareMetrics.lintech.rolls.toLocaleString('pt-BR')} un
-${b('Tempo Parado')} ${ribbonDailyShareMetrics.lintech.stopsFormatted}
+${b('Tempo Parado')} ${ribbonDailyShareMetrics.lintech.stopsEmailPlain}
 
 ---------------------------------------------------
 ${header('WULTEC')}
@@ -7579,7 +7618,7 @@ ${b('Lixo Coletado')} ${formatWeight(ribbonDailyShareMetrics.wutec.wasteKg)} (${
 ${b('Jumbo Consumido')} ${formatJumboUnits(calcJumboUnits(ribbonDailyShareMetrics.wutec.jumboM2))} (${formatM2(ribbonDailyShareMetrics.wutec.jumboM2)})
 ${b('Aproveitamento')} ${ribbonDailyShareMetrics.wutec.yieldPercent.toFixed(1).replace('.', ',')}%
 ${b('Rolos Produzidos')} ${ribbonDailyShareMetrics.wutec.rolls.toLocaleString('pt-BR')} un
-${b('Tempo Parado')} ${ribbonDailyShareMetrics.wutec.stopsFormatted}
+${b('Tempo Parado')} ${ribbonDailyShareMetrics.wutec.stopsEmailPlain}
 
 ---------------------------------------------------
 ${header('PRODUÇÃO TOTAL - CORTE DE FITA')}
@@ -7590,7 +7629,7 @@ ${b('Lixo Coletado Total')} ${formatWeight(ribbonDailyShareMetrics.total.wasteKg
 ${b('Jumbo Consumido Total')} ${formatJumboUnits(calcJumboUnits(ribbonDailyShareMetrics.total.jumboM2))} (${formatM2(ribbonDailyShareMetrics.total.jumboM2)})
 ${b('Aproveitamento Geral')} ${ribbonDailyShareMetrics.total.yieldPercent.toFixed(1).replace('.', ',')}%
 ${b('Rolos Produzidos Total')} ${ribbonDailyShareMetrics.total.rolls.toLocaleString('pt-BR')} un
-${b('Tempo Parado Total')} ${ribbonDailyShareMetrics.total.stopsFormatted}
+${b('Tempo Parado Total')} ${ribbonDailyShareMetrics.total.stopsEmailPlain}
 
 Atenciosamente,
 *(Gestão de Produção)*`;
@@ -7625,7 +7664,7 @@ Atenciosamente,
                     <p style="margin: 2px 0;">• <strong>Jumbo Consumido:</strong> ${formatJumboUnits(calcJumboUnits(ribbonDailyShareMetrics.ghezzi.jumboM2))} (${formatM2(ribbonDailyShareMetrics.ghezzi.jumboM2)})</p>
                     <p style="margin: 2px 0;">• <strong>Aproveitamento:</strong> ${ribbonDailyShareMetrics.ghezzi.yieldPercent.toFixed(1).replace('.', ',')}%</p>
                     <p style="margin: 2px 0;">• <strong>Rolos Produzidos:</strong> ${ribbonDailyShareMetrics.ghezzi.rolls.toLocaleString('pt-BR')} un</p>
-                    <p style="margin: 2px 0;">• <strong>Tempo Parado:</strong> ${ribbonDailyShareMetrics.ghezzi.stopsFormatted}</p>
+                    ${ribbonDailyShareMetrics.ghezzi.stopsEmailHtml}
                   </div>
                 </td>
               </tr>
@@ -7645,7 +7684,7 @@ Atenciosamente,
                     <p style="margin: 2px 0;">• <strong>Jumbo Consumido:</strong> ${formatJumboUnits(calcJumboUnits(ribbonDailyShareMetrics.lintech.jumboM2))} (${formatM2(ribbonDailyShareMetrics.lintech.jumboM2)})</p>
                     <p style="margin: 2px 0;">• <strong>Aproveitamento:</strong> ${ribbonDailyShareMetrics.lintech.yieldPercent.toFixed(1).replace('.', ',')}%</p>
                     <p style="margin: 2px 0;">• <strong>Rolos Produzidos:</strong> ${ribbonDailyShareMetrics.lintech.rolls.toLocaleString('pt-BR')} un</p>
-                    <p style="margin: 2px 0;">• <strong>Tempo Parado:</strong> ${ribbonDailyShareMetrics.lintech.stopsFormatted}</p>
+                    ${ribbonDailyShareMetrics.lintech.stopsEmailHtml}
                   </div>
                 </td>
               </tr>
@@ -7665,7 +7704,7 @@ Atenciosamente,
                     <p style="margin: 2px 0;">• <strong>Jumbo Consumido:</strong> ${formatJumboUnits(calcJumboUnits(ribbonDailyShareMetrics.wutec.jumboM2))} (${formatM2(ribbonDailyShareMetrics.wutec.jumboM2)})</p>
                     <p style="margin: 2px 0;">• <strong>Aproveitamento:</strong> ${ribbonDailyShareMetrics.wutec.yieldPercent.toFixed(1).replace('.', ',')}%</p>
                     <p style="margin: 2px 0;">• <strong>Rolos Produzidos:</strong> ${ribbonDailyShareMetrics.wutec.rolls.toLocaleString('pt-BR')} un</p>
-                    <p style="margin: 2px 0;">• <strong>Tempo Parado:</strong> ${ribbonDailyShareMetrics.wutec.stopsFormatted}</p>
+                    ${ribbonDailyShareMetrics.wutec.stopsEmailHtml}
                   </div>
                 </td>
               </tr>
@@ -7685,7 +7724,7 @@ Atenciosamente,
                     <p style="margin: 2px 0;">• <strong>Jumbo Consumido Total:</strong> ${formatJumboUnits(calcJumboUnits(ribbonDailyShareMetrics.total.jumboM2))} (${formatM2(ribbonDailyShareMetrics.total.jumboM2)})</p>
                     <p style="margin: 2px 0;">• <strong>Aproveitamento Geral:</strong> ${ribbonDailyShareMetrics.total.yieldPercent.toFixed(1).replace('.', ',')}%</p>
                     <p style="margin: 2px 0;">• <strong>Rolos Produzidos Total:</strong> ${ribbonDailyShareMetrics.total.rolls.toLocaleString('pt-BR')} un</p>
-                    <p style="margin: 2px 0;">• <strong>Tempo Parado Total:</strong> ${ribbonDailyShareMetrics.total.stopsFormatted}</p>
+                    ${ribbonDailyShareMetrics.total.stopsEmailHtml}
                   </div>
                 </td>
               </tr>
@@ -8625,7 +8664,14 @@ Atenciosamente,
       return trimmed;
     };
 
-    const formatStopsForEmail = (entries: typeof records) => {
+    const escapeExtrusionEmailHtml = (str: string): string =>
+      str
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+
+    const formatStopsForEmail = (entries: typeof records, labelTitle = 'Tempo Parado') => {
       let isNoWork = false;
       let noWorkReason = '';
       
@@ -8646,17 +8692,17 @@ Atenciosamente,
         }
       };
 
-      const parseStopsJSON = (raw: string | undefined, defaultCategory: string, defaultMin: number): { de: string; ate: string; motivo: string }[] => {
+      const parseStopsJSON = (raw: string | undefined, defaultCategory: string, defaultMin: number): { de: string; ate: string; motivo: string; min: number }[] => {
         if (!raw) {
           if (defaultMin > 0) {
-            return [{ de: '', ate: '', motivo: defaultCategory }];
+            return [{ de: '', ate: '', motivo: defaultCategory, min: defaultMin }];
           }
           return [];
         }
         const trimmed = raw.trim();
         if (!trimmed) {
           if (defaultMin > 0) {
-            return [{ de: '', ate: '', motivo: defaultCategory }];
+            return [{ de: '', ate: '', motivo: defaultCategory, min: defaultMin }];
           }
           return [];
         }
@@ -8667,23 +8713,33 @@ Atenciosamente,
               const de = (item.de || '').trim();
               const ate = (item.ate || '').trim();
               const written = (item.explicacao || item.justification || item.justificativa || item.observacao || item.observacoes || item.descricao || item.causa || item.motivo || '').replace(/^\[[^\]]+\]\s*:?\s*/, '').trim();
+              const calcMin = getDiffMin(de, ate);
+              const manualMin = Number(item.durationMinutes ?? item.minutos ?? item.minutes ?? item.min ?? 0);
+              const resolvedMin = (item.isAvulso || (!de && !ate))
+                ? (isNaN(manualMin) ? 0 : Math.max(0, manualMin))
+                : (calcMin > 0 ? calcMin : (isNaN(manualMin) ? 0 : Math.max(0, manualMin)));
               return {
                 de,
                 ate,
-                motivo: written || defaultCategory
+                motivo: written || defaultCategory,
+                min: resolvedMin
               };
-            }).filter(item => item.de || item.ate || item.motivo);
+            }).filter(item => item.de || item.ate || item.motivo || item.min > 0);
+
+            if (list.length === 1 && list[0].min <= 0 && defaultMin > 0) {
+              list[0].min = defaultMin;
+            }
 
             if (list.length > 0) return list;
           }
         } catch (e) {
           // Plain string fallback
           const cleanTrimmed = trimmed.replace(/^\[[^\]]+\]\s*:?\s*/, '').trim();
-          return [{ de: '', ate: '', motivo: cleanTrimmed || trimmed }];
+          return [{ de: '', ate: '', motivo: cleanTrimmed || trimmed, min: defaultMin }];
         }
         
         if (defaultMin > 0) {
-          return [{ de: '', ate: '', motivo: defaultCategory }];
+          return [{ de: '', ate: '', motivo: defaultCategory, min: defaultMin }];
         }
         return [];
       };
@@ -8706,17 +8762,29 @@ Atenciosamente,
         const oList = parseStopsJSON(e.outrosMotivo, 'Outros', oMin);
 
         [...mList, ...pList, ...oList].forEach(item => {
-          const min = getDiffMin(item.de, item.ate);
+          let min = item.min;
+          if (min <= 0 && item.de && item.ate) {
+            min = getDiffMin(item.de, item.ate);
+          }
           allStopsList.push({ ...item, min });
         });
       });
 
       if (isNoWork) {
-        return `720 min (Parada Total${noWorkReason ? `: ${noWorkReason}` : ''})`;
+        const noWorkText = `720 min (Parada Total${noWorkReason ? `: ${noWorkReason}` : ''})`;
+        return {
+          inline: noWorkText,
+          plainMultiline: noWorkText,
+          htmlBlock: `<p style="margin: 2px 0;">• <strong>${escapeExtrusionEmailHtml(labelTitle)}:</strong> ${escapeExtrusionEmailHtml(noWorkText)}</p>`,
+        };
       }
 
       if (totalStops === 0 && allStopsList.length === 0) {
-        return 'Sem paradas';
+        return {
+          inline: 'Sem paradas',
+          plainMultiline: 'Sem paradas',
+          htmlBlock: `<p style="margin: 2px 0;">• <strong>${escapeExtrusionEmailHtml(labelTitle)}:</strong> Sem paradas</p>`,
+        };
       }
 
       if (allStopsList.length > 0) {
@@ -8728,7 +8796,9 @@ Atenciosamente,
           return true;
         });
 
-        const formattedStops = uniqueStops.map(stop => {
+        const sortedStops = [...uniqueStops].sort((a, b) => (b.min || 0) - (a.min || 0));
+
+        const formattedStops = sortedStops.map(stop => {
           const timeRange = (stop.de && stop.ate) ? `${stop.de} às ${stop.ate}` : '';
           const minText = stop.min > 0 ? ` (${stop.min} min)` : '';
           const motivoText = stop.motivo ? `: ${stop.motivo}` : '';
@@ -8742,10 +8812,20 @@ Atenciosamente,
           }
         });
 
-        return `${totalStops} min - ${formattedStops.join(' | ')}`;
+        const totalLabel = `${totalStops} min`;
+        return {
+          inline: `${totalLabel} - ${formattedStops.join(' | ')}`,
+          plainMultiline: `${totalLabel}\n${formattedStops.map(s => `  - ${s}`).join('\n')}`,
+          htmlBlock: `<p style="margin: 2px 0;">• <strong>${escapeExtrusionEmailHtml(labelTitle)}:</strong> ${totalLabel}</p>${formattedStops.map(s => `<p style="margin: 2px 0 2px 14px;">- ${escapeExtrusionEmailHtml(s)}</p>`).join('')}`,
+        };
       }
 
-      return `${totalStops} min`;
+      const fallbackLabel = `${totalStops} min`;
+      return {
+        inline: fallbackLabel,
+        plainMultiline: fallbackLabel,
+        htmlBlock: `<p style="margin: 2px 0;">• <strong>${escapeExtrusionEmailHtml(labelTitle)}:</strong> ${fallbackLabel}</p>`,
+      };
     };
 
     const sumMetrics = (entries: typeof records) => {
@@ -8811,15 +8891,17 @@ Atenciosamente,
       const ecoBJustText = ecoBJusts.length > 0 ? ` - ${ecoBJusts.join('; ')}` : '';
       const borraJustText = borraJusts.length > 0 ? ` - ${borraJusts.join('; ')}` : '';
 
-      const stopsFormatted = formatStopsForEmail(entries);
+      const stopsResult = formatStopsForEmail(entries);
 
       return {
         net,
         ecoA,
         ecoB,
         stopsTotal,
-        stopsText: stopsFormatted,
-        stopsFormatted,
+        stopsText: stopsResult.inline,
+        stopsFormatted: stopsResult.inline,
+        stopsEmailPlain: stopsResult.plainMultiline,
+        stopsEmailHtml: stopsResult.htmlBlock,
         ecoAJustText,
         ecoBJustText,
         borraJustText
@@ -8909,7 +8991,7 @@ ${header('CAST 1 DIA')}
 ${b('Prod. Líquida')} ${formatShareWeight(dailyShareMetrics.cast1Dia.net)}
 ${b('Eco B')} ${formatShareWeight(dailyShareMetrics.cast1Dia.ecoB)}${dailyShareMetrics.cast1Dia.ecoBJustText}
 ${b('Eco A')} ${formatShareWeight(dailyShareMetrics.cast1Dia.ecoA)}${dailyShareMetrics.cast1Dia.ecoAJustText}
-${b('Tempo Parado')} ${dailyShareMetrics.cast1Dia.stopsFormatted}
+${b('Tempo Parado')} ${dailyShareMetrics.cast1Dia.stopsEmailPlain}
 
 ---------------------------------------------------
 ${header('CAST 1 NOITE')}
@@ -8917,7 +8999,7 @@ ${header('CAST 1 NOITE')}
 ${b('Prod. Líquida')} ${formatShareWeight(dailyShareMetrics.cast1Noite.net)}
 ${b('Eco B')} ${formatShareWeight(dailyShareMetrics.cast1Noite.ecoB)}${dailyShareMetrics.cast1Noite.ecoBJustText}
 ${b('Eco A')} ${formatShareWeight(dailyShareMetrics.cast1Noite.ecoA)}${dailyShareMetrics.cast1Noite.ecoAJustText}
-${b('Tempo Parado')} ${dailyShareMetrics.cast1Noite.stopsFormatted}
+${b('Tempo Parado')} ${dailyShareMetrics.cast1Noite.stopsEmailPlain}
 
 ---------------------------------------------------
 ${header('CAST 2 DIA')}
@@ -8925,7 +9007,7 @@ ${header('CAST 2 DIA')}
 ${b('Prod. Líquida')} ${formatShareWeight(dailyShareMetrics.cast2Dia.net)}
 ${b('Eco B')} ${formatShareWeight(dailyShareMetrics.cast2Dia.ecoB)}${dailyShareMetrics.cast2Dia.ecoBJustText}
 ${b('Eco A')} ${formatShareWeight(dailyShareMetrics.cast2Dia.ecoA)}${dailyShareMetrics.cast2Dia.ecoAJustText}
-${b('Tempo Parado')} ${dailyShareMetrics.cast2Dia.stopsFormatted}
+${b('Tempo Parado')} ${dailyShareMetrics.cast2Dia.stopsEmailPlain}
 
 ---------------------------------------------------
 ${header('CAST 2 NOITE')}
@@ -8933,7 +9015,7 @@ ${header('CAST 2 NOITE')}
 ${b('Prod. Líquida')} ${formatShareWeight(dailyShareMetrics.cast2Noite.net)}
 ${b('Eco B')} ${formatShareWeight(dailyShareMetrics.cast2Noite.ecoB)}${dailyShareMetrics.cast2Noite.ecoBJustText}
 ${b('Eco A')} ${formatShareWeight(dailyShareMetrics.cast2Noite.ecoA)}${dailyShareMetrics.cast2Noite.ecoAJustText}
-${b('Tempo Parado')} ${dailyShareMetrics.cast2Noite.stopsFormatted}
+${b('Tempo Parado')} ${dailyShareMetrics.cast2Noite.stopsEmailPlain}
 
 ---------------------------------------------------
 ${header('PRODUÇÃO TOTAL - CAST 1 + 2')}
@@ -8947,13 +9029,13 @@ ${b('Tempo Parado Total (Cast 1 + 2)')} ${dailyShareMetrics.cast12Total.stopsFor
 ${header('EREMA - DIA')}
 ---------------------------------------------------
 ${b('Prod. Reciclada')} ${formatShareWeight(dailyShareMetrics.eremaDia.net)}
-${b('Tempo Parado')} ${dailyShareMetrics.eremaDia.stopsFormatted}
+${b('Tempo Parado')} ${dailyShareMetrics.eremaDia.stopsEmailPlain}
 
 ---------------------------------------------------
 ${header('EREMA - NOITE')}
 ---------------------------------------------------
 ${b('Prod. Reciclada')} ${formatShareWeight(dailyShareMetrics.eremaNoite.net)}
-${b('Tempo Parado')} ${dailyShareMetrics.eremaNoite.stopsFormatted}
+${b('Tempo Parado')} ${dailyShareMetrics.eremaNoite.stopsEmailPlain}
 
 ---------------------------------------------------
 ${header('PRODUÇÃO TOTAL EREMA')}
@@ -8991,7 +9073,7 @@ Atenciosamente,
                     <p style="margin: 2px 0;">• <strong>Prod. Líquida:</strong> ${formatShareWeight(dailyShareMetrics.cast1Dia.net)}</p>
                     <p style="margin: 2px 0;">• <strong>Eco B:</strong> ${formatShareWeight(dailyShareMetrics.cast1Dia.ecoB)}${dailyShareMetrics.cast1Dia.ecoBJustText}</p>
                     <p style="margin: 2px 0;">• <strong>Eco A:</strong> ${formatShareWeight(dailyShareMetrics.cast1Dia.ecoA)}${dailyShareMetrics.cast1Dia.ecoAJustText}</p>
-                    <p style="margin: 2px 0;">• <strong>Tempo Parado:</strong> ${dailyShareMetrics.cast1Dia.stopsFormatted}</p>
+                    ${dailyShareMetrics.cast1Dia.stopsEmailHtml}
                   </div>
                 </td>
                 <td width="3%" style="width: 3%; font-size: 1px; line-height: 1px;">&nbsp;</td>
@@ -9003,7 +9085,7 @@ Atenciosamente,
                     <p style="margin: 2px 0;">• <strong>Prod. Líquida:</strong> ${formatShareWeight(dailyShareMetrics.cast1Noite.net)}</p>
                     <p style="margin: 2px 0;">• <strong>Eco B:</strong> ${formatShareWeight(dailyShareMetrics.cast1Noite.ecoB)}${dailyShareMetrics.cast1Noite.ecoBJustText}</p>
                     <p style="margin: 2px 0;">• <strong>Eco A:</strong> ${formatShareWeight(dailyShareMetrics.cast1Noite.ecoA)}${dailyShareMetrics.cast1Noite.ecoAJustText}</p>
-                    <p style="margin: 2px 0;">• <strong>Tempo Parado:</strong> ${dailyShareMetrics.cast1Noite.stopsFormatted}</p>
+                    ${dailyShareMetrics.cast1Noite.stopsEmailHtml}
                   </div>
                 </td>
               </tr>
@@ -9020,7 +9102,7 @@ Atenciosamente,
                     <p style="margin: 2px 0;">• <strong>Prod. Líquida:</strong> ${formatShareWeight(dailyShareMetrics.cast2Dia.net)}</p>
                     <p style="margin: 2px 0;">• <strong>Eco B:</strong> ${formatShareWeight(dailyShareMetrics.cast2Dia.ecoB)}${dailyShareMetrics.cast2Dia.ecoBJustText}</p>
                     <p style="margin: 2px 0;">• <strong>Eco A:</strong> ${formatShareWeight(dailyShareMetrics.cast2Dia.ecoA)}${dailyShareMetrics.cast2Dia.ecoAJustText}</p>
-                    <p style="margin: 2px 0;">• <strong>Tempo Parado:</strong> ${dailyShareMetrics.cast2Dia.stopsFormatted}</p>
+                    ${dailyShareMetrics.cast2Dia.stopsEmailHtml}
                   </div>
                 </td>
                 <td width="3%" style="width: 3%; font-size: 1px; line-height: 1px;">&nbsp;</td>
@@ -9032,7 +9114,7 @@ Atenciosamente,
                     <p style="margin: 2px 0;">• <strong>Prod. Líquida:</strong> ${formatShareWeight(dailyShareMetrics.cast2Noite.net)}</p>
                     <p style="margin: 2px 0;">• <strong>Eco B:</strong> ${formatShareWeight(dailyShareMetrics.cast2Noite.ecoB)}${dailyShareMetrics.cast2Noite.ecoBJustText}</p>
                     <p style="margin: 2px 0;">• <strong>Eco A:</strong> ${formatShareWeight(dailyShareMetrics.cast2Noite.ecoA)}${dailyShareMetrics.cast2Noite.ecoAJustText}</p>
-                    <p style="margin: 2px 0;">• <strong>Tempo Parado:</strong> ${dailyShareMetrics.cast2Noite.stopsFormatted}</p>
+                    ${dailyShareMetrics.cast2Noite.stopsEmailHtml}
                   </div>
                 </td>
               </tr>
@@ -9064,7 +9146,7 @@ Atenciosamente,
                   </div>
                   <div style="font-size: 12px; color: #1e293b; line-height: 1.5;">
                     <p style="margin: 2px 0;">• <strong>Prod. Reciclada:</strong> ${formatShareWeight(dailyShareMetrics.eremaDia.net)}</p>
-                    <p style="margin: 2px 0;">• <strong>Tempo Parado:</strong> ${dailyShareMetrics.eremaDia.stopsFormatted}</p>
+                    ${dailyShareMetrics.eremaDia.stopsEmailHtml}
                   </div>
                 </td>
                 <td width="3%" style="width: 3%; font-size: 1px; line-height: 1px;">&nbsp;</td>
@@ -9074,7 +9156,7 @@ Atenciosamente,
                   </div>
                   <div style="font-size: 12px; color: #1e293b; line-height: 1.5;">
                     <p style="margin: 2px 0;">• <strong>Prod. Reciclada:</strong> ${formatShareWeight(dailyShareMetrics.eremaNoite.net)}</p>
-                    <p style="margin: 2px 0;">• <strong>Tempo Parado:</strong> ${dailyShareMetrics.eremaNoite.stopsFormatted}</p>
+                    ${dailyShareMetrics.eremaNoite.stopsEmailHtml}
                   </div>
                 </td>
               </tr>
