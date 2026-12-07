@@ -438,13 +438,16 @@ export const evaluateExtrusionLosses = (entry: {
   ecoBP?: number;
   ecoBM?: number;
   borraTotal?: number;
+  ecoACountForBonusDiscount?: boolean;
 }) => {
   const ecoA = Number(entry.ecoA) || 0;
+  const ecoA1Count = entry?.ecoACountForBonusDiscount !== false;
+  const evaluatedEcoA = ecoA1Count ? ecoA : 0;
   const ecoBP = Number(entry.ecoBP) || 0;
   const borraTotal = Number(entry.borraTotal) || 0;
   const ecoBM = Number(entry.ecoBM) || 0;
 
-  const evaluatedLossesKg = ecoA + ecoBP + borraTotal;
+  const evaluatedLossesKg = evaluatedEcoA + ecoBP + borraTotal;
 
   return {
     evaluatedLossesKg,
@@ -1005,10 +1008,13 @@ export const evaluateEmployeeDailyGoalEntry = (entry: any): DailyGoalAuditItem =
   // Extrusão / Erema losses
   const dayProd = Number(entry?.grossWeight) || Number(entry?.netWeight) || 0;
   const rawEcoA = Number(entry?.ecoA) || 0;
+  const ecoA1Count = entry?.ecoACountForBonusDiscount !== false;
   const ecoAPct = dayProd > 0 ? (rawEcoA / dayProd) * 100 : 0;
-  const evaluatedEcoA = isFromNov2026
-    ? (ecoAPct <= 8.0 ? 0 : Math.max(0, rawEcoA - (dayProd * 0.08)))
-    : rawEcoA;
+  const evaluatedEcoA = ecoA1Count
+    ? (isFromNov2026
+        ? (ecoAPct <= 8.0 ? 0 : Math.max(0, rawEcoA - (dayProd * 0.08)))
+        : rawEcoA)
+    : 0;
 
   const discountEcoBP = entry?.ecoBPDiscountKg !== undefined
     ? Number(entry.ecoBPDiscountKg)

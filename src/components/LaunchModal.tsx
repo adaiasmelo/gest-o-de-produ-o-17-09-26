@@ -325,6 +325,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
     borraTotal: 0,
     ecoAMotivo: '',
     ecoACategory: '',
+    ecoACountForBonusDiscount: true,
     ecoBPMotivo: '',
     ecoBPCategory: '',
     ecoBMMotivo: '',
@@ -863,6 +864,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
         ecoBM: initialData.ecoBM,
         borraTotal: initialData.borraTotal,
         ecoAMotivo: initialData.ecoAMotivo || '',
+        ecoACountForBonusDiscount: initialData.ecoACountForBonusDiscount !== undefined ? initialData.ecoACountForBonusDiscount : true,
         ecoBPMotivo: initialData.ecoBPMotivo || '',
         ecoBMMotivo: initialData.ecoBMMotivo || '',
         borraTotalMotivo: initialData.borraTotalMotivo || '',
@@ -1210,6 +1212,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
         ...data,
         kgPerHour: Number(data.kgPerHour) || 0,
         lossTolerancePercent: Number(data.lossTolerancePercent) || 8,
+        ecoACountForBonusDiscount: data.ecoACountForBonusDiscount !== undefined ? data.ecoACountForBonusDiscount : true,
         shift: normalizeExtrusionShift(data.shift),
         ecoBP: finalEcoBP,
         ecoBM: finalEcoBM,
@@ -2975,9 +2978,43 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                           loggedUserName={formData.operator || 'Sistema'}
                           hideLabel={true}
                           aiContext="Justificativa de Perda Eco A (Refugo Limpo)"
-                          inputClassName="!py-1.5 !text-[11px]"
-                        />
-                      </div>
+                           inputClassName="!py-1.5 !text-[11px]"
+                         />
+
+                         {/* CAIXINHA DE SELEÇÃO: Contar para desconto no bônus (Eco A) */}
+                         <label className={`flex items-start gap-2.5 p-2 rounded-xl border text-xs cursor-pointer select-none transition-all ${
+                           formData.ecoACountForBonusDiscount !== false
+                             ? 'bg-indigo-50/90 border-indigo-300 text-indigo-950 hover:bg-indigo-100/50'
+                             : 'bg-emerald-50/90 border-emerald-300 text-emerald-950 hover:bg-emerald-100/50'
+                         }`}>
+                           <input
+                             type="checkbox"
+                             checked={formData.ecoACountForBonusDiscount !== false}
+                             onChange={(e) => setFormData(prev => ({ ...prev, ecoACountForBonusDiscount: e.target.checked }))}
+                             className="mt-0.5 w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                           />
+                           <div className="flex-1">
+                             <div className="flex items-center gap-1.5 font-black text-[10px]">
+                               {formData.ecoACountForBonusDiscount !== false ? (
+                                 <>
+                                   <span className="text-indigo-800">⚠️ Descontar no Bônus de Produção (Eco A)</span>
+                                   <span className="text-[8px] px-1.5 py-0.2 rounded bg-indigo-200 text-indigo-900 font-black uppercase">Entra no cálculo</span>
+                                 </>
+                               ) : (
+                                 <>
+                                   <span className="text-emerald-700 font-black">✅ Isento de Desconto no Bônus de Produção (Eco A)</span>
+                                   <span className="text-[8px] px-1.5 py-0.2 rounded bg-emerald-200 text-emerald-900 font-black uppercase">NÃO desconta</span>
+                                 </>
+                               )}
+                             </div>
+                             <p className="text-[9px] text-slate-500 font-medium mt-0.5 leading-tight">
+                               {formData.ecoACountForBonusDiscount !== false
+                                 ? 'Este valor de Eco A será contado para desconto na apuração do bônus do operador.'
+                                 : 'Perda Eco A isenta por decisão gerencial ou motivo técnico. Não desconta do bônus!'}
+                             </p>
+                           </div>
+                         </label>
+                       </div>
                     )}
                   </div>
 
@@ -3073,9 +3110,10 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                               loggedUserName={formData.operator || 'Sistema'}
                               hideLabel={true}
                               aiContext="Justificativa de Perda Eco B Produção"
-                              inputClassName="!py-1.5 !text-[11px]"
-                            />
+                               inputClassName="!py-1.5 !text-[11px]"
+                          />
                           </div>
+
 
                           {/* CAIXINHA DE SELEÇÃO: Contar para desconto no bônus */}
                           <label className={`flex items-start gap-2.5 p-2 rounded-xl border text-xs cursor-pointer select-none transition-all ${

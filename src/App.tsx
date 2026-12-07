@@ -10,7 +10,7 @@ import {
   Home as HomeIcon, WifiOff, Image as ImageIcon, LayoutDashboard, BarChart3, ChevronDown,
   Eye, EyeOff, KeyRound, Lock, Calculator, Sparkles, Layers, Wrench, Award, Maximize2, Minimize2, Calendar, Utensils, Tv, Presentation, Languages, Zap,
   MoreVertical, ChevronLeft, Gauge, Check, Sliders, Shield, RefreshCw, Palmtree, UserX, UserCheck, FolderPlus, Scissors, Video, Play,
-  Camera, Pause, CalendarX, Loader2
+  Camera, Pause, CalendarX, Loader2, ShoppingBag
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
@@ -23,7 +23,7 @@ import { downloadChartAsImageWithLegend } from './utils/exportChartImage';
 import { downloadChartAsLandscapePDF } from './utils/exportLandscapeChartPDF';
 import { downloadOeeAnalyticsPDF } from './utils/exportOeeReportPDF';
 import { copyRichAndPlainText, downloadOutlookEml, getFormattedFileDate } from './utils/outlookEml';
-import { ProductionEntry, Shift, Employee, Collaborator, PersonnelLog, SystemUser, UserPermissions, TrainingRecord, TrainingTemplate, StockItem, StockEntry, RibbonCuttingEntry, StopItem, OperatorTrainingSheet, Vacation, ActiveSession, AccessLog, UserActivityLog, OperatorPenalty, CompanyNotice, EcoBalanceSettings, CustomSector, MaintenanceIssue } from './types';
+import { ProductionEntry, Shift, Employee, Collaborator, PersonnelLog, SystemUser, UserPermissions, TrainingRecord, TrainingTemplate, StockItem, StockEntry, RibbonCuttingEntry, StopItem, OperatorTrainingSheet, Vacation, ActiveSession, AccessLog, UserActivityLog, OperatorPenalty, CompanyNotice, EcoBalanceSettings, CustomSector, MaintenanceIssue, MaintenanceInventoryItem, MaintenanceInventoryTransaction } from './types';
 import { recordUserActivity, subscribeUserActivities, clearUserActivities, loadActivityLogsFromCache } from './services/activityService';
 import { DEFAULT_COMPANY_NOTICES } from './data/defaultNotices';
 import * as XLSX from 'xlsx';
@@ -116,6 +116,7 @@ import {
   ScreensaverSettings 
 } from './utils/screensaverUtils';
 import { GranularPermissionsEditor } from './components/GranularPermissionsEditor';
+import { AlmoxarifadoCounterView } from './components/AlmoxarifadoCounterView';
 import { CommandPalette } from './components/CommandPalette';
 // ==================== INÍCIO OPÇÃO 1 E 3: IMPORTS (DESFAZER) ====================
 import { TopNavbar } from './components/TopNavbar';
@@ -123,7 +124,7 @@ import { InteractiveBreadcrumbs } from './components/InteractiveBreadcrumbs';
 import { FloatingQuickDock } from './components/FloatingQuickDock';
 import { IndustrialBentoGrid } from './components/IndustrialBentoGrid';
 // ==================== FIM OPÇÃO 1 E 3: IMPORTS (DESFAZER) ====================
-import { normalizeUserPermissions, DEFAULT_FULL_PERMISSIONS, createPresetPermissions, getInitialUserLanding } from './utils/userPermissions';
+import { normalizeUserPermissions, DEFAULT_FULL_PERMISSIONS, createPresetPermissions, getInitialUserLanding, isExclusiveCounterUser } from './utils/userPermissions';
 import { SettingsPermissions } from './types';
 import { SystemInfoModal } from './components/SystemInfoModal';
 import { SettingsModal } from './components/SettingsModal';
@@ -1333,7 +1334,7 @@ export const App: React.FC = () => {
     }
   }, [activeTab]);
 
-  const [maintenanceSubTab, setMaintenanceSubTab] = useState<'causes' | 'analytics' | 'inventory'>('causes');
+  const [maintenanceSubTab, setMaintenanceSubTab] = useState<'causes' | 'analytics' | 'inventory' | 'counter'>('causes');
   const [maintenanceInitialCreateOpen, setMaintenanceInitialCreateOpen] = useState<boolean>(false);
   // Protetor de Tela (Projeção TV após 2 minutos de inatividade no computador)
   const [isScreensaverActive, setIsScreensaverActive] = useState<boolean>(false);
@@ -2157,6 +2158,47 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
   const [isIframe, setIsIframe] = useState(false);
   const [notifications, setNotifications] = useState<{ id: string, message: string, type: 'success' | 'info', operator: string }[]>([]);
   const [unreadCount, setUnreadCount] = useState<number>(0);
+
+  const [counterItems, setCounterItems] = useState<MaintenanceInventoryItem[]>(() => {
+    try {
+      const stored = localStorage.getItem('manupackaging_maintenance_inventory_items');
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {}
+    return [
+      { id: 'inv-1', code: 'ROL-6204', name: 'Rolamento Rigido de Esferas 6204 2RS', category: 'Rolamentos', unit: 'Un', minStock: 4, currentStock: 14, unitCost: 35.50, location: 'Almoxarifado Prateleira A1', updatedAt: new Date().toISOString() },
+      { id: 'inv-2', code: 'ROL-6308', name: 'Rolamento de Esferas 6308 C3', category: 'Rolamentos', unit: 'Un', minStock: 2, currentStock: 5, unitCost: 120.00, location: 'Almoxarifado Prateleira A2', updatedAt: new Date().toISOString() },
+      { id: 'inv-3', code: 'PAR-M830', name: 'Parafuso Allen Cab. Cilíndrica M8x30 Inox', category: 'Fixadores & Parafusos', unit: 'Pç', minStock: 50, currentStock: 220, unitCost: 1.80, location: 'Gaveteiro B1', updatedAt: new Date().toISOString() },
+      { id: 'inv-4', code: 'MAN-PU8', name: 'Mangueira Poliuretano (PU) Azul 8mm', category: 'Mangueiras', unit: 'Metros', minStock: 20, currentStock: 85, unitCost: 8.50, location: 'Suporte Rolos M-02', updatedAt: new Date().toISOString() },
+    ];
+  });
+
+  const [counterTransactions, setCounterTransactions] = useState<MaintenanceInventoryTransaction[]>(() => {
+    try {
+      const stored = localStorage.getItem('manupackaging_maintenance_inventory_transactions');
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return [];
+  });
+  const [counterNewItemTrigger, setCounterNewItemTrigger] = useState(0);
+  const [counterFocusCheckoutTrigger, setCounterFocusCheckoutTrigger] = useState(0);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('manupackaging_maintenance_inventory_items', JSON.stringify(counterItems));
+    } catch {}
+  }, [counterItems]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('manupackaging_maintenance_inventory_transactions', JSON.stringify(counterTransactions));
+    } catch {}
+  }, [counterTransactions]);
   const notificationAudioRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
@@ -4561,6 +4603,8 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       case 'maintenance':
         screen = 'Manutenção';
         if (maintenanceSubTab === 'analytics') subScreen = 'Paradas & Disponibilidade';
+        else if (maintenanceSubTab === 'inventory') subScreen = 'Estoque & Almoxarifado';
+        else if (maintenanceSubTab === 'counter') subScreen = 'Balcão & Bancada Operacional';
         else subScreen = 'Solicitações de Manutenção';
         break;
       case 'projection':
@@ -6417,19 +6461,29 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
 
   // Garante que, dentro de Manutenção, o usuário só permaneça na sub-aba autorizada
   useEffect(() => {
-    if (isAdmin || activeTab !== 'maintenance') return;
-    const canRequests = !!(
+    if (activeTab !== 'maintenance') return;
+    const canRequests = isAdmin || !!(
       userPerms.maintenance.requests ||
       userPerms.maintenance.newRequest ||
       userPerms.maintenance.machineStops ||
       userPerms.maintenance.exportPdf ||
       userPerms.maintenance.sendOutlook
     );
-    const canAnalytics = !!userPerms.maintenance.analytics;
-    if (maintenanceSubTab === 'analytics' && !canAnalytics && canRequests) {
-      setMaintenanceSubTab('causes');
-    } else if (maintenanceSubTab !== 'analytics' && !canRequests && canAnalytics) {
-      setMaintenanceSubTab('analytics');
+    const canInventory = isAdmin || !!userPerms.maintenance.inventory;
+    const canCounter = !!userPerms.maintenance.counter;
+    const canAnalytics = isAdmin || !!userPerms.maintenance.analytics;
+
+    const isAllowed =
+      (maintenanceSubTab === 'causes' && canRequests) ||
+      (maintenanceSubTab === 'inventory' && canInventory) ||
+      (maintenanceSubTab === 'counter' && canCounter) ||
+      (maintenanceSubTab === 'analytics' && canAnalytics);
+
+    if (!isAllowed) {
+      if (canRequests) setMaintenanceSubTab('causes');
+      else if (canInventory) setMaintenanceSubTab('inventory');
+      else if (canCounter) setMaintenanceSubTab('counter');
+      else if (canAnalytics) setMaintenanceSubTab('analytics');
     }
   }, [activeTab, maintenanceSubTab, userPerms, isAdmin]);
 
@@ -15027,6 +15081,140 @@ Atenciosamente,
     return renderLoginView(false);
   }
 
+  const isAdminUser = loggedUser?.registration === '1010' || loggedUser?.role === 'Administrador';
+  const isExclusiveCounter = isExclusiveCounterUser(loggedUser?.permissions, isAdminUser);
+
+  if (loggedUser && isExclusiveCounter) {
+    return (
+      <div className="min-h-screen lg:h-screen bg-[#dce6f2] text-slate-900 flex flex-col select-none lg:overflow-hidden">
+        <header className="bg-white px-4 py-2 flex items-center justify-between border-b border-slate-300/80 shadow-xs shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-8 h-8 sm:w-9 sm:h-9 bg-blue-600 rounded-xl flex items-center justify-center text-white shadow-sm overflow-hidden border border-blue-500 shrink-0">
+              {systemLogo ? (
+                <img src={systemLogo} alt="Logo Manupackaging" className="w-full h-full object-cover" />
+              ) : (
+                <img
+                  src="https://static.wixstatic.com/media/765089_472b535780514937a09c07be49495392~mv2.png"
+                  alt="Logo Manupackaging"
+                  className="w-full h-full object-contain p-1"
+                />
+              )}
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-sm sm:text-base font-black text-slate-800 uppercase tracking-tight truncate leading-tight">
+                Manutenção Manupackaging
+              </h1>
+              <p className="text-[10px] text-slate-500 font-bold uppercase tracking-wider truncate">
+                Almoxarifado · <span className="text-blue-600">{loggedUser.name}</span> ({loggedUser.role})
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setCounterNewItemTrigger(prev => prev + 1)}
+              className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-black uppercase tracking-wide flex items-center gap-1 shadow-xs transition-colors cursor-pointer"
+            >
+              <Plus size={13} />
+              <span>Cadastrar</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setCounterFocusCheckoutTrigger(prev => prev + 1)}
+              className="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-black uppercase tracking-wide flex items-center gap-1 shadow-xs transition-colors cursor-pointer"
+            >
+              <Wrench size={12} />
+              <span>Dar Baixa</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setLoggedUser(null);
+                localStorage.removeItem('manupackaging_user');
+              }}
+              title="Sair do Sistema"
+              aria-label="Sair do Sistema"
+              className="p-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 transition-colors cursor-pointer flex items-center justify-center"
+            >
+              <LogOut size={15} />
+            </button>
+          </div>
+        </header>
+
+        <main className="flex-1 min-h-0 p-2.5 sm:p-3.5 max-w-[1440px] w-full mx-auto lg:overflow-hidden">
+          <AlmoxarifadoCounterView
+            items={counterItems}
+            transactions={counterTransactions}
+            setItems={setCounterItems}
+            setTransactions={setCounterTransactions}
+            loggedUser={loggedUser}
+            MACHINES_LIST={[
+              'Extrusora Cast 1',
+              'Extrusora Cast 2',
+              'Corte de Fita Lintech',
+              'Corte de Fita Wultec / Autech',
+              'Corte de Fita Ghezzi',
+              'Recicladora Erema',
+              'Geral / Oficina / Manutenção',
+            ]}
+            CATEGORIES={[
+              'Rolamentos',
+              'Fixadores & Parafusos',
+              'Conexões & Tubos',
+              'Mangueiras',
+              'Elétrica',
+              'Hidráulica',
+              'Pneumática',
+              'Ferramentas',
+              'Diversos',
+            ]}
+            openNewItemTrigger={counterNewItemTrigger}
+            focusCheckoutTrigger={counterFocusCheckoutTrigger}
+          />
+        </main>
+
+        {/* Rodapé Padrão do Sistema */}
+        <footer className="bg-white/90 border-t border-slate-300/80 px-4 py-2 shrink-0 no-print">
+          <div className="max-w-[1440px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-slate-500 text-xs font-bold uppercase tracking-wide">
+            <div className="text-center sm:text-left min-w-0 max-w-2xl">
+              <h4 className="text-slate-800 font-black text-xs tracking-tight leading-tight">{systemName}</h4>
+              <p className="text-[10px] text-slate-500 normal-case font-medium truncate">
+                Sistema integrado para controle de produção industrial, manutenção e gestão de estoque em escala contínua.
+              </p>
+            </div>
+            <div className="text-center sm:text-right flex flex-wrap sm:flex-col items-center sm:items-end justify-center gap-x-3 gap-y-0.5 shrink-0">
+              <p className="text-slate-600 font-bold text-[10px] uppercase tracking-wide">
+                Manupackaging Fitasa e Amazônia
+              </p>
+              <div className="flex items-center gap-2">
+                <p className="text-blue-600 font-bold text-[10px] tracking-wider uppercase">
+                  desenvolvido por Adaias Melo
+                </p>
+                <span className="text-slate-300 hidden sm:inline">•</span>
+                <button
+                  type="button"
+                  onClick={() => setIsSystemInfoModalOpen(true)}
+                  className="text-[9px] text-slate-500 font-mono hover:text-blue-600 hover:underline cursor-pointer"
+                  title="Ver informações sobre o sistema e versão"
+                >
+                  © 2026 • Versão 2.0.0
+                </button>
+              </div>
+            </div>
+          </div>
+        </footer>
+
+        <SystemInfoModal
+          isOpen={isSystemInfoModalOpen}
+          onClose={() => setIsSystemInfoModalOpen(false)}
+          systemLogo={systemLogo}
+          systemName={systemName}
+        />
+      </div>
+    );
+  }
+
   return (
     <>
       {inactivityLockedUser && renderLoginView(true)}
@@ -15861,13 +16049,51 @@ Atenciosamente,
                                   setIsMainMenuOpen(false);
                                 }}
                                 className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all text-left cursor-pointer ${
-                                  activeTab === 'maintenance' && maintenanceSubTab !== 'analytics'
+                                  activeTab === 'maintenance' && maintenanceSubTab === 'causes'
                                     ? 'bg-blue-100 text-blue-700 font-black'
                                     : 'text-slate-600 hover:text-blue-600 hover:bg-white'
                                 }`}
                               >
                                 <Wrench size={14} className="shrink-0 text-blue-600" />
                                 <span>Solicitações de Manutenção</span>
+                              </button>
+                            )}
+
+                            {(isAdmin || userPerms.maintenance.inventory) && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setActiveTab('maintenance');
+                                  setMaintenanceSubTab('inventory');
+                                  setIsMainMenuOpen(false);
+                                }}
+                                className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all text-left cursor-pointer ${
+                                  activeTab === 'maintenance' && maintenanceSubTab === 'inventory'
+                                    ? 'bg-cyan-100 text-cyan-800 font-black'
+                                    : 'text-slate-600 hover:text-cyan-700 hover:bg-white'
+                                }`}
+                              >
+                                <Package size={14} className="shrink-0 text-cyan-600" />
+                                <span>Estoque &amp; Almoxarifado</span>
+                              </button>
+                            )}
+
+                            {!!userPerms.maintenance.counter && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setActiveTab('maintenance');
+                                  setMaintenanceSubTab('counter');
+                                  setIsMainMenuOpen(false);
+                                }}
+                                className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all text-left cursor-pointer ${
+                                  activeTab === 'maintenance' && maintenanceSubTab === 'counter'
+                                    ? 'bg-indigo-100 text-indigo-800 font-black'
+                                    : 'text-slate-600 hover:text-indigo-700 hover:bg-white'
+                                }`}
+                              >
+                                <ShoppingBag size={14} className="shrink-0 text-indigo-600" />
+                                <span>Balcão &amp; Bancada Operacional</span>
                               </button>
                             )}
 
@@ -26321,6 +26547,7 @@ Atenciosamente,
             canViewRequests={isAdmin || !!userPerms.maintenance.requests}
             canViewAnalytics={isAdmin || !!userPerms.maintenance.analytics}
             canViewInventory={isAdmin || !!userPerms.maintenance.inventory}
+            canViewCounter={!!userPerms.maintenance.counter}
             canCreateRequest={isAdmin || (!!userPerms.maintenance.newRequest && !isReadOnlyAccount)}
             canEditRequest={isAdmin || (!!userPerms.maintenance.editRequest && !isReadOnlyAccount)}
             canDeleteRequest={isAdmin || (!!userPerms.maintenance.deleteRequest && !isReadOnlyAccount)}

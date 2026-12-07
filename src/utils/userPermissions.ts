@@ -64,6 +64,7 @@ export const DEFAULT_MAINTENANCE_PERMISSIONS: MaintenancePermissions = {
   requests: true,
   analytics: true,
   inventory: true,
+  counter: false,
   newRequest: true,
   editRequest: true,
   deleteRequest: true,
@@ -166,6 +167,7 @@ export function createPresetPermissions(preset: 'readOnly' | 'operator' | 'super
         requests: false,
         analytics: false,
         inventory: false,
+        counter: false,
         newRequest: false,
         editRequest: false,
         deleteRequest: false,
@@ -249,6 +251,7 @@ export function createPresetPermissions(preset: 'readOnly' | 'operator' | 'super
         requests: true,
         analytics: true,
         inventory: true,
+        counter: false,
         newRequest: false,
         editRequest: false,
         deleteRequest: false,
@@ -332,6 +335,7 @@ export function createPresetPermissions(preset: 'readOnly' | 'operator' | 'super
         requests: true,
         analytics: true,
         inventory: true,
+        counter: false,
         newRequest: true,
         editRequest: true,
         deleteRequest: true,
@@ -415,6 +419,7 @@ export function createPresetPermissions(preset: 'readOnly' | 'operator' | 'super
         requests: true,
         analytics: true,
         inventory: true,
+        counter: false,
         newRequest: true,
         editRequest: true,
         deleteRequest: true,
@@ -488,6 +493,7 @@ export function createPresetPermissions(preset: 'readOnly' | 'operator' | 'super
       requests: true,
       analytics: true,
       inventory: true,
+      counter: false,
       newRequest: true,
       editRequest: true,
       deleteRequest: true,
@@ -567,6 +573,8 @@ export function normalizeUserPermissions(perms?: UserPermissions | null, role?: 
         enabled: true,
         requests: true,
         analytics: true,
+        inventory: true,
+        counter: !!perms?.maintenance?.counter,
         newRequest: true,
         editRequest: true,
         deleteRequest: true,
@@ -681,6 +689,9 @@ export function normalizeUserPermissions(perms?: UserPermissions | null, role?: 
   const maintInventory = rawMaint
     ? (rawMaint.inventory !== undefined ? !!rawMaint.inventory : maintRequests)
     : (hasGranular ? false : true);
+  const maintCounter = rawMaint
+    ? !!rawMaint.counter
+    : false;
   const maintNewRequest = !isReadOnly && (rawMaint ? !!rawMaint.newRequest : (hasGranular ? false : true));
   const maintEditRequest = !isReadOnly && (rawMaint
     ? (rawMaint.editRequest !== undefined ? !!rawMaint.editRequest : maintNewRequest)
@@ -697,7 +708,7 @@ export function normalizeUserPermissions(perms?: UserPermissions | null, role?: 
   const maintSendOutlook = !isReadOnly && (rawMaint
     ? (rawMaint.sendOutlook !== undefined ? !!rawMaint.sendOutlook : maintRequests)
     : (hasGranular ? false : true));
-  const maintHasAny = maintRequests || maintAnalytics || maintInventory || maintNewRequest || maintEditRequest || maintDeleteRequest || maintMachineStops || maintExportPdf || maintSendOutlook;
+  const maintHasAny = maintRequests || maintAnalytics || maintInventory || maintCounter || maintNewRequest || maintEditRequest || maintDeleteRequest || maintMachineStops || maintExportPdf || maintSendOutlook;
   const maintEnabled = maintHasAny || (rawMaint?.enabled === true);
 
   // Projeção
@@ -785,6 +796,7 @@ export function normalizeUserPermissions(perms?: UserPermissions | null, role?: 
       requests: maintRequests,
       analytics: maintAnalytics,
       inventory: maintInventory,
+      counter: maintCounter,
       newRequest: maintNewRequest,
       editRequest: maintEditRequest,
       deleteRequest: maintDeleteRequest,
@@ -814,7 +826,29 @@ export interface UserLandingTarget {
   ribbonSubTab?: 'dashboard' | 'reports' | 'productivity';
   ribbonDashboardSubTab?: 'summary' | 'charts' | 'comparison';
   personnelSubView?: 'board' | 'vacations' | 'training' | 'lunch' | 'overtime' | 'overtime_entries' | 'evaluations' | 'bonus';
-  maintenanceSubTab?: 'causes' | 'analytics' | 'inventory';
+  maintenanceSubTab?: 'causes' | 'analytics' | 'inventory' | 'counter';
+}
+
+/**
+ * Verifica se o usuário possui acesso exclusivo apenas à tela de balcão / bancada operacional do almoxarifado.
+ */
+export function isExclusiveCounterUser(permissions?: UserPermissions | null, isAdmin?: boolean): boolean {
+  if (isAdmin) return false;
+  const p = normalizeUserPermissions(permissions);
+  const hasCounter = !!p.maintenance?.counter;
+  if (!hasCounter) return false;
+
+  const hasDashboard = !!p.canViewDashboard || (p.homeCards?.enabled === true);
+  const hasExtrusion = !!p.extrusion?.enabled;
+  const hasRibbon = !!p.ribbon?.enabled;
+  const hasPersonnel = !!p.personnel?.enabled;
+  const hasRequests = !!p.maintenance?.requests;
+  const hasAnalytics = !!p.maintenance?.analytics;
+  const hasManagerInv = !!p.maintenance?.inventory;
+  const hasProjection = !!p.projection?.enabled;
+  const hasSettings = !!p.settings?.enabled;
+
+  return !hasDashboard && !hasExtrusion && !hasRibbon && !hasPersonnel && !hasRequests && !hasAnalytics && !hasManagerInv && !hasProjection && !hasSettings;
 }
 
 /**
@@ -887,6 +921,12 @@ export function getInitialUserLanding(permissions?: UserPermissions | null, isAd
       perms.maintenance?.sendOutlook
     ) {
       return { tab: 'maintenance', maintenanceSubTab: 'causes' };
+    }
+    if (perms.maintenance?.inventory) {
+      return { tab: 'maintenance', maintenanceSubTab: 'inventory' };
+    }
+    if (perms.maintenance?.counter) {
+      return { tab: 'maintenance', maintenanceSubTab: 'counter' };
     }
     if (perms.maintenance?.analytics) {
       return { tab: 'maintenance', maintenanceSubTab: 'analytics' };

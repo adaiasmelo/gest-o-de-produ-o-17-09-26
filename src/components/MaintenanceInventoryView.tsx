@@ -6,6 +6,8 @@ import {
   DollarSign, MapPin, Tag, ShieldAlert, Check, Edit2, Trash2, BarChart3, History,
   Image as ImageIcon, Upload, Camera, ExternalLink, Maximize2
 } from 'lucide-react';
+
+
 import { MaintenanceInventoryItem, MaintenanceInventoryTransaction, MaintenanceInventoryCategory, SystemUser } from '../types';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -427,14 +429,14 @@ export const MaintenanceInventoryView: React.FC<MaintenanceInventoryViewProps> =
     <div className="space-y-6">
       {/* Top Header & Actions Bar */}
       <div className="bg-white p-5 rounded-3xl border border-slate-200/90 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-        <div>
-          <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-cyan-50 border border-cyan-200 text-cyan-800 text-xs font-black uppercase tracking-wider mb-2">
-            <Package className="w-4 h-4 text-cyan-600" />
-            Almoxarifado &amp; Peças Industriais
-          </div>
-          <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">Controle de Estoque de Manutenção</h2>
-          <p className="text-xs sm:text-sm text-slate-500 mt-0.5">Gerenciamento de rolamentos, parafusos, conexões, mangueiras e rastreio de consumo por máquina.</p>
-        </div>
+            <div>
+              <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-cyan-50 border border-cyan-200 text-cyan-800 text-xs font-black uppercase tracking-wider mb-2">
+                <Package className="w-4 h-4 text-cyan-600" />
+                Almoxarifado &amp; Peças Industriais
+              </div>
+              <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">Controle de Estoque de Manutenção</h2>
+              <p className="text-xs sm:text-sm text-slate-500 mt-0.5">Gerenciamento de rolamentos, parafusos, conexões, mangueiras e rastreio de consumo por máquina.</p>
+            </div>
 
         <div className="flex flex-wrap items-center gap-2.5 w-full md:w-auto">
           <button

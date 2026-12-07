@@ -37,6 +37,7 @@ export interface ProductionEntry {
   recycledBags?: number;
   ecoAMotivo?: string;
   ecoACategory?: string;
+  ecoACountForBonusDiscount?: boolean;
   ecoBPMotivo?: string;
   ecoBPCategory?: string;
   ecoBMMotivo?: string;
@@ -334,7 +335,8 @@ export interface MaintenancePermissions {
   enabled: boolean;
   requests: boolean;     // Solicitações de Manutenção
   analytics?: boolean;   // Paradas & Disponibilidade (Gráficos e OEE)
-  inventory?: boolean;   // Estoque & Almoxarifado
+  inventory?: boolean;   // Estoque & Almoxarifado (Visão Gerencial)
+  counter?: boolean;     // Balcão / Bancada Operacional do Almoxarifado
   newRequest: boolean;   // Nova Solicitação (exibir ou ocultar botão)
   editRequest?: boolean; // Editar Solicitação (exibir botão Editar ao clicar no card)
   deleteRequest?: boolean; // Excluir Solicitação (exibir botão Excluir ao clicar no card)

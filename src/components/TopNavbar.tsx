@@ -23,7 +23,8 @@ import {
   ChevronRight,
   Utensils,
   Award,
-  Package
+  Package,
+  ShoppingBag
 } from 'lucide-react';
 import { UserPermissions } from '../types';
 
@@ -234,7 +235,7 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
   const hasExtrusionAccess = isAdmin || !!userPerms.extrusion?.enabled || !!userPerms.extrusion?.summary || !!userPerms.extrusion?.charts || !!userPerms.extrusion?.comparison || !!userPerms.extrusion?.reports || !!userPerms.extrusion?.stock;
   const hasRibbonAccess = isAdmin || !!userPerms.ribbon?.enabled || !!userPerms.ribbon?.summary || !!userPerms.ribbon?.charts || !!userPerms.ribbon?.comparison || !!userPerms.ribbon?.reports || !!userPerms.ribbon?.goals || !!userPerms.ribbon?.monthlyReport || !!userPerms.ribbon?.exportExcel || !!userPerms.ribbon?.productivity;
   const hasPersonnelAccess = isAdmin || !!userPerms.personnel?.enabled || !!userPerms.personnel?.board || !!userPerms.personnel?.vacations || !!userPerms.personnel?.lunch || !!userPerms.personnel?.overtime || !!userPerms.personnel?.overtimeEntries || !!userPerms.personnel?.evaluations || !!userPerms.personnel?.bonus;
-  const hasMaintenanceAccess = isAdmin || !!userPerms.maintenance?.enabled || !!userPerms.maintenance?.requests || !!userPerms.maintenance?.analytics || !!userPerms.maintenance?.newRequest || !!userPerms.maintenance?.machineStops || !!userPerms.maintenance?.exportPdf || !!userPerms.maintenance?.sendOutlook;
+  const hasMaintenanceAccess = isAdmin || !!userPerms.maintenance?.enabled || !!userPerms.maintenance?.requests || !!userPerms.maintenance?.analytics || !!userPerms.maintenance?.inventory || !!userPerms.maintenance?.counter || !!userPerms.maintenance?.newRequest || !!userPerms.maintenance?.machineStops || !!userPerms.maintenance?.exportPdf || !!userPerms.maintenance?.sendOutlook;
   const hasProjectionAccess = isAdmin || !!userPerms.projection?.enabled;
 
   return (
@@ -939,14 +940,14 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
                     type="button"
                     onClick={() => handleSelectOption(() => onNavigateMaintenance('causes'))}
                     className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold transition-all text-left cursor-pointer group ${
-                      activeTab === 'maintenance' && maintenanceSubTab !== 'analytics'
+                      activeTab === 'maintenance' && maintenanceSubTab === 'causes'
                         ? 'bg-blue-600 text-white font-black shadow-sm shadow-blue-500/30'
                         : 'text-slate-700 hover:bg-gradient-to-r hover:from-blue-50 hover:to-indigo-50/50 hover:text-blue-600 hover:translate-x-1'
                     }`}
                   >
                     <div className="flex items-center gap-2.5">
                       <div className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
-                        activeTab === 'maintenance' && maintenanceSubTab !== 'analytics'
+                        activeTab === 'maintenance' && maintenanceSubTab === 'causes'
                           ? 'bg-white/20 text-white'
                           : 'bg-blue-50 text-blue-600 group-hover:bg-blue-600 group-hover:text-white'
                       }`}>
@@ -979,6 +980,30 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
                       <span>Estoque &amp; Almoxarifado</span>
                     </div>
                     <ChevronRight size={13} className="opacity-0 group-hover:opacity-100 transition-opacity text-cyan-600" />
+                  </button>
+                )}
+
+                {!!userPerms.maintenance?.counter && (
+                  <button
+                    type="button"
+                    onClick={() => handleSelectOption(() => onNavigateMaintenance('counter'))}
+                    className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold transition-all text-left cursor-pointer group ${
+                      activeTab === 'maintenance' && maintenanceSubTab === 'counter'
+                        ? 'bg-indigo-600 text-white font-black shadow-sm'
+                        : 'text-slate-700 hover:bg-gradient-to-r hover:from-indigo-50 hover:to-blue-50/50 hover:text-indigo-600 hover:translate-x-1'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <div className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                        activeTab === 'maintenance' && maintenanceSubTab === 'counter'
+                          ? 'bg-white/20 text-white'
+                          : 'bg-indigo-50 text-indigo-600 group-hover:bg-indigo-600 group-hover:text-white'
+                      }`}>
+                        <ShoppingBag size={14} />
+                      </div>
+                      <span>Balcão &amp; Bancada Operacional</span>
+                    </div>
+                    <ChevronRight size={13} className="opacity-0 group-hover:opacity-100 transition-opacity text-indigo-600" />
                   </button>
                 )}
 

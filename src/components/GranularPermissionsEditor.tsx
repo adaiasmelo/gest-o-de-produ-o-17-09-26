@@ -271,6 +271,7 @@ export const GranularPermissionsEditor: React.FC<GranularPermissionsEditorProps>
     const allActive = norm.maintenance?.requests && 
                       norm.maintenance?.analytics && 
                       norm.maintenance?.inventory &&
+                      norm.maintenance?.counter &&
                       norm.maintenance?.newRequest &&
                       norm.maintenance?.editRequest &&
                       norm.maintenance?.deleteRequest &&
@@ -284,6 +285,7 @@ export const GranularPermissionsEditor: React.FC<GranularPermissionsEditorProps>
       requests: newVal,
       analytics: newVal,
       inventory: newVal,
+      counter: newVal,
       newRequest: newVal,
       editRequest: newVal,
       deleteRequest: newVal,
@@ -295,7 +297,7 @@ export const GranularPermissionsEditor: React.FC<GranularPermissionsEditorProps>
   };
 
   const handleMaintenanceSubToggle = (
-    key: 'requests' | 'analytics' | 'inventory' | 'newRequest' | 'editRequest' | 'deleteRequest' | 'machineStops' | 'exportPdf' | 'sendOutlook'
+    key: 'requests' | 'analytics' | 'inventory' | 'counter' | 'newRequest' | 'editRequest' | 'deleteRequest' | 'machineStops' | 'exportPdf' | 'sendOutlook'
   ) => {
     if (disabled) return;
     const current = norm.maintenance || {
@@ -303,6 +305,7 @@ export const GranularPermissionsEditor: React.FC<GranularPermissionsEditorProps>
       requests: false,
       analytics: false,
       inventory: false,
+      counter: false,
       newRequest: false,
       editRequest: false,
       deleteRequest: false,
@@ -316,6 +319,7 @@ export const GranularPermissionsEditor: React.FC<GranularPermissionsEditorProps>
       requests: !!current.requests,
       analytics: !!current.analytics,
       inventory: !!current.inventory,
+      counter: !!current.counter,
       newRequest: !!current.newRequest,
       editRequest: !!current.editRequest,
       deleteRequest: !!current.deleteRequest,
@@ -333,6 +337,7 @@ export const GranularPermissionsEditor: React.FC<GranularPermissionsEditorProps>
       updated.requests ||
       updated.analytics ||
       updated.inventory ||
+      updated.counter ||
       updated.newRequest ||
       updated.editRequest ||
       updated.deleteRequest ||
@@ -447,6 +452,7 @@ export const GranularPermissionsEditor: React.FC<GranularPermissionsEditorProps>
     norm.maintenance?.requests,
     norm.maintenance?.analytics,
     norm.maintenance?.inventory,
+    norm.maintenance?.counter,
     norm.maintenance?.newRequest,
     norm.maintenance?.editRequest,
     norm.maintenance?.deleteRequest,
@@ -925,7 +931,7 @@ export const GranularPermissionsEditor: React.FC<GranularPermissionsEditorProps>
                 <span className={`text-[9px] font-black px-1.5 py-0.5 rounded-md ${
                   countMaintenance > 0 ? 'bg-amber-100 text-amber-800' : 'bg-slate-200 text-slate-500'
                 }`}>
-                  {countMaintenance}/9 ativas
+                  {countMaintenance}/10 ativas
                 </span>
               </div>
               <p className="text-[8.5px] font-medium text-slate-400">Solicitações, paradas &amp; disponibilidade e botões de ação</p>
@@ -937,14 +943,14 @@ export const GranularPermissionsEditor: React.FC<GranularPermissionsEditorProps>
               type="button"
               onClick={handleMaintenanceMasterToggle}
               className={`px-3 py-1.5 rounded-xl text-[9px] font-black uppercase tracking-wider transition-all cursor-pointer active:scale-95 ${
-                countMaintenance === 9
+                countMaintenance === 10
                   ? 'bg-amber-600 text-white shadow-xs'
                   : countMaintenance > 0
                     ? 'bg-amber-100 text-amber-800 hover:bg-amber-200'
                     : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
               }`}
             >
-              {countMaintenance === 9 ? 'Desmarcar Tudo' : 'Selecionar Tudo'}
+              {countMaintenance === 10 ? 'Desmarcar Tudo' : 'Selecionar Tudo'}
             </button>
             <button
               type="button"
@@ -961,6 +967,7 @@ export const GranularPermissionsEditor: React.FC<GranularPermissionsEditorProps>
             {[
               { key: 'requests' as const, label: 'Solicitações de Manutenção', desc: 'Visualizar e gerenciar chamados e soluções' },
               { key: 'inventory' as const, label: 'Estoque & Almoxarifado', desc: 'Controle de rolamentos, peças, retiradas e indicadores' },
+              { key: 'counter' as const, label: 'Balcão / Bancada Operacional', desc: 'Tela operacional exclusiva de balcão e baixas para operadores' },
               { key: 'analytics' as const, label: 'Paradas & Disponibilidade', desc: 'Aba de gráficos de paradas, OEE e disponibilidade' },
               { key: 'newRequest' as const, label: 'Nova Solicitação', desc: 'Criar nova solicitação (seleciona Editar e Excluir automaticamente)' },
               { key: 'editRequest' as const, label: 'Editar Solicitação', desc: 'Exibir botão Editar ao clicar no card da solicitação' },

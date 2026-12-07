@@ -14,7 +14,9 @@ import {
   Activity,
   Layers,
   Calculator,
-  BarChart3
+  BarChart3,
+  Package,
+  ShoppingBag
 } from 'lucide-react';
 
 export interface InteractiveBreadcrumbsProps {
@@ -160,6 +162,18 @@ export const InteractiveBreadcrumbs: React.FC<InteractiveBreadcrumbsProps> = ({
       crumbs.push({
         label: 'Paradas & Disponibilidade',
         icon: <BarChart3 size={13} />,
+        isCurrent: true
+      });
+    } else if (maintenanceSubTab === 'inventory') {
+      crumbs.push({
+        label: 'Estoque & Almoxarifado',
+        icon: <Package size={13} />,
+        isCurrent: true
+      });
+    } else if (maintenanceSubTab === 'counter') {
+      crumbs.push({
+        label: 'Balcão & Bancada Operacional',
+        icon: <ShoppingBag size={13} />,
         isCurrent: true
       });
     } else {

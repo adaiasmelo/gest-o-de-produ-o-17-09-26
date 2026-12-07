@@ -41,9 +41,10 @@ import {
   removeSupabaseTableCacheRow,
   isSupabaseOfflineActive
 } from '../lib/supabase';
-import { MaintenanceIssue, MaintenancePriority, MaintenanceStatus, MaintenanceProgressEntry, SystemUser, Employee, ProductionEntry, RibbonCuttingEntry, Shift } from '../types';
+import { MaintenanceIssue, MaintenancePriority, MaintenanceStatus, MaintenanceProgressEntry, SystemUser, Employee, ProductionEntry, RibbonCuttingEntry, Shift, MaintenanceInventoryItem, MaintenanceInventoryTransaction, MaintenanceInventoryCategory } from '../types';
 import { MaintenanceDowntimeAnalyticsView } from './MaintenanceDowntimeAnalyticsView';
 import { MaintenanceInventoryView } from './MaintenanceInventoryView';
+import { AlmoxarifadoCounterView } from './AlmoxarifadoCounterView';
 import { polishMaintenanceCauseLocally } from '../utils/localTextPolisher';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -73,12 +74,13 @@ interface MaintenanceTabProps {
   employees: Employee[];
   isReadOnly?: boolean;
   onBlockedAction?: (title?: string, message?: string) => void;
-  initialSubTab?: 'causes' | 'analytics' | 'inventory';
+  initialSubTab?: 'causes' | 'analytics' | 'inventory' | 'counter';
   initialCreateRequestOpen?: boolean;
   onConsumeCreateRequestOpen?: () => void;
   canViewRequests?: boolean;
   canViewAnalytics?: boolean;
   canViewInventory?: boolean;
+  canViewCounter?: boolean;
   canCreateRequest?: boolean;
   canEditRequest?: boolean;
   canDeleteRequest?: boolean;
@@ -112,6 +114,37 @@ const statusColors = {
   'Em Andamento': { text: 'text-blue-600', bg: 'bg-blue-100', icon: Settings },
   'Resolvido': { text: 'text-emerald-600', bg: 'bg-emerald-100', icon: CheckCircle2 },
 };
+
+const COUNTER_DEFAULT_ITEMS: MaintenanceInventoryItem[] = [
+  { id: 'inv-1', code: 'ROL-6204', name: 'Rolamento Rigido de Esferas 6204 2RS', category: 'Rolamentos', unit: 'Un', minStock: 4, currentStock: 14, unitCost: 35.50, location: 'Almoxarifado Prateleira A1', imageUrl: 'https://images.unsplash.com/photo-1581092160607-ee22621dd758?w=300&auto=format&fit=crop&q=80', updatedAt: new Date().toISOString() },
+  { id: 'inv-2', code: 'ROL-6308', name: 'Rolamento de Esferas 6308 C3', category: 'Rolamentos', unit: 'Un', minStock: 2, currentStock: 5, unitCost: 120.00, location: 'Almoxarifado Prateleira A2', imageUrl: 'https://images.unsplash.com/photo-1581091226825-a6a2a5aee158?w=300&auto=format&fit=crop&q=80', updatedAt: new Date().toISOString() },
+  { id: 'inv-3', code: 'PAR-M830', name: 'Parafuso Allen Cab. Cilíndrica M8x30 Inox', category: 'Fixadores & Parafusos', unit: 'Pç', minStock: 50, currentStock: 220, unitCost: 1.80, location: 'Gaveteiro B1', imageUrl: 'https://images.unsplash.com/photo-1530124566582-a618bc2615dc?w=300&auto=format&fit=crop&q=80', updatedAt: new Date().toISOString() },
+  { id: 'inv-4', code: 'MAN-PU8', name: 'Mangueira Poliuretano (PU) Azul 8mm', category: 'Mangueiras', unit: 'Metros', minStock: 20, currentStock: 85, unitCost: 8.50, location: 'Suporte Rolos M-02', imageUrl: 'https://images.unsplash.com/photo-1578632767115-351597cf2477?w=300&auto=format&fit=crop&q=80', updatedAt: new Date().toISOString() },
+  { id: 'inv-5', code: 'CON-ENG8', name: 'Conexão Engate Rápido Reto 8mm x 1/4', category: 'Conexões & Tubos', unit: 'Un', minStock: 10, currentStock: 38, unitCost: 14.20, location: 'Gaveteiro C4', imageUrl: 'https://images.unsplash.com/photo-1616401784845-180882ba9ba8?w=300&auto=format&fit=crop&q=80', updatedAt: new Date().toISOString() },
+  { id: 'inv-6', code: 'COR-HTD8M', name: 'Correia Sincronizada HTD 8M 1120', category: 'Diversos', unit: 'Un', minStock: 2, currentStock: 6, unitCost: 245.00, location: 'Prateleira Especial D', imageUrl: 'https://images.unsplash.com/photo-1581092335397-9583fe92d232?w=300&auto=format&fit=crop&q=80', updatedAt: new Date().toISOString() },
+];
+
+const COUNTER_MACHINES_LIST = [
+  'Extrusora Cast 1',
+  'Extrusora Cast 2',
+  'Corte de Fita Lintech',
+  'Corte de Fita Wultec / Autech',
+  'Corte de Fita Ghezzi',
+  'Recicladora Erema',
+  'Geral / Oficina / Manutenção',
+];
+
+const COUNTER_CATEGORIES: MaintenanceInventoryCategory[] = [
+  'Rolamentos',
+  'Fixadores & Parafusos',
+  'Conexões & Tubos',
+  'Mangueiras',
+  'Elétrica',
+  'Hidráulica',
+  'Pneumática',
+  'Ferramentas',
+  'Diversos',
+];
 
 const generateTitleFromCause = (cause: string): string => {
   if (!cause) return '';
@@ -167,6 +200,7 @@ export const MaintenanceTab: React.FC<MaintenanceTabProps> = ({
   canViewRequests = true,
   canViewAnalytics = true,
   canViewInventory = true,
+  canViewCounter = false,
   canCreateRequest = true,
   canEditRequest = true,
   canDeleteRequest = true,
@@ -187,43 +221,113 @@ export const MaintenanceTab: React.FC<MaintenanceTabProps> = ({
   const allowRequestsView = canViewRequests || allowCreateButton || allowEditButton || allowDeleteButton || canViewMachineStops || canExportPdf || (canSendOutlook && !isReadOnly);
   const allowAnalyticsView = canViewAnalytics;
   const allowInventoryView = canViewInventory;
+  const allowCounterView = canViewCounter;
   const allowMachineStopsButton = canViewMachineStops;
   const allowExportPdfButton = canExportPdf;
   const allowSendOutlookButton = canSendOutlook && !isReadOnly;
 
-  const [activeSubTab, setActiveSubTab] = useState<'causes' | 'analytics' | 'inventory'>(() => {
+  const [activeSubTab, setActiveSubTab] = useState<'causes' | 'analytics' | 'inventory' | 'counter'>(() => {
     if (initialSubTab === 'inventory' && allowInventoryView) return 'inventory';
+    if (initialSubTab === 'counter' && allowCounterView) return 'counter';
     if (initialSubTab === 'analytics' && allowAnalyticsView) return 'analytics';
-    if (!allowRequestsView && allowInventoryView) return 'inventory';
-    if (!allowRequestsView && allowAnalyticsView) return 'analytics';
+    if (initialSubTab === 'causes' && allowRequestsView) return 'causes';
+    if (!allowRequestsView) {
+      if (allowInventoryView) return 'inventory';
+      if (allowCounterView) return 'counter';
+      if (allowAnalyticsView) return 'analytics';
+    }
     return 'causes';
   });
+
+  const [counterNewItemTrigger, setCounterNewItemTrigger] = useState(0);
+  const [counterItems, setCounterItems] = useState<MaintenanceInventoryItem[]>(() => {
+    try {
+      const stored = localStorage.getItem('manupackaging_maintenance_inventory_items');
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {}
+    return COUNTER_DEFAULT_ITEMS;
+  });
+
+  const [counterTransactions, setCounterTransactions] = useState<MaintenanceInventoryTransaction[]>(() => {
+    try {
+      const stored = localStorage.getItem('manupackaging_maintenance_inventory_transactions');
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return [];
+  });
+
+  useEffect(() => {
+    if (activeSubTab === 'counter') {
+      try {
+        const storedItems = localStorage.getItem('manupackaging_maintenance_inventory_items');
+        if (storedItems) {
+          const parsed = JSON.parse(storedItems);
+          if (Array.isArray(parsed) && parsed.length > 0) setCounterItems(parsed);
+        }
+        const storedTx = localStorage.getItem('manupackaging_maintenance_inventory_transactions');
+        if (storedTx) {
+          const parsedTx = JSON.parse(storedTx);
+          if (Array.isArray(parsedTx)) setCounterTransactions(parsedTx);
+        }
+      } catch {}
+    }
+  }, [activeSubTab]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('manupackaging_maintenance_inventory_items', JSON.stringify(counterItems));
+    } catch {}
+  }, [counterItems]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('manupackaging_maintenance_inventory_transactions', JSON.stringify(counterTransactions));
+    } catch {}
+  }, [counterTransactions]);
 
   useEffect(() => {
     if (initialSubTab === 'inventory' && allowInventoryView) {
       setActiveSubTab('inventory');
+    } else if (initialSubTab === 'counter' && allowCounterView) {
+      setActiveSubTab('counter');
     } else if (initialSubTab === 'analytics' && allowAnalyticsView) {
       setActiveSubTab('analytics');
-    } else if (initialSubTab !== 'analytics' && initialSubTab !== 'inventory' && allowRequestsView) {
+    } else if (initialSubTab === 'causes' && allowRequestsView) {
       setActiveSubTab('causes');
-    } else if (allowInventoryView && !allowRequestsView && !allowAnalyticsView) {
+    } else if (allowInventoryView && !allowRequestsView && !allowCounterView && !allowAnalyticsView) {
       setActiveSubTab('inventory');
-    } else if (allowAnalyticsView && !allowRequestsView) {
+    } else if (allowCounterView && !allowRequestsView && !allowInventoryView && !allowAnalyticsView) {
+      setActiveSubTab('counter');
+    } else if (allowAnalyticsView && !allowRequestsView && !allowInventoryView && !allowCounterView) {
       setActiveSubTab('analytics');
     }
-  }, [initialSubTab, allowAnalyticsView, allowRequestsView, allowInventoryView]);
+  }, [initialSubTab, allowAnalyticsView, allowRequestsView, allowInventoryView, allowCounterView]);
 
   useEffect(() => {
     if (activeSubTab === 'inventory' && !allowInventoryView) {
       if (allowRequestsView) setActiveSubTab('causes');
+      else if (allowCounterView) setActiveSubTab('counter');
       else if (allowAnalyticsView) setActiveSubTab('analytics');
-    } else if (activeSubTab === 'analytics' && !allowAnalyticsView && allowRequestsView) {
-      setActiveSubTab('causes');
-    } else if (activeSubTab !== 'analytics' && activeSubTab !== 'inventory' && !allowRequestsView) {
+    } else if (activeSubTab === 'counter' && !allowCounterView) {
+      if (allowRequestsView) setActiveSubTab('causes');
+      else if (allowInventoryView) setActiveSubTab('inventory');
+      else if (allowAnalyticsView) setActiveSubTab('analytics');
+    } else if (activeSubTab === 'analytics' && !allowAnalyticsView) {
+      if (allowRequestsView) setActiveSubTab('causes');
+      else if (allowInventoryView) setActiveSubTab('inventory');
+      else if (allowCounterView) setActiveSubTab('counter');
+    } else if (activeSubTab === 'causes' && !allowRequestsView) {
       if (allowInventoryView) setActiveSubTab('inventory');
+      else if (allowCounterView) setActiveSubTab('counter');
       else if (allowAnalyticsView) setActiveSubTab('analytics');
     }
-  }, [activeSubTab, allowAnalyticsView, allowRequestsView, allowInventoryView]);
+  }, [activeSubTab, allowAnalyticsView, allowRequestsView, allowInventoryView, allowCounterView]);
 
   useEffect(() => {
     if (initialCreateRequestOpen) {
@@ -2174,6 +2278,31 @@ export const MaintenanceTab: React.FC<MaintenanceTabProps> = ({
           loggedUser={loggedUser}
           systemLogo={systemLogo}
           systemName={systemName}
+        />
+      </div>
+    );
+  }
+
+  if (activeSubTab === 'counter') {
+    if (!allowCounterView) {
+      return (
+        <div className="p-8 text-center bg-white rounded-3xl border border-slate-200 shadow-xs">
+          <p className="text-sm font-bold text-slate-600">Você não possui permissão para acessar o Balcão &amp; Bancada Operacional.</p>
+        </div>
+      );
+    }
+    return (
+      <div id="maintenance-tab-content" className="bg-[#dce6f2] rounded-2xl border border-slate-300/70 p-2.5 sm:p-3.5 animate-in fade-in duration-300">
+        <AlmoxarifadoCounterView
+          items={counterItems}
+          transactions={counterTransactions}
+          setItems={setCounterItems}
+          setTransactions={setCounterTransactions}
+          loggedUser={loggedUser}
+          MACHINES_LIST={COUNTER_MACHINES_LIST}
+          CATEGORIES={COUNTER_CATEGORIES}
+          onOpenNewItemModal={() => setCounterNewItemTrigger(prev => prev + 1)}
+          openNewItemTrigger={counterNewItemTrigger}
         />
       </div>
     );
