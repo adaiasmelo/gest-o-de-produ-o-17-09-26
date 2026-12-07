@@ -910,9 +910,10 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
       const isFromNov2026 = entryDate >= '2026-11-01';
 
       const rawEcoA = Number(e.ecoA) || 0;
-      let evaluatedEntryEcoA = rawEcoA;
+      const ecoACountsForDiscount = e.ecoACountForBonusDiscount !== false;
+      let evaluatedEntryEcoA = ecoACountsForDiscount ? rawEcoA : 0;
 
-      if (isFromNov2026) {
+      if (ecoACountsForDiscount && isFromNov2026) {
         // Regra a partir de 01/11: ECO A avaliado individualmente!
         // Se Eco A <= 8% da produção do turno, é 100% isento (0 kg para perda de bônus).
         // Se > 8%, apenas o excedente é contabilizado.

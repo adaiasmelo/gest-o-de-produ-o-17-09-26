@@ -1133,7 +1133,7 @@ export const evaluateEmployeeDailyGoalEntry = (entry: any): DailyGoalAuditItem =
     isLossWithinTolerance: isLossOk,
     evaluatedLoss: evaluatedLosses,
     lossLabel: formatAuditWeight(evaluatedLosses) +
-      (rawEcoA > 0 && ecoAPct <= 8 ? ` (EcoA ${ecoAPct.toFixed(1)}% ≤ 8% Isento)` : '') +
+      (rawEcoA > 0 && !ecoA1Count ? ' (EcoA Isento)' : (rawEcoA > 0 && ecoAPct <= 8 ? ` (EcoA ${ecoAPct.toFixed(1)}% ≤ 8% Isento)` : '')) +
       (ecoBM > 0 ? ` (+${formatAuditWeight(ecoBM)} EcoBM Abat.)` : ''),
     stopsSummary: stopsParts.length > 0 ? stopsParts.join(' | ') : (totalAbatedMins > 0 ? `${totalAbatedMins}m` : '0 min'),
     effectiveHoursLabel: `${effectiveOperatingHours.toFixed(1)}h / 12h`,

@@ -2169,11 +2169,15 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
             const dayBaseVolume = grossKg > 0 ? grossKg : netKg;
             
             // Regra 1: ECO A (Sede) é avaliado INDIVIDUALMENTE:
-            // Só conta como refugo se ultrapassar 8% no dia. Até 8,0% é 100% ISENTO!
+            // Se marcado como Isento (ecoACountForBonusDiscount === false), é 100% ISENTO (0 kg).
+            // Caso contrário, só conta como refugo se ultrapassar 8% no dia. Até 8,0% é 100% ISENTO!
             const rawEcoA = Number(formData.ecoA) || 0;
+            const ecoACountsForDiscount = formData.ecoACountForBonusDiscount !== false;
             const ecoAPct = dayBaseVolume > 0 ? (rawEcoA / dayBaseVolume) * 100 : 0;
-            const isEcoAExempt = ecoAPct <= tolerancePct;
-            const evaluatedEcoA = isEcoAExempt ? 0 : Math.max(0, rawEcoA - (dayBaseVolume * (tolerancePct / 100)));
+            const isEcoAExempt = !ecoACountsForDiscount || ecoAPct <= tolerancePct;
+            const evaluatedEcoA = !ecoACountsForDiscount
+              ? 0
+              : (ecoAPct <= tolerancePct ? 0 : Math.max(0, rawEcoA - (dayBaseVolume * (tolerancePct / 100))));
 
             // Regra 2: ECO B (Produção) é avaliado INDIVIDUALMENTE:
             // Apenas ECOBP marcado para desconto no bônus é contabilizado!
@@ -2343,7 +2347,11 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                       <div className="flex items-center justify-between text-[7.5px] text-slate-500 font-semibold pt-0.5">
                         <span>📦 Eco A (Sede): <strong>{formatWeight(rawEcoA)}</strong> ({ecoAPct.toFixed(1)}%)</span>
                         <span className={`font-black uppercase text-[7px] px-1 rounded border ${isEcoAExempt ? 'text-emerald-700 bg-emerald-50 border-emerald-200' : 'text-rose-700 bg-rose-50 border-rose-200'}`}>
-                          {isEcoAExempt ? `≤${tolerancePct.toFixed(0)}% (100% Isento)` : `Excedeu +${(ecoAPct - tolerancePct).toFixed(1)}%`}
+                          {!ecoACountsForDiscount
+                            ? 'Isento (Não Desconta)'
+                            : ecoAPct <= tolerancePct
+                              ? `≤${tolerancePct.toFixed(0)}% (100% Isento)`
+                              : `Excedeu +${(ecoAPct - tolerancePct).toFixed(1)}%`}
                         </span>
                       </div>
                     )}
