@@ -1233,7 +1233,8 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
               const eGoal = Number(data.eremaDailyGoal) || (getEremaStandardGoal() || DEFAULT_EREMA_STANDARD_GOAL);
               const isFromNov = !data.date || data.date >= '2026-11-01';
               const abatedMin = isFromNov ? (finalManutencaoMin + finalProcessoMin + finalOutrosMin) : (finalManutencaoMin + finalOutrosMin);
-              return Math.max(0, eGoal - Math.round(eGoal * (abatedMin / 720)));
+              const abatedEcoBM = isFromNov ? finalEcoBM : 0;
+              return Math.max(0, eGoal - Math.round(eGoal * (abatedMin / 720)) - abatedEcoBM);
             })()
           : undefined,
         eremaDeductedStoppageKg: isErema 
@@ -2160,7 +2161,8 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
 
             const tolerancePct = Number(formData.lossTolerancePercent) > 0 ? Number(formData.lossTolerancePercent) : 8;
             const maxAllowedLossKg = effectiveTheoreticalKg * (tolerancePct / 100);
-            const targetNetKg = Math.max(0, effectiveTheoreticalKg - maxAllowedLossKg);
+            const ecoBMKg = Math.max(0, Number(formData.ecoBM) || 0);
+            const targetNetKg = Math.max(0, effectiveTheoreticalKg - maxAllowedLossKg - ecoBMKg);
 
             const netKg = Number(formData.netWeight) || 0;
             const grossKg = Number(formData.grossWeight) || (netKg + (Number(formData.taraTotal) || 0));
@@ -2175,13 +2177,12 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
 
             // Regra 2: ECO B (Produção) é avaliado INDIVIDUALMENTE:
             // Apenas ECOBP marcado para desconto no bônus é contabilizado!
-            // ECOBM (Manutenção) é SEMPRE 100% ISENTO!
+            // ECOBM (Manutenção) é SEMPRE 100% ISENTO do refugo e abate 100% da Meta Líquida Mínima!
             const discountableEcoBP = ecoBPDiscountTotalCalculado;
             const borraKg = Number(formData.borraTotal) || 0;
             
             // Total de refugo computável para a meta do operador:
             const realLossesKg = evaluatedEcoA + discountableEcoBP + borraKg;
-            const ecoBMKg = Number(formData.ecoBM) || 0;
             
             // Percentual de refugo de produção avaliado do operador
             const totalProcessed = netKg + realLossesKg;
@@ -2301,7 +2302,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                   {/* Bloco 4: Indicadores em Tempo Real de Meta e Refugo (4 colunas) */}
                   <div className="md:col-span-4 bg-white border border-slate-200 rounded-lg px-2.5 py-1 space-y-0.5 text-[8.5px]">
                     <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-1">
+                      <div className="flex items-center gap-1 flex-wrap">
                         <span className="text-slate-500 font-bold uppercase">Meta Líq. Mínima ({100 - tolerancePct}%):</span>
                         {totalAbatedStopsMin > 0 && (
                           <span
@@ -2311,9 +2312,17 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                             -{totalAbatedStopsMin}m ({effectiveOperatingHours.toFixed(1)}h)
                           </span>
                         )}
+                        {ecoBMKg > 0 && (
+                          <span
+                            className="text-[7px] font-black text-purple-700 bg-purple-50 px-1 rounded border border-purple-200"
+                            title={`Abatido 100% do Eco B Manutenção (${formatWeight(ecoBMKg)}) da Meta Líquida Mínima`}
+                          >
+                            -{formatWeight(ecoBMKg)} EcoBM
+                          </span>
+                        )}
                       </div>
                       <span className="font-black text-blue-700">
-                        {targetNetKg > 0 ? formatWeight(targetNetKg) : '—'}
+                        {targetNetKg > 0 || ecoBMKg > 0 ? formatWeight(targetNetKg) : '—'}
                       </span>
                       <span className={`px-1.5 py-0.2 rounded font-black uppercase text-[7.5px] ${isNetGoalMet ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
                         {isNetGoalMet ? `Batida (${netAttainmentPct.toFixed(0)}%)` : `Falta ${formatWeight(Math.max(0, targetNetKg - netKg))}`}
@@ -2342,7 +2351,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                     {ecoBMKg > 0 && (
                       <div className="flex items-center justify-between text-[7.5px] text-slate-500 font-semibold pt-0.5">
                         <span>🛡️ EcoBM (Manutenção): <strong>{formatWeight(ecoBMKg)}</strong></span>
-                        <span className="text-emerald-700 font-black uppercase text-[7px] bg-emerald-50 px-1 rounded border border-emerald-200">Isento da Meta</span>
+                        <span className="text-purple-700 font-black uppercase text-[7px] bg-purple-50 px-1 rounded border border-purple-200">100% Abatido da Meta</span>
                       </div>
                     )}
 
@@ -2657,12 +2666,14 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                           const deductibleStoppedHours = deductibleStopsMin / 60;
                           const netWorkingHours = Math.max(0, grossShiftHours - deductibleStoppedHours);
 
-                          // Abatimento proporcional da meta devido a paradas
+                          // Abatimento proporcional da meta devido a paradas e 100% de Eco B Manutenção
                           const deductedStoppageKg = Math.round(eBaseGoal * (deductibleStopsMin / grossShiftMinutes));
                           const maintenanceDeductedKg = Math.round(eBaseGoal * (manutMin / grossShiftMinutes));
                           const processoDeductedKg = Math.round(eBaseGoal * (procMin / grossShiftMinutes));
                           const outrosDeductedKg = Math.round(eBaseGoal * (outMin / grossShiftMinutes));
-                          const effectiveGoalKg = Math.max(0, eBaseGoal - deductedStoppageKg);
+                          const deductedEcoBMKg = eremaFromNov ? Math.max(0, Number(formData.ecoBM) || 0) : 0;
+                          const totalAbatedKg = deductedStoppageKg + deductedEcoBMKg;
+                          const effectiveGoalKg = Math.max(0, eBaseGoal - totalAbatedKg);
 
                           // Atingimento sobre a meta ajustada
                           const isMet = (effectiveGoalKg === 0 && netVal >= 0) || (netVal >= effectiveGoalKg && netVal > 0);
@@ -2670,8 +2681,8 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                           const nominalAttainmentPct = eBaseGoal > 0 ? ((netVal / eBaseGoal) * 100).toFixed(0) : '0';
                           const hasBonusLinked = formData.hasBonusOccurrence && formData.bonusOccurrenceType === 'meta_maquina_nao_atingida';
 
-                          const formattedReason = deductibleStopsMin > 0
-                            ? `Meta da Erema não atingida: ${formatWeight(netVal)} produzido vs ${formatWeight(effectiveGoalKg)} de meta ajustada (${netAttainmentPct}% atingido, com ${deductibleStopsMin} min de paradas [Manut: ${manutMin} min, Proc: ${procMin} min, Outros: ${outMin} min] abatendo ${formatWeight(deductedStoppageKg)} da meta nominal de ${formatWeight(eBaseGoal)}).`
+                          const formattedReason = (deductibleStopsMin > 0 || deductedEcoBMKg > 0)
+                            ? `Meta da Erema não atingida: ${formatWeight(netVal)} produzido vs ${formatWeight(effectiveGoalKg)} de meta ajustada (${netAttainmentPct}% atingido, abatendo ${formatWeight(deductedStoppageKg)} de ${deductibleStopsMin} min de paradas [Manut: ${manutMin} min, Proc: ${procMin} min, Outros: ${outMin} min]${deductedEcoBMKg > 0 ? ` e ${formatWeight(deductedEcoBMKg)} de EcoBM` : ''} da meta nominal de ${formatWeight(eBaseGoal)}).`
                             : `Meta diária padrão da Erema não atingida: ${formatWeight(netVal)} produzido vs ${formatWeight(eBaseGoal)} de meta (${nominalAttainmentPct}% atingido em 12h sem paradas).`;
 
                           return (
@@ -2687,12 +2698,15 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                                     <span className="text-[8px] font-black text-slate-400 uppercase block">Meta Base (12h)</span>
                                     <span className="text-xs font-bold text-slate-700">{formatWeight(eBaseGoal)}</span>
                                   </div>
-                                  {deductibleStopsMin > 0 && (
+                                  {(deductibleStopsMin > 0 || deductedEcoBMKg > 0) && (
                                     <>
                                       <div className="h-6 w-px bg-emerald-100 hidden sm:block" />
                                       <div>
                                         <span className="text-[8px] font-black text-amber-600 uppercase block">Abatimento Isento</span>
-                                        <span className="text-xs font-bold text-amber-700">-{formatWeight(deductedStoppageKg)}</span>
+                                        <span className="text-xs font-bold text-amber-700">
+                                          -{formatWeight(totalAbatedKg)}
+                                          {deductedEcoBMKg > 0 && <span className="text-[9px] text-purple-700 ml-1">({formatWeight(deductedEcoBMKg)} EcoBM)</span>}
+                                        </span>
                                       </div>
                                       <div className="h-6 w-px bg-emerald-100 hidden sm:block" />
                                       <div>
@@ -3736,7 +3750,8 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                         const abatedEremaMin = isFromNov
                           ? (manutencaoMinCalculado + processoMinCalculado + outrosMinCalculado)
                           : (manutencaoMinCalculado + outrosMinCalculado);
-                        const adjustedEremaGoal = Math.max(0, eBase - Math.round(eBase * (abatedEremaMin / 720)));
+                        const abatedEcoBM = isFromNov ? Math.max(0, Number(formData.ecoBM) || 0) : 0;
+                        const adjustedEremaGoal = Math.max(0, eBase - Math.round(eBase * (abatedEremaMin / 720)) - abatedEcoBM);
                         return (
                         <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-[10px] text-amber-950 space-y-1.5">
                           <div className="flex items-center justify-between font-black uppercase text-amber-900 border-b border-amber-200 pb-1">

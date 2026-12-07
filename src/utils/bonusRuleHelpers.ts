@@ -3,7 +3,7 @@
  * 
  * Regras Estritas:
  * 1. Perdas de Matéria-Prima (Extrusão):
- *    - ECOBM (Eco B de Manutenção) é perda de manutenção e NÃO desconta da meta do operador.
+ *    - ECOBM (Eco B de Manutenção) é perda de manutenção: NÃO desconta do refugo do operador e abate 100% da Meta Líquida Mínima.
  *    - Apenas perdas de produção (Eco A > 8%, Eco BP marcado e Borra Total) contam para a tolerância de refugo.
  * 
  * 2. Paradas de Máquina (Extrusão Cast - a partir de 01/11/2026):
@@ -661,6 +661,7 @@ export interface EremaProductivityEvaluation {
   baseGoalKg: number;
   effectiveGoalKg: number;
   deductedStoppageKg: number;
+  deductedEcoBMKg: number;
   netWeightKg: number;
   manutMin: number;
   procMin: number;
@@ -674,7 +675,8 @@ export interface EremaProductivityEvaluation {
 
 /**
  * Avalia a meta e o abatimento integral de paradas da Erema (Reciclagem):
- * - A partir de 01/11/2026: TODAS as paradas (Manutenção + Processo + Outros) descontam 100% da jornada de 12h.
+ * - A partir de 01/11/2026: TODAS as paradas (Manutenção + Processo + Outros) descontam 100% da jornada de 12h
+ *   e 100% do ECOBM (Eco B de Manutenção) é abatido da meta líquida ajustada.
  * - A regra dos 30 min de limpeza NÃO se aplica à Erema.
  */
 export const evaluateEremaProductivityAndStops = (entry: {
@@ -682,6 +684,7 @@ export const evaluateEremaProductivityAndStops = (entry: {
   eremaDailyGoal?: number;
   kgPerHour?: number;
   netWeight?: number;
+  ecoBM?: number;
   manutencaoMin?: number;
   processoMin?: number;
   outrosMin?: number;
@@ -759,7 +762,8 @@ export const evaluateEremaProductivityAndStops = (entry: {
 
   const effectiveOperatingHours = Math.max(0, 12 - deductibleStopsMin / 60);
   const deductedStoppageKg = Math.round(baseGoalKg * (deductibleStopsMin / 720));
-  const effectiveGoalKg = Math.max(0, baseGoalKg - deductedStoppageKg);
+  const deductedEcoBMKg = isFromNov2026 ? Math.max(0, Number(entry.ecoBM) || 0) : 0;
+  const effectiveGoalKg = Math.max(0, baseGoalKg - deductedStoppageKg - deductedEcoBMKg);
 
   const netWeightKg = Number(entry.netWeight) || 0;
   const attainmentPercent = effectiveGoalKg > 0 ? (netWeightKg / effectiveGoalKg) * 100 : (netWeightKg > 0 ? 100 : 0);
@@ -769,6 +773,7 @@ export const evaluateEremaProductivityAndStops = (entry: {
     baseGoalKg,
     effectiveGoalKg,
     deductedStoppageKg,
+    deductedEcoBMKg,
     netWeightKg,
     manutMin,
     procMin,
@@ -1029,6 +1034,9 @@ export const evaluateEmployeeDailyGoalEntry = (entry: any): DailyGoalAuditItem =
     const deficit = Math.max(0, eremaEval.effectiveGoalKg - eremaEval.netWeightKg);
     const surplus = Math.max(0, eremaEval.netWeightKg - eremaEval.effectiveGoalKg);
     const eStops = eremaEval.deductibleStopsMin > 0 ? eremaEval.deductibleStopsMin : eremaEval.totalStopsMin;
+    const eremaSummaryParts: string[] = [];
+    if (eStops > 0) eremaSummaryParts.push(`Paradas: ${eStops}m (Abat.)`);
+    if (eremaEval.deductedEcoBMKg > 0) eremaSummaryParts.push(`EcoBM: -${formatAuditWeight(eremaEval.deductedEcoBMKg)} (Abat.)`);
 
     return {
       id: String(entry?.id || `${entryDate}_Erema`),
@@ -1049,8 +1057,8 @@ export const evaluateEmployeeDailyGoalEntry = (entry: any): DailyGoalAuditItem =
       hasCleaningOver30: false,
       isLossWithinTolerance: true,
       evaluatedLoss: evaluatedLosses,
-      lossLabel: formatAuditWeight(evaluatedLosses) + (ecoBM > 0 ? ` (+${formatAuditWeight(ecoBM)} EcoBM Isento)` : ''),
-      stopsSummary: eStops > 0 ? `Paradas: ${eStops}m (Abat.)` : '0 min',
+      lossLabel: formatAuditWeight(evaluatedLosses) + (ecoBM > 0 ? ` (+${formatAuditWeight(ecoBM)} EcoBM Abat.)` : ''),
+      stopsSummary: eremaSummaryParts.length > 0 ? eremaSummaryParts.join(' | ') : '0 min',
       effectiveHoursLabel: `${eremaEval.effectiveOperatingHours.toFixed(1)}h / 12h`,
       statusBadge: eremaEval.isGoalMet
         ? `META BATIDA ✅ (${eremaEval.attainmentPercent.toFixed(0)}%)`
@@ -1070,7 +1078,8 @@ export const evaluateEmployeeDailyGoalEntry = (entry: any): DailyGoalAuditItem =
   const tolPct = Number(entry?.lossTolerancePercent) > 0 ? Number(entry.lossTolerancePercent) : 8.0;
   const maxAllowedLoss = effectiveTheoretical * (tolPct / 100);
   const nominalNetGoal = Math.max(0, nominalTheoretical * (1 - tolPct / 100));
-  const targetNetKg = Math.max(0, effectiveTheoretical - maxAllowedLoss);
+  const deductedEcoBMKg = isFromNov2026 ? Math.max(0, ecoBM) : 0;
+  const targetNetKg = Math.max(0, effectiveTheoretical - maxAllowedLoss - deductedEcoBMKg);
   const net = Number(entry?.netWeight) || 0;
   const deficit = Math.max(0, targetNetKg - net);
   const surplus = Math.max(0, net - targetNetKg);
@@ -1090,6 +1099,9 @@ export const evaluateEmployeeDailyGoalEntry = (entry: any): DailyGoalAuditItem =
   }
   if (abatement.nonCleaningMinutes > 0) {
     stopsParts.push(`Paradas: ${abatement.nonCleaningMinutes}m (Abat.)`);
+  }
+  if (deductedEcoBMKg > 0) {
+    stopsParts.push(`EcoBM: -${formatAuditWeight(deductedEcoBMKg)} (Abat.)`);
   }
 
   let statusBadge = `META BATIDA ✅ (${netPct.toFixed(0)}%)`;
@@ -1122,7 +1134,7 @@ export const evaluateEmployeeDailyGoalEntry = (entry: any): DailyGoalAuditItem =
     evaluatedLoss: evaluatedLosses,
     lossLabel: formatAuditWeight(evaluatedLosses) +
       (rawEcoA > 0 && ecoAPct <= 8 ? ` (EcoA ${ecoAPct.toFixed(1)}% ≤ 8% Isento)` : '') +
-      (ecoBM > 0 ? ` (+${formatAuditWeight(ecoBM)} EcoBM Isento)` : ''),
+      (ecoBM > 0 ? ` (+${formatAuditWeight(ecoBM)} EcoBM Abat.)` : ''),
     stopsSummary: stopsParts.length > 0 ? stopsParts.join(' | ') : (totalAbatedMins > 0 ? `${totalAbatedMins}m` : '0 min'),
     effectiveHoursLabel: `${effectiveOperatingHours.toFixed(1)}h / 12h`,
     statusBadge,
