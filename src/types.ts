@@ -507,6 +507,12 @@ export interface RibbonCuttingEntry {
   processoMotivo?: string;
   outrosMin?: number;
   outrosMotivo?: string;
+  generalObservation?: string;
+  generalObservationDe?: string;
+  generalObservationAte?: string;
+  generalObservationMinutes?: number;
+  generalObservationDiscountEnabled?: boolean;
+  generalObservationDeductedMinutes?: number;
   targetDailyM2?: number; // Meta diária em m² definida para a máquina/produção
   isProportionalGoal?: boolean;
   proportionalBreakdown?: Array<{

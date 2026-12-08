@@ -504,14 +504,29 @@ export interface RecalculatedRibbonTargetResult {
   totalStopsMin: number;
   deductibleStopsMin: number;
   includedInGoalStopsMin: number;
+  generalObservationMinutes: number;
+  generalObservationDeductedMin: number;
   wasRecalculated: boolean;
 }
+
+const calcObsTimeDiffMinutes = (de?: string, ate?: string): number => {
+  if (!de || !ate) return 0;
+  const [hs, ms] = de.split(':').map(Number);
+  const [he, me] = ate.split(':').map(Number);
+  if ([hs, ms, he, me].some(n => Number.isNaN(n))) return 0;
+  let start = hs * 60 + ms;
+  let end = he * 60 + me;
+  if (end < start) end += 24 * 60;
+  return Math.max(0, end - start);
+};
 
 /**
  * Recalcula automaticamente a meta justa do setor de Corte de Fita para apontamentos a partir de 01/11/2026:
  * - Paradas de TROCA DE JUMBO e INTERVALO / DESCANSO / REFEIÇÃO já estão incluídas na meta padrão (8,8h)
  *   e portanto NÃO abatem a meta (contabilizam como máquina rodando).
  * - Todas as demais paradas (Manutenção, Processo e Outros) descontam 100% do tempo produtivo de 8,8h.
+ * - Observações Gerais (ex: operador trabalhando sozinho/sem auxiliar): quando a opção de desconto estiver marcada,
+ *   desconta exatamente a metade (50%) do tempo informado da meta produtiva.
  */
 export const recalculateNov2026RibbonTargets = (entry: {
   date?: string;
@@ -529,6 +544,12 @@ export const recalculateNov2026RibbonTargets = (entry: {
   outrosMotivo?: string;
   stoppedMinutes?: number;
   stoppedReason?: string;
+  generalObservation?: string;
+  generalObservationDe?: string;
+  generalObservationAte?: string;
+  generalObservationMinutes?: number;
+  generalObservationDiscountEnabled?: boolean;
+  generalObservationDeductedMinutes?: number;
   jumboItems?: any[];
   isProportionalGoal?: boolean;
   isNoWorkDay?: boolean;
@@ -619,6 +640,20 @@ export const recalculateNov2026RibbonTargets = (entry: {
     }
   }
 
+  const rawObsMinutesFromTimes = calcObsTimeDiffMinutes(entry.generalObservationDe, entry.generalObservationAte);
+  const rawObsMinutes = Math.max(
+    0,
+    Number(entry.generalObservationMinutes) > 0
+      ? Number(entry.generalObservationMinutes)
+      : rawObsMinutesFromTimes
+  );
+  const generalObservationDeductedMin = entry.generalObservationDiscountEnabled
+    ? (rawObsMinutes > 0
+        ? Number((rawObsMinutes / 2).toFixed(1))
+        : Math.max(0, Number(entry.generalObservationDeductedMinutes) || 0))
+    : 0;
+  const effectiveStoppedMinForGoal = deductibleStopsMin + generalObservationDeductedMin;
+
   if (!isFromNov2026 || entry.isNoWorkDay || entry.isMaintenanceEntry) {
     const netH = Number(entry.netWorkingHours) || Math.max(0, Number((8.8 - totalStopsMin / 60).toFixed(2)));
     const avail = Number(entry.availabilityFactor) || (8.8 > 0 ? Math.min(1, Math.max(0, netH / 8.8)) : 1);
@@ -632,6 +667,8 @@ export const recalculateNov2026RibbonTargets = (entry: {
       totalStopsMin,
       deductibleStopsMin: totalStopsMin,
       includedInGoalStopsMin: 0,
+      generalObservationMinutes: rawObsMinutes,
+      generalObservationDeductedMin: 0,
       wasRecalculated: false,
     };
   }
@@ -640,7 +677,7 @@ export const recalculateNov2026RibbonTargets = (entry: {
     const prop = calculateProportionalRibbonGoals({
       machine: entry.machine,
       items: entry.jumboItems,
-      stoppedMinutes: deductibleStopsMin,
+      stoppedMinutes: effectiveStoppedMinForGoal,
       fallbackTargetM2: nominalBase,
       defaultShiftHours: 8.8,
     });
@@ -653,12 +690,14 @@ export const recalculateNov2026RibbonTargets = (entry: {
       totalStopsMin,
       deductibleStopsMin,
       includedInGoalStopsMin,
+      generalObservationMinutes: rawObsMinutes,
+      generalObservationDeductedMin,
       wasRecalculated: true,
     };
   }
 
   const grossShiftHours = 8.8;
-  const stoppedHours = Number((deductibleStopsMin / 60).toFixed(2));
+  const stoppedHours = Number((effectiveStoppedMinForGoal / 60).toFixed(2));
   const netWorkingHours = Math.max(0, Number((grossShiftHours - stoppedHours).toFixed(2)));
   const availabilityFactor = grossShiftHours > 0 ? Math.min(1, Math.max(0, netWorkingHours / grossShiftHours)) : 1;
   const adjustedTarget = Math.round(nominalBase * availabilityFactor);
@@ -673,6 +712,8 @@ export const recalculateNov2026RibbonTargets = (entry: {
     totalStopsMin,
     deductibleStopsMin,
     includedInGoalStopsMin,
+    generalObservationMinutes: rawObsMinutes,
+    generalObservationDeductedMin,
     wasRecalculated: true,
   };
 };
@@ -828,6 +869,8 @@ export interface TapeProductivityEvaluation {
   totalStopsMin: number;
   deductibleStopsMin: number;
   includedInGoalStopsMin: number;
+  generalObservationMinutes: number;
+  generalObservationDeductedMin: number;
   netWorkingHours: number;
   producedM2: number;
   lossTipo1M2: number;
@@ -862,6 +905,12 @@ export const evaluateTapeProductivityAndLosses = (entry: {
   outrosMotivo?: string;
   stoppedMinutes?: number;
   stoppedReason?: string;
+  generalObservation?: string;
+  generalObservationDe?: string;
+  generalObservationAte?: string;
+  generalObservationMinutes?: number;
+  generalObservationDiscountEnabled?: boolean;
+  generalObservationDeductedMinutes?: number;
   jumboItems?: any[];
   isProportionalGoal?: boolean;
   isNoWorkDay?: boolean;
@@ -928,6 +977,8 @@ export const evaluateTapeProductivityAndLosses = (entry: {
     totalStopsMin: recalc.totalStopsMin,
     deductibleStopsMin: recalc.deductibleStopsMin,
     includedInGoalStopsMin: recalc.includedInGoalStopsMin,
+    generalObservationMinutes: recalc.generalObservationMinutes,
+    generalObservationDeductedMin: recalc.generalObservationDeductedMin,
     netWorkingHours: recalc.netWorkingHours,
     producedM2: produced,
     lossTipo1M2: lossTipo1,
@@ -1008,14 +1059,18 @@ export const evaluateEmployeeDailyGoalEntry = (entry: any): DailyGoalAuditItem =
     const tapeEval = evaluateTapeProductivityAndLosses(entry);
     const deficit = Math.max(0, tapeEval.targetDailyM2 - tapeEval.producedM2);
     const surplus = Math.max(0, tapeEval.producedM2 - tapeEval.targetDailyM2);
-    const stopsSummary =
+    const baseStopsSummary =
       tapeEval.deductibleStopsMin > 0 && tapeEval.includedInGoalStopsMin > 0
         ? `Paradas: ${tapeEval.deductibleStopsMin}m (Abat.) | ${tapeEval.includedInGoalStopsMin}m (Jumbo/Interv. s/ abat.)`
         : tapeEval.deductibleStopsMin > 0
           ? `Paradas: ${tapeEval.deductibleStopsMin}m (Abat.)`
           : tapeEval.includedInGoalStopsMin > 0
             ? `0m abat. (${tapeEval.includedInGoalStopsMin}m Jumbo/Interv. rodando)`
-            : '0 min';
+            : '';
+    const obsDiscountPart = tapeEval.generalObservationDeductedMin > 0
+      ? `Obs. Gerais: -${tapeEval.generalObservationDeductedMin}m (50% de ${tapeEval.generalObservationMinutes}m)`
+      : '';
+    const stopsSummary = [baseStopsSummary, obsDiscountPart].filter(Boolean).join(' | ') || '0 min';
 
     return {
       id: String(entry?.id || `${entryDate}_${entry?.machine || 'Fita'}`),

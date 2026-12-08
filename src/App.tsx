@@ -1419,6 +1419,11 @@ export const App: React.FC = () => {
   const [ribbonManutencaoStops, setRibbonManutencaoStops] = useState<StopItem[]>([]);
   const [ribbonProcessoStops, setRibbonProcessoStops] = useState<StopItem[]>([]);
   const [ribbonOutrosStops, setRibbonOutrosStops] = useState<StopItem[]>([]);
+  const [ribbonGeneralObservation, setRibbonGeneralObservation] = useState('');
+  const [ribbonGeneralObsDe, setRibbonGeneralObsDe] = useState('');
+  const [ribbonGeneralObsAte, setRibbonGeneralObsAte] = useState('');
+  const [ribbonGeneralObsMinutes, setRibbonGeneralObsMinutes] = useState('');
+  const [ribbonGeneralObsDiscountEnabled, setRibbonGeneralObsDiscountEnabled] = useState(false);
   
   const [ribbonJumboItems, setRibbonJumboItems] = useState<Array<{
     id: string;
@@ -1491,15 +1496,34 @@ export const App: React.FC = () => {
 
   const totalRibbonStopsMinutes = totalRibbonAllStopsMinutes;
 
+  const resolvedRibbonGeneralObsMinutes = useMemo(() => {
+    if (ribbonGeneralObsDe && ribbonGeneralObsAte) {
+      const [hs, ms] = ribbonGeneralObsDe.split(':').map(Number);
+      const [he, me] = ribbonGeneralObsAte.split(':').map(Number);
+      if (![hs, ms, he, me].some(n => Number.isNaN(n))) {
+        let start = hs * 60 + ms;
+        let end = he * 60 + me;
+        if (end < start) end += 24 * 60;
+        return Math.max(0, end - start);
+      }
+    }
+    return Math.max(0, parseInt(ribbonGeneralObsMinutes, 10) || 0);
+  }, [ribbonGeneralObsDe, ribbonGeneralObsAte, ribbonGeneralObsMinutes]);
+
+  const ribbonGeneralObsDeductedMinutes = useMemo(() => {
+    if (!ribbonGeneralObsDiscountEnabled || resolvedRibbonGeneralObsMinutes <= 0) return 0;
+    return Number((resolvedRibbonGeneralObsMinutes / 2).toFixed(1));
+  }, [ribbonGeneralObsDiscountEnabled, resolvedRibbonGeneralObsMinutes]);
+
   const proportionalGoalsResult = useMemo(() => {
     return calculateProportionalRibbonGoals({
       machine: ribbonMachine,
       items: ribbonJumboItems,
-      stoppedMinutes: totalRibbonDeductibleStopsMinutes,
+      stoppedMinutes: totalRibbonDeductibleStopsMinutes + ribbonGeneralObsDeductedMinutes,
       fallbackTargetM2: parseFloat(ribbonTargetDailyM2) || 50000,
       defaultShiftHours: 8.8
     });
-  }, [ribbonMachine, ribbonJumboItems, ribbonTargetDailyM2, totalRibbonDeductibleStopsMinutes]);
+  }, [ribbonMachine, ribbonJumboItems, ribbonTargetDailyM2, totalRibbonDeductibleStopsMinutes, ribbonGeneralObsDeductedMinutes]);
   
   const [editingRibbonId, setEditingRibbonId] = useState<string | null>(null);
   const [showRibbonForm, setShowRibbonForm] = useState(false);
@@ -4913,6 +4937,11 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
           ribbonManutencaoStops,
           ribbonProcessoStops,
           ribbonOutrosStops,
+          ribbonGeneralObservation,
+          ribbonGeneralObsDe,
+          ribbonGeneralObsAte,
+          ribbonGeneralObsMinutes,
+          ribbonGeneralObsDiscountEnabled,
           ribbonJumboItems,
           ribbonHasBonusOccurrence,
           ribbonBonusOccurrenceType,
@@ -4978,6 +5007,11 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     ribbonManutencaoStops,
     ribbonProcessoStops,
     ribbonOutrosStops,
+    ribbonGeneralObservation,
+    ribbonGeneralObsDe,
+    ribbonGeneralObsAte,
+    ribbonGeneralObsMinutes,
+    ribbonGeneralObsDiscountEnabled,
     ribbonJumboItems,
     ribbonHasBonusOccurrence,
     ribbonBonusOccurrenceType,
@@ -5553,6 +5587,11 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
           if (Array.isArray(rd.ribbonManutencaoStops)) setRibbonManutencaoStops(rd.ribbonManutencaoStops);
           if (Array.isArray(rd.ribbonProcessoStops)) setRibbonProcessoStops(rd.ribbonProcessoStops);
           if (Array.isArray(rd.ribbonOutrosStops)) setRibbonOutrosStops(rd.ribbonOutrosStops);
+          if (rd.ribbonGeneralObservation !== undefined) setRibbonGeneralObservation(rd.ribbonGeneralObservation);
+          if (rd.ribbonGeneralObsDe !== undefined) setRibbonGeneralObsDe(rd.ribbonGeneralObsDe);
+          if (rd.ribbonGeneralObsAte !== undefined) setRibbonGeneralObsAte(rd.ribbonGeneralObsAte);
+          if (rd.ribbonGeneralObsMinutes !== undefined) setRibbonGeneralObsMinutes(rd.ribbonGeneralObsMinutes);
+          if (rd.ribbonGeneralObsDiscountEnabled !== undefined) setRibbonGeneralObsDiscountEnabled(Boolean(rd.ribbonGeneralObsDiscountEnabled));
           if (Array.isArray(rd.ribbonJumboItems)) setRibbonJumboItems(rd.ribbonJumboItems);
           if (rd.ribbonHasBonusOccurrence !== undefined) setRibbonHasBonusOccurrence(rd.ribbonHasBonusOccurrence);
           if (rd.ribbonBonusOccurrenceType !== undefined) setRibbonBonusOccurrenceType(rd.ribbonBonusOccurrenceType);
@@ -7894,6 +7933,11 @@ Atenciosamente,
     setRibbonManutencaoStops([]);
     setRibbonProcessoStops([]);
     setRibbonOutrosStops([]);
+    setRibbonGeneralObservation('');
+    setRibbonGeneralObsDe('');
+    setRibbonGeneralObsAte('');
+    setRibbonGeneralObsMinutes('');
+    setRibbonGeneralObsDiscountEnabled(false);
     setRibbonJumboItems([]);
     setRibbonHasBonusOccurrence(false);
     setRibbonBonusOccurrenceType('meta_maquina_nao_atingida');
@@ -8104,6 +8148,12 @@ Atenciosamente,
         processoMotivo: ribbonProcessoStops.length > 0 ? JSON.stringify(ribbonProcessoStops) : '',
         outrosMin: outrosMinCalculado,
         outrosMotivo: ribbonOutrosStops.length > 0 ? JSON.stringify(ribbonOutrosStops) : '',
+        generalObservation: ribbonGeneralObservation.trim() || undefined,
+        generalObservationDe: ribbonGeneralObsDe || undefined,
+        generalObservationAte: ribbonGeneralObsAte || undefined,
+        generalObservationMinutes: resolvedRibbonGeneralObsMinutes > 0 ? resolvedRibbonGeneralObsMinutes : undefined,
+        generalObservationDiscountEnabled: ribbonGeneralObsDiscountEnabled && resolvedRibbonGeneralObsMinutes > 0 ? true : false,
+        generalObservationDeductedMinutes: ribbonGeneralObsDeductedMinutes > 0 ? ribbonGeneralObsDeductedMinutes : undefined,
         targetDailyM2: finalTargetDailyM2,
         nominalBaseTargetM2: hasExplicitRibbonTarget ? proportionalGoalsResult.nominalBaseTargetM2 : undefined,
         deductedStoppageTargetM2: hasExplicitRibbonTarget ? proportionalGoalsResult.deductedStoppageTargetM2 : undefined,
@@ -8411,6 +8461,11 @@ Atenciosamente,
     setRibbonManutencaoStops(parseMotivo(entry.manutencaoMotivo, entry.manutencaoMin || 0));
     setRibbonProcessoStops(parseMotivo(entry.processoMotivo, entry.processoMin || 0));
     setRibbonOutrosStops(parseMotivo(entry.outrosMotivo, entry.outrosMin || 0));
+    setRibbonGeneralObservation(entry.generalObservation || '');
+    setRibbonGeneralObsDe(entry.generalObservationDe || '');
+    setRibbonGeneralObsAte(entry.generalObservationAte || '');
+    setRibbonGeneralObsMinutes(entry.generalObservationMinutes ? String(entry.generalObservationMinutes) : '');
+    setRibbonGeneralObsDiscountEnabled(Boolean(entry.generalObservationDiscountEnabled));
     setRibbonJumboItems(entry.jumboItems || []);
     setSelectedRibbonPresetId('');
     setRibbonHasBonusOccurrence(Boolean(entry.hasBonusOccurrence || entry.bonusOccurrence?.enabled));
@@ -8454,6 +8509,9 @@ Atenciosamente,
         'Tempo Parado (min)': stops,
         'Tempo Parado (h)': parseFloat((stops / 60).toFixed(2)),
         'Motivos Parada': e.isNoWorkDay ? (e.noWorkReason || e.stoppedReason || 'Máquina Parada') : (e.stoppedReason || 'Nenhum'),
+        'Observações Gerais': e.generalObservation || '',
+        'Tempo Obs. Gerais (min)': e.generalObservationMinutes || 0,
+        'Desconto 50% Obs. Gerais (min)': recalc.generalObservationDeductedMin || 0,
         'Lixo peso (Kg)': e.wasteWeight,
         'Lixo Perdido (m² Perda)': lostM2Value > 0 ? parseFloat(lostM2Value.toFixed(1)) : 0,
         'Jumbos Metros Quadrados': e.jumboM2,
@@ -22119,8 +22177,13 @@ Atenciosamente,
                               <div className="flex items-center gap-2 font-black text-amber-950">
                                 <Clock className="w-4 h-4 text-amber-600 shrink-0" />
                                 <div>
-                                  <span>Abatimento de Paradas: <strong>{proportionalGoalsResult.stoppedMinutes} min ({proportionalGoalsResult.stoppedHours}h)</strong></span>
+                                  <span>Abatimento na Meta: <strong>{proportionalGoalsResult.stoppedMinutes} min ({proportionalGoalsResult.stoppedHours}h)</strong></span>
                                   <span className="text-amber-800 font-semibold ml-1">• Tempo Útil de Máquina: <strong>{proportionalGoalsResult.netWorkingHours}h</strong> de {proportionalGoalsResult.grossShiftHours}h</span>
+                                  {ribbonGeneralObsDeductedMinutes > 0 && (
+                                    <span className="block text-[9px] text-emerald-800 font-bold mt-0.5">
+                                      • Inclui -{ribbonGeneralObsDeductedMinutes} min de Observações Gerais (50% de {resolvedRibbonGeneralObsMinutes} min)
+                                    </span>
+                                  )}
                                   {totalRibbonIncludedInGoalStopsMinutes > 0 && (
                                     <span className="block text-[9px] text-indigo-800 font-bold mt-0.5">
                                       • {totalRibbonIncludedInGoalStopsMinutes} min de Troca de Jumbo / Intervalo já inclusos na meta (contabilizados como máquina rodando, sem abater a meta)
@@ -22822,23 +22885,30 @@ Atenciosamente,
                         </div>
                       </div>
 
-                      {/* Banner dinâmico com o impacto real do tempo de parada na produtividade e meta */}
-                      {totalRibbonStopsMinutes > 0 && (
+                      {/* Banner dinâmico com o impacto real do tempo de parada + observações gerais na produtividade e meta */}
+                      {(totalRibbonStopsMinutes > 0 || ribbonGeneralObsDeductedMinutes > 0) && (
                         <div className="bg-gradient-to-r from-amber-50 via-orange-50 to-amber-50 border border-amber-300 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 text-xs shadow-2xs animate-in fade-in duration-150">
                           <div className="flex items-center gap-3">
                             <div className="w-10 h-10 rounded-xl bg-amber-500 text-white flex items-center justify-center font-black text-lg shrink-0 shadow-xs">
                               ⏱️
                             </div>
                             <div>
-                              <div className="font-black text-amber-950 uppercase tracking-tight flex items-center gap-2">
+                              <div className="font-black text-amber-950 uppercase tracking-tight flex flex-wrap items-center gap-2">
                                 <span>Abatimento Ativo no Horário Geral & Meta da Fita</span>
-                                <span className="px-2 py-0.5 rounded-full bg-amber-200 text-amber-900 font-black text-[9px] uppercase">
-                                  {totalRibbonStopsMinutes} min ({proportionalGoalsResult.stoppedHours}h) parados
-                                </span>
+                                {totalRibbonStopsMinutes > 0 && (
+                                  <span className="px-2 py-0.5 rounded-full bg-amber-200 text-amber-900 font-black text-[9px] uppercase">
+                                    {totalRibbonStopsMinutes} min parados
+                                  </span>
+                                )}
+                                {ribbonGeneralObsDeductedMinutes > 0 && (
+                                  <span className="px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-900 border border-indigo-200 font-black text-[9px] uppercase">
+                                    +{ribbonGeneralObsDeductedMinutes} min (50% Obs. Gerais)
+                                  </span>
+                                )}
                               </div>
                               <div className="text-[11px] text-amber-900 font-semibold mt-0.5">
                                 Jornada Bruta: <strong>8,8h (528 min)</strong> ➔ 
-                                Jornada Útil Real: <strong>{proportionalGoalsResult.netWorkingHours}h</strong> rodando máquina
+                                Jornada Útil Real: <strong>{proportionalGoalsResult.netWorkingHours}h</strong> na meta ajustada
                               </div>
                             </div>
                           </div>
@@ -23102,6 +23172,138 @@ Atenciosamente,
                           </div>
                         </div>
 
+                        {/* Card de Observações Gerais (com opção de desconto de 50% do tempo na meta) */}
+                        <div className={`p-4 sm:p-5 rounded-2xl space-y-4 shadow-sm border transition-all ${
+                          ribbonGeneralObsDiscountEnabled && resolvedRibbonGeneralObsMinutes > 0
+                            ? 'bg-indigo-50/60 border-indigo-300'
+                            : 'bg-white border-slate-200/80'
+                        }`}>
+                          <div className="flex flex-wrap justify-between items-center gap-3 border-b border-slate-100 pb-3">
+                            <div>
+                              <div className="flex items-center gap-2 text-indigo-700 font-black text-xs sm:text-sm uppercase tracking-wider">
+                                <Clock size={16} /> Observações Gerais (Redução de Ritmo / Operador Sozinho)
+                              </div>
+                              <p className="text-[10px] text-slate-500 font-semibold mt-0.5">
+                                Registre ocorrências sem parada total de máquina (ex: operador rodando sozinho sem auxiliar). Quando marcado abaixo, desconta metade (50%) desse tempo na meta.
+                              </p>
+                            </div>
+
+                            <label className={`inline-flex items-center gap-2 cursor-pointer px-3 py-2 rounded-xl border text-xs font-black uppercase transition-all shadow-2xs ${
+                              ribbonGeneralObsDiscountEnabled
+                                ? 'bg-indigo-600 text-white border-indigo-700'
+                                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                            }`}>
+                              <input
+                                type="checkbox"
+                                checked={ribbonGeneralObsDiscountEnabled}
+                                onChange={(e) => setRibbonGeneralObsDiscountEnabled(e.target.checked)}
+                                className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 h-4 w-4 cursor-pointer"
+                              />
+                              <span>Descontar 50% na Meta</span>
+                            </label>
+                          </div>
+
+                          <div className="p-4 bg-slate-50/90 border border-slate-200/80 rounded-2xl space-y-3.5">
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="text-xs font-black text-slate-500 uppercase">Horário:</span>
+                                <input
+                                  type="time"
+                                  value={ribbonGeneralObsDe}
+                                  onChange={(e) => {
+                                    const nextDe = e.target.value;
+                                    setRibbonGeneralObsDe(nextDe);
+                                    if (nextDe && ribbonGeneralObsAte) {
+                                      const diff = getDiffMinutes(nextDe, ribbonGeneralObsAte);
+                                      setRibbonGeneralObsMinutes(diff > 0 ? String(diff) : '');
+                                    }
+                                  }}
+                                  className="bg-white border border-slate-200 rounded-xl px-3 py-2 text-sm sm:text-base font-bold text-slate-800 text-center focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 shadow-2xs"
+                                />
+                                <span className="text-xs font-black text-slate-400">às</span>
+                                <input
+                                  type="time"
+                                  value={ribbonGeneralObsAte}
+                                  onChange={(e) => {
+                                    const nextAte = e.target.value;
+                                    setRibbonGeneralObsAte(nextAte);
+                                    if (ribbonGeneralObsDe && nextAte) {
+                                      const diff = getDiffMinutes(ribbonGeneralObsDe, nextAte);
+                                      setRibbonGeneralObsMinutes(diff > 0 ? String(diff) : '');
+                                    }
+                                  }}
+                                  className="bg-white border border-slate-200 rounded-xl px-3 py-2 text-sm sm:text-base font-bold text-slate-800 text-center focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 shadow-2xs"
+                                />
+                                {(ribbonGeneralObsDe || ribbonGeneralObsAte) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setRibbonGeneralObsDe('');
+                                      setRibbonGeneralObsAte('');
+                                    }}
+                                    className="text-[10px] font-bold text-slate-500 hover:text-slate-700 underline ml-1 cursor-pointer"
+                                  >
+                                    Limpar horário
+                                  </button>
+                                )}
+                              </div>
+
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="text-xs font-black text-slate-500 uppercase">Ou Minutos:</span>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  placeholder="Ex: 120"
+                                  value={ribbonGeneralObsDe && ribbonGeneralObsAte ? String(resolvedRibbonGeneralObsMinutes || '') : ribbonGeneralObsMinutes}
+                                  onChange={(e) => {
+                                    setRibbonGeneralObsDe('');
+                                    setRibbonGeneralObsAte('');
+                                    setRibbonGeneralObsMinutes(e.target.value);
+                                  }}
+                                  className="w-24 bg-white border border-slate-200 rounded-xl px-3 py-2 text-sm font-bold text-slate-800 text-center focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 shadow-2xs"
+                                />
+                                <span className="text-xs font-black text-slate-700 bg-slate-200/80 px-2.5 py-1.5 rounded-lg">
+                                  Total: {resolvedRibbonGeneralObsMinutes} min
+                                </span>
+                                {ribbonGeneralObsDiscountEnabled && resolvedRibbonGeneralObsMinutes > 0 && (
+                                  <span className="text-xs font-black text-indigo-800 bg-indigo-100 border border-indigo-200 px-2.5 py-1.5 rounded-lg">
+                                    Desconto 50%: -{ribbonGeneralObsDeductedMinutes} min
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="space-y-1.5 pt-1">
+                              <ReasonInputWithSave
+                                label="Observações Gerais"
+                                value={ribbonGeneralObservation}
+                                onChange={setRibbonGeneralObservation}
+                                category="fita_observacoes_gerais"
+                                placeholder="Ex: Operador trabalhou sozinho das 12:00 às 14:00 porque o auxiliar foi ajudar em outra máquina..."
+                                multiline={true}
+                                inputClassName="!py-3 !text-sm sm:!text-base font-semibold rounded-xl"
+                                loggedUserName={loggedUser?.name || 'Sistema'}
+                                aiContext="Corte de Fita - Observações Gerais (Operador sozinho / Redução parcial de ritmo)"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap justify-between items-center pt-2 border-t border-slate-100 px-1 text-xs font-black uppercase gap-2">
+                            <span className="text-slate-500">
+                              Tempo nas Observações Gerais: <strong className="text-slate-800">{resolvedRibbonGeneralObsMinutes} min</strong>
+                            </span>
+                            {ribbonGeneralObsDiscountEnabled ? (
+                              <span className="text-indigo-700 font-extrabold">
+                                ✓ Metade descontada da meta: -{ribbonGeneralObsDeductedMinutes} min
+                              </span>
+                            ) : (
+                              <span className="text-slate-400 font-bold">
+                                Sem desconto na meta (caixinha desmarcada)
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
                         <div className="pt-3 border-t border-slate-200 flex flex-wrap justify-between items-center px-1 gap-2">
                           <div className="space-y-0.5">
                             <span className="text-xs sm:text-sm font-black text-slate-700 uppercase tracking-wider block">
@@ -23109,13 +23311,20 @@ Atenciosamente,
                             </span>
                             <span className="text-[10px] text-slate-500 font-semibold">
                               Manutenção: {calcTotalMinutes(ribbonManutencaoStops)} min • Processo: {calcTotalMinutes(ribbonProcessoStops)} min • Outros: {calcTotalMinutes(ribbonOutrosStops)} min
+                              {ribbonGeneralObsDeductedMinutes > 0 && ` • Obs. Gerais (50%): +${ribbonGeneralObsDeductedMinutes} min na meta`}
                             </span>
                           </div>
                           <div className="text-right">
                             <span className="text-base sm:text-lg font-black text-slate-900 font-mono block">
-                              {totalRibbonStopsMinutes} min ({proportionalGoalsResult.stoppedHours}h)
+                              {totalRibbonStopsMinutes} min
+                              {ribbonGeneralObsDeductedMinutes > 0 && (
+                                <span className="text-xs sm:text-sm text-indigo-700 ml-1.5">
+                                  (+{ribbonGeneralObsDeductedMinutes} min Obs. = {proportionalGoalsResult.stoppedHours}h na meta)
+                                </span>
+                              )}
+                              {ribbonGeneralObsDeductedMinutes <= 0 && ` (${proportionalGoalsResult.stoppedHours}h)`}
                             </span>
-                            {totalRibbonStopsMinutes > 0 && (
+                            {(totalRibbonStopsMinutes > 0 || ribbonGeneralObsDeductedMinutes > 0) && (
                               <span className="text-[10px] text-emerald-700 font-extrabold uppercase">
                                 ✓ Abatido da meta de produtividade
                               </span>
@@ -25541,6 +25750,16 @@ Atenciosamente,
                                     {stopDesc && stopDesc !== 'Nenhum' && (
                                       <span className="text-[9px] text-slate-500 font-medium max-w-[150px] truncate mt-0.5" title={stopDesc}>
                                         {stopDesc}
+                                      </span>
+                                    )}
+                                    {(entry.generalObservation || (entry.generalObservationDiscountEnabled && (entry.generalObservationDeductedMinutes || entry.generalObservationMinutes))) && (
+                                      <span
+                                        className="text-[9px] text-indigo-700 font-bold max-w-[170px] truncate mt-0.5"
+                                        title={`${entry.generalObservation || 'Observação Geral'}${entry.generalObservationDiscountEnabled && entry.generalObservationDeductedMinutes ? ` (-${entry.generalObservationDeductedMinutes} min na meta)` : ''}`}
+                                      >
+                                        {entry.generalObservationDiscountEnabled && entry.generalObservationDeductedMinutes
+                                          ? `Obs: -${entry.generalObservationDeductedMinutes}m (50%)`
+                                          : `Obs: ${entry.generalObservation}`}
                                       </span>
                                     )}
                                   </div>
