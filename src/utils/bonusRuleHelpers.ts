@@ -509,15 +509,18 @@ export interface RecalculatedRibbonTargetResult {
   wasRecalculated: boolean;
 }
 
-const calcObsTimeDiffMinutes = (de?: string, ate?: string): number => {
+export const calcGeneralObsTimeDiffMinutes = (de?: string, ate?: string): number => {
   if (!de || !ate) return 0;
   const [hs, ms] = de.split(':').map(Number);
   const [he, me] = ate.split(':').map(Number);
   if ([hs, ms, he, me].some(n => Number.isNaN(n))) return 0;
-  let start = hs * 60 + ms;
-  let end = he * 60 + me;
-  if (end < start) end += 24 * 60;
-  return Math.max(0, end - start);
+  const start = hs * 60 + ms;
+  const end = he * 60 + me;
+  if (end >= start) return end - start;
+  if (start >= 18 * 60 && end <= 7 * 60) {
+    return (end + 24 * 60) - start;
+  }
+  return start - end;
 };
 
 /**
@@ -640,12 +643,12 @@ export const recalculateNov2026RibbonTargets = (entry: {
     }
   }
 
-  const rawObsMinutesFromTimes = calcObsTimeDiffMinutes(entry.generalObservationDe, entry.generalObservationAte);
+  const rawObsMinutesFromTimes = calcGeneralObsTimeDiffMinutes(entry.generalObservationDe, entry.generalObservationAte);
   const rawObsMinutes = Math.max(
     0,
-    Number(entry.generalObservationMinutes) > 0
-      ? Number(entry.generalObservationMinutes)
-      : rawObsMinutesFromTimes
+    rawObsMinutesFromTimes > 0
+      ? rawObsMinutesFromTimes
+      : (Number(entry.generalObservationMinutes) || 0)
   );
   const generalObservationDeductedMin = entry.generalObservationDiscountEnabled
     ? (rawObsMinutes > 0

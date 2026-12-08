@@ -108,7 +108,7 @@ import {
 import { generateRibbonMonthlyReportPDF, generateIntegratedMonthlyReportPDF } from './utils/monthlyReportsPdf';
 import { generateWeeklyCompleteReportPDF } from './utils/weeklyCompleteReportPdf';
 import { generateWeeklyExecutiveBoardReportPDF } from './utils/weeklyExecutiveBoardReportPdf';
-import { recalculateNov2026RibbonTargets, calculateRibbonStopBreakdownFromArrays } from './utils/bonusRuleHelpers';
+import { recalculateNov2026RibbonTargets, calculateRibbonStopBreakdownFromArrays, calcGeneralObsTimeDiffMinutes } from './utils/bonusRuleHelpers';
 import { 
   getScreensaverSettings, 
   saveScreensaverSettings, 
@@ -1498,14 +1498,7 @@ export const App: React.FC = () => {
 
   const resolvedRibbonGeneralObsMinutes = useMemo(() => {
     if (ribbonGeneralObsDe && ribbonGeneralObsAte) {
-      const [hs, ms] = ribbonGeneralObsDe.split(':').map(Number);
-      const [he, me] = ribbonGeneralObsAte.split(':').map(Number);
-      if (![hs, ms, he, me].some(n => Number.isNaN(n))) {
-        let start = hs * 60 + ms;
-        let end = he * 60 + me;
-        if (end < start) end += 24 * 60;
-        return Math.max(0, end - start);
-      }
+      return calcGeneralObsTimeDiffMinutes(ribbonGeneralObsDe, ribbonGeneralObsAte);
     }
     return Math.max(0, parseInt(ribbonGeneralObsMinutes, 10) || 0);
   }, [ribbonGeneralObsDe, ribbonGeneralObsAte, ribbonGeneralObsMinutes]);
@@ -23214,7 +23207,7 @@ Atenciosamente,
                                     const nextDe = e.target.value;
                                     setRibbonGeneralObsDe(nextDe);
                                     if (nextDe && ribbonGeneralObsAte) {
-                                      const diff = getDiffMinutes(nextDe, ribbonGeneralObsAte);
+                                      const diff = calcGeneralObsTimeDiffMinutes(nextDe, ribbonGeneralObsAte);
                                       setRibbonGeneralObsMinutes(diff > 0 ? String(diff) : '');
                                     }
                                   }}
@@ -23228,7 +23221,7 @@ Atenciosamente,
                                     const nextAte = e.target.value;
                                     setRibbonGeneralObsAte(nextAte);
                                     if (ribbonGeneralObsDe && nextAte) {
-                                      const diff = getDiffMinutes(ribbonGeneralObsDe, nextAte);
+                                      const diff = calcGeneralObsTimeDiffMinutes(ribbonGeneralObsDe, nextAte);
                                       setRibbonGeneralObsMinutes(diff > 0 ? String(diff) : '');
                                     }
                                   }}
