@@ -18,6 +18,7 @@ export interface LandscapeChartExportDetails {
     | 'ribbon-chart-stacked'
     | 'ribbon-chart-prod'
     | 'ribbon-chart-waste'
+    | 'ribbon-chart-hourly'
     | 'generic';
   data?: any;
   chartImageUri?: string;
@@ -1419,6 +1420,98 @@ export function buildCompanyIndustrialPosterHtml(
             <span>AGRUPAMENTO: <strong>${groupTitle}</strong></span>
             <span class="mp-footer-pipe">|</span>
             <span>${getSectorSlogan(details.sector, details.customSlogan)}</span>
+          </footer>
+        </main>
+
+        ${buildBottomSplitAccent()}
+      </div>
+    `;
+  }
+
+  // =========================================================================
+  // MODELO 6B: CORTE DE FITA - PRODUTIVIDADE POR HORA (ribbon-chart-hourly)
+  // =========================================================================
+  if (chartType === 'ribbon-chart-hourly') {
+    let totNetProd = 0;
+    let totHours = 0;
+    let totTargetExpected = 0;
+    let totStopsMin = 0;
+    rowsData.forEach((r: any) => {
+      totNetProd += Number(r.netProdM2) || 0;
+      totHours += Number(r.productiveHours) || 0;
+      totTargetExpected += Number(r.expectedM2) || 0;
+      totStopsMin += Number(r.stoppedMin) || 0;
+    });
+    const avgNetPerHour = totHours > 0 ? Math.round(totNetProd / totHours) : 0;
+    const avgTargetPerHour = totHours > 0 ? Math.round(totTargetExpected / totHours) : 0;
+
+    const rowCount = Math.max(rowsData.length, 1);
+    const rowH = Math.max(16, Math.min(44, Math.floor(552 / rowCount)));
+    const fontSize = rowH >= 32 ? '13px' : rowH >= 22 ? '11.5px' : '10px';
+
+    return `
+      <div id="company-pdf-root" class="mp-canvas">
+        <style>${getCompanyVisualStyles()}</style>
+        ${buildCorporateHeader(
+          details,
+          title.toUpperCase(),
+          `PERÍODO: ${periodDisplay} • ${details.extraInfo?.subtitle ? details.extraInfo.subtitle.toUpperCase() : 'PRODUTIVIDADE POR HORA (m²/h)'}`,
+          safeLogoDataUrl
+        )}
+
+        <main class="mp-body mp-body-table">
+          <div class="mp-table-shell">
+            <table class="mp-op-table" style="font-size: ${fontSize};">
+              <thead>
+                <tr style="height: 42px;">
+                  <th style="width: 18%;">DATA / MÁQUINA</th>
+                  <th style="width: 19%;">PRODUTIVIDADE REAL (m²/h)</th>
+                  <th style="width: 19%;">CAPACIDADE / META (m²/h)</th>
+                  <th style="width: 14%;">HORAS ÚTEIS</th>
+                  <th style="width: 15%;">PARADAS (min)</th>
+                  <th style="width: 15%;">EFICIÊNCIA (%)</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${rowsData.map((r: any, idx: number) => {
+                  const labelStr = r.date ? formatIsoDateToken(r.date) : r.machine || r.label || '-';
+                  const actualH = Number(r.actualNetPerHour) || 0;
+                  const targetH = Number(r.targetPerHour) || 0;
+                  const hrs = Number(r.productiveHours) || 0;
+                  const stops = Number(r.stoppedMin) || 0;
+                  const eff = targetH > 0 ? ((actualH / targetH) * 100).toFixed(1) : '0.0';
+                  return `
+                    <tr class="${idx % 2 === 1 ? 'mp-row-stripe' : ''}" style="height: ${rowH}px;">
+                      <td class="mp-num-cell">${escapeXml(labelStr)}</td>
+                      <td class="mp-num-cell" style="color:#15803d;">${actualH.toLocaleString('pt-BR')} m²/h</td>
+                      <td class="mp-num-cell" style="color:#4338ca;">${targetH.toLocaleString('pt-BR')} m²/h</td>
+                      <td class="mp-num-cell">${hrs.toFixed(1)} h</td>
+                      <td class="mp-num-cell mp-text-danger">${Math.round(stops)} min</td>
+                      <td class="mp-num-cell">${eff}%</td>
+                    </tr>
+                  `;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+
+          <footer class="mp-op-footer-bar">
+            <div class="mp-op-footer-title">MÉDIA GERAL DO PERÍODO</div>
+            <div class="mp-op-footer-pills">
+              <div class="mp-fpill mp-fpill-green">
+                <span class="mp-fpill-lbl">MÉDIA REAL:</span>
+                <span class="mp-fpill-val">${avgNetPerHour.toLocaleString('pt-BR')} m²/h</span>
+              </div>
+              <div class="mp-fpill mp-fpill-blue">
+                <span class="mp-fpill-lbl">CAPACIDADE/META:</span>
+                <span class="mp-fpill-val">${avgTargetPerHour.toLocaleString('pt-BR')} m²/h</span>
+              </div>
+              <div class="mp-fpill mp-fpill-amber">
+                <span class="mp-fpill-lbl">HORAS ÚTEIS:</span>
+                <span class="mp-fpill-val">${totHours.toFixed(1)} h (${Math.round(totStopsMin)}m paradas)</span>
+              </div>
+            </div>
+            <div class="mp-op-footer-rate">FITASA &amp; AMAZÔNIA</div>
           </footer>
         </main>
 

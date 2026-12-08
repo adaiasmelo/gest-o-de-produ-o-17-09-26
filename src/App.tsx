@@ -1565,6 +1565,7 @@ export const App: React.FC = () => {
   const [stackedGroupBy, setStackedGroupBy] = useState<'machine' | 'operator'>('machine');
   const [operatorChartViewMode, setOperatorChartViewMode] = useState<'bars' | 'scatter'>('bars');
   const [ribbonOperatorChartViewMode, setRibbonOperatorChartViewMode] = useState<'bars' | 'scatter'>('bars');
+  const [ribbonHourlyChartViewMode, setRibbonHourlyChartViewMode] = useState<'daily' | 'machines'>('daily');
   const [productionSyncStatus, setProductionSyncStatus] = useState<{
     lastSyncTime: string | null;
     isLoadedFromCache: boolean;
@@ -7082,6 +7083,303 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     }).filter(d => d.totalMin > 0);
   }, [ribbonChartEntries, ribbonStopsGroupBy]);
 
+  // Produtividade por Hora (m²/h) do Corte de Fita: leva em conta produção líquida/bruta, tempo de cada OP, paradas abatidas e Obs. Gerais (50%)
+  const ribbonHourlyProductivityAnalytics = useMemo(() => {
+    const defaultNominalDailyByMachine: Record<'Ghezzi' | 'Lintech' | 'Wultec', number> = {
+      Ghezzi: 60000,
+      Lintech: 50000,
+      Wultec: 40000,
+    };
+
+    const monthEntriesAllMachines = ribbonEntries.filter(entry => {
+      if (!entry || !entry.date) return false;
+      const matchMonth = entry.date.startsWith(dashboardMonth);
+      const matchOp = ribbonBiOperatorFilter === 'all' || entry.operator === ribbonBiOperatorFilter;
+      const matchShift = ribbonBiShiftFilter === 'all' || entry.shift === ribbonBiShiftFilter;
+      return matchMonth && matchOp && matchShift;
+    });
+
+    const computeEntryHourlyMetrics = (e: RibbonCuttingEntry) => {
+      const recalc = recalculateNov2026RibbonTargets(e);
+      const items = Array.isArray(e.jumboItems) ? e.jumboItems : [];
+
+      const grossProdM2 = Number(e.producedM2) > 0
+        ? Number(e.producedM2)
+        : items.reduce((s, it) => s + (Number(it?.producedM2) || 0), 0);
+      const rejM2 = Number(e.rejectedM2) > 0
+        ? Number(e.rejectedM2)
+        : items.reduce((s, it) => s + (Number(it?.rejectedM2) || 0), 0);
+      const netProdM2 = Math.max(0, grossProdM2 - rejM2);
+
+      if (e.isNoWorkDay || (e.isMaintenanceEntry && grossProdM2 <= 0)) {
+        return {
+          isProductive: false,
+          netProdM2: 0,
+          grossProdM2: 0,
+          expectedM2: 0,
+          productiveHours: 0,
+          deductibleStopsMin: recalc.deductibleStopsMin,
+          includedStopsMin: recalc.includedInGoalStopsMin,
+          obsDeductedMin: recalc.generalObservationDeductedMin,
+          rollsCount: 0,
+          opsCount: 0,
+          opLabels: [] as string[],
+        };
+      }
+
+      // Rolos cortados
+      let rollsCount = 0;
+      if (items.length > 0) {
+        items.forEach(it => {
+          const direct = Number(it.rollsCount || 0);
+          const sumTipo = Number(it.rollsTipo1 || 0) + Number(it.rollsTipo2 || 0);
+          rollsCount += direct > 0 ? direct : sumTipo;
+        });
+      } else {
+        const direct = Number(e.rollsCount || 0);
+        const sumTipo = Number(e.rollsTipo1 || 0) + Number(e.rollsTipo2 || 0);
+        rollsCount += direct > 0 ? direct : sumTipo;
+      }
+      if (rollsCount === 0 && grossProdM2 > 0) {
+        const rWidth = Number(e.rollWidth || 0);
+        const rLen = Number(e.rollLength || 0);
+        if (rWidth > 0 && rLen > 0) {
+          const wM = rWidth > 1 ? rWidth / 1000 : rWidth;
+          const m2Roll = wM * rLen;
+          if (m2Roll > 0) rollsCount = Math.round(grossProdM2 / m2Roll);
+        }
+      }
+
+      // Tempo das OPs informadas no lançamento
+      const itemHoursList = items.map(it => {
+        const dHrs = Number(it?.durationHours) || 0;
+        if (dHrs > 0) return dHrs;
+        if (it?.startTime && it?.endTime) {
+          return calcHoursBetween(it.startTime, it.endTime);
+        }
+        return 0;
+      });
+      const itemsWithHours = itemHoursList.filter(h => h > 0);
+      const opSpecifiedHoursSum = itemHoursList.reduce((acc, h) => acc + h, 0);
+      const totalDeductedHours = Number(((recalc.deductibleStopsMin + recalc.generalObservationDeductedMin) / 60).toFixed(2));
+
+      let productiveHours = recalc.netWorkingHours;
+      if (items.length > 0 && itemsWithHours.length === items.length && opSpecifiedHoursSum > 0) {
+        if (opSpecifiedHoursSum <= recalc.netWorkingHours + 0.05) {
+          productiveHours = Number(opSpecifiedHoursSum.toFixed(2));
+        } else {
+          productiveHours = Math.max(0.25, Number(Math.min(recalc.netWorkingHours, opSpecifiedHoursSum - totalDeductedHours).toFixed(2)));
+        }
+      }
+
+      if (productiveHours <= 0 && netProdM2 > 0) {
+        productiveHours = 1;
+      }
+
+      const nominalPerHour = recalc.nominalBaseTargetM2 > 0 ? recalc.nominalBaseTargetM2 / 8.8 : 0;
+      const expectedM2 = nominalPerHour * productiveHours;
+
+      const opLabels = items.length > 0
+        ? items.map((it, idx) => `${it.orderNumber ? `OP #${it.orderNumber}` : `OP ${idx + 1}`}${it.jumboType ? ` (${it.jumboType})` : ''}${itemHoursList[idx] > 0 ? ` • ${itemHoursList[idx].toFixed(1)}h` : ''}`)
+        : [e.orderNumber ? `OP #${e.orderNumber}${e.jumboType ? ` (${e.jumboType})` : ''}` : (e.jumboType || 'Produção Geral')];
+
+      return {
+        isProductive: productiveHours > 0 && (grossProdM2 > 0 || expectedM2 > 0),
+        netProdM2,
+        grossProdM2,
+        expectedM2,
+        productiveHours,
+        deductibleStopsMin: recalc.deductibleStopsMin,
+        includedStopsMin: recalc.includedInGoalStopsMin,
+        obsDeductedMin: recalc.generalObservationDeductedMin,
+        rollsCount,
+        opsCount: Math.max(1, items.length),
+        opLabels,
+      };
+    };
+
+    // 1. Agregação por máquina (sem filtro de máquina para permitir comparativo constante Ghezzi vs Lintech vs Wultec)
+    const machineKeys: Array<'Ghezzi' | 'Lintech' | 'Wultec'> = ['Ghezzi', 'Lintech', 'Wultec'];
+    const machineAccMap: Record<'Ghezzi' | 'Lintech' | 'Wultec', {
+      machine: 'Ghezzi' | 'Lintech' | 'Wultec';
+      color: string;
+      netProdM2: number;
+      grossProdM2: number;
+      expectedM2: number;
+      productiveHours: number;
+      stoppedMin: number;
+      includedStopsMin: number;
+      obsDeductedMin: number;
+      rollsCount: number;
+      opsCount: number;
+      launchesCount: number;
+    }> = {
+      Ghezzi: { machine: 'Ghezzi', color: '#2563eb', netProdM2: 0, grossProdM2: 0, expectedM2: 0, productiveHours: 0, stoppedMin: 0, includedStopsMin: 0, obsDeductedMin: 0, rollsCount: 0, opsCount: 0, launchesCount: 0 },
+      Lintech: { machine: 'Lintech', color: '#059669', netProdM2: 0, grossProdM2: 0, expectedM2: 0, productiveHours: 0, stoppedMin: 0, includedStopsMin: 0, obsDeductedMin: 0, rollsCount: 0, opsCount: 0, launchesCount: 0 },
+      Wultec: { machine: 'Wultec', color: '#7c3aed', netProdM2: 0, grossProdM2: 0, expectedM2: 0, productiveHours: 0, stoppedMin: 0, includedStopsMin: 0, obsDeductedMin: 0, rollsCount: 0, opsCount: 0, launchesCount: 0 },
+    };
+
+    monthEntriesAllMachines.forEach(e => {
+      const mKey = getRibbonMachineKey(e.machine);
+      if (mKey !== 'Ghezzi' && mKey !== 'Lintech' && mKey !== 'Wultec') return;
+      const metrics = computeEntryHourlyMetrics(e);
+      if (!metrics.isProductive) return;
+      const acc = machineAccMap[mKey];
+      acc.netProdM2 += metrics.netProdM2;
+      acc.grossProdM2 += metrics.grossProdM2;
+      acc.expectedM2 += metrics.expectedM2;
+      acc.productiveHours += metrics.productiveHours;
+      acc.stoppedMin += metrics.deductibleStopsMin;
+      acc.includedStopsMin += metrics.includedStopsMin;
+      acc.obsDeductedMin += metrics.obsDeductedMin;
+      acc.rollsCount += metrics.rollsCount;
+      acc.opsCount += metrics.opsCount;
+      acc.launchesCount += 1;
+    });
+
+    const machineComparisonData = machineKeys.map(k => {
+      const acc = machineAccMap[k];
+      const defaultCapPerHour = Math.round(defaultNominalDailyByMachine[k] / 8.8);
+      const actualNetPerHour = acc.productiveHours > 0 ? Math.round(acc.netProdM2 / acc.productiveHours) : 0;
+      const actualGrossPerHour = acc.productiveHours > 0 ? Math.round(acc.grossProdM2 / acc.productiveHours) : 0;
+      const targetPerHour = acc.productiveHours > 0 && acc.expectedM2 > 0
+        ? Math.round(acc.expectedM2 / acc.productiveHours)
+        : defaultCapPerHour;
+      const rollsPerHour = acc.productiveHours > 0 ? Number((acc.rollsCount / acc.productiveHours).toFixed(1)) : 0;
+      const efficiencyPct = targetPerHour > 0 && actualNetPerHour > 0
+        ? Number(((actualNetPerHour / targetPerHour) * 100).toFixed(1))
+        : 0;
+      return {
+        ...acc,
+        productiveHours: Number(acc.productiveHours.toFixed(1)),
+        actualNetPerHour,
+        actualGrossPerHour,
+        targetPerHour,
+        nominalDefaultPerHour: defaultCapPerHour,
+        rollsPerHour,
+        efficiencyPct,
+      };
+    });
+
+    // 2. Evolução diária e média geral do filtro ativo (ribbonChartEntries)
+    const dayMap: Record<string, {
+      date: string;
+      label: string;
+      netProdM2: number;
+      grossProdM2: number;
+      expectedM2: number;
+      productiveHours: number;
+      stoppedMin: number;
+      includedStopsMin: number;
+      obsDeductedMin: number;
+      rollsCount: number;
+      opsCount: number;
+      opLabels: string[];
+    }> = {};
+
+    let overallNetProdM2 = 0;
+    let overallGrossProdM2 = 0;
+    let overallExpectedM2 = 0;
+    let overallProductiveHours = 0;
+    let overallStoppedMin = 0;
+    let overallIncludedStopsMin = 0;
+    let overallObsDeductedMin = 0;
+    let overallRolls = 0;
+    let overallOps = 0;
+    let overallLaunches = 0;
+
+    ribbonChartEntries.forEach(e => {
+      const metrics = computeEntryHourlyMetrics(e);
+      if (!metrics.isProductive) return;
+      const d = e.date;
+      if (!dayMap[d]) {
+        dayMap[d] = {
+          date: d,
+          label: d.split('-').slice(1).reverse().join('/'),
+          netProdM2: 0,
+          grossProdM2: 0,
+          expectedM2: 0,
+          productiveHours: 0,
+          stoppedMin: 0,
+          includedStopsMin: 0,
+          obsDeductedMin: 0,
+          rollsCount: 0,
+          opsCount: 0,
+          opLabels: [],
+        };
+      }
+      dayMap[d].netProdM2 += metrics.netProdM2;
+      dayMap[d].grossProdM2 += metrics.grossProdM2;
+      dayMap[d].expectedM2 += metrics.expectedM2;
+      dayMap[d].productiveHours += metrics.productiveHours;
+      dayMap[d].stoppedMin += metrics.deductibleStopsMin;
+      dayMap[d].includedStopsMin += metrics.includedStopsMin;
+      dayMap[d].obsDeductedMin += metrics.obsDeductedMin;
+      dayMap[d].rollsCount += metrics.rollsCount;
+      dayMap[d].opsCount += metrics.opsCount;
+      metrics.opLabels.forEach(lbl => {
+        if (!dayMap[d].opLabels.includes(lbl)) dayMap[d].opLabels.push(lbl);
+      });
+
+      overallNetProdM2 += metrics.netProdM2;
+      overallGrossProdM2 += metrics.grossProdM2;
+      overallExpectedM2 += metrics.expectedM2;
+      overallProductiveHours += metrics.productiveHours;
+      overallStoppedMin += metrics.deductibleStopsMin;
+      overallIncludedStopsMin += metrics.includedStopsMin;
+      overallObsDeductedMin += metrics.obsDeductedMin;
+      overallRolls += metrics.rollsCount;
+      overallOps += metrics.opsCount;
+      overallLaunches += 1;
+    });
+
+    const overallActualNetPerHour = overallProductiveHours > 0 ? Math.round(overallNetProdM2 / overallProductiveHours) : 0;
+    const overallActualGrossPerHour = overallProductiveHours > 0 ? Math.round(overallGrossProdM2 / overallProductiveHours) : 0;
+    const overallTargetPerHour = overallProductiveHours > 0 ? Math.round(overallExpectedM2 / overallProductiveHours) : 0;
+    const overallRollsPerHour = overallProductiveHours > 0 ? Number((overallRolls / overallProductiveHours).toFixed(1)) : 0;
+    const overallEfficiencyPct = overallTargetPerHour > 0 ? Number(((overallActualNetPerHour / overallTargetPerHour) * 100).toFixed(1)) : 0;
+
+    const dailyData = Object.values(dayMap)
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .map(d => {
+        const hrs = Number(d.productiveHours.toFixed(2));
+        const actualNetPerHour = hrs > 0 ? Math.round(d.netProdM2 / hrs) : 0;
+        const actualGrossPerHour = hrs > 0 ? Math.round(d.grossProdM2 / hrs) : 0;
+        const targetPerHour = hrs > 0 ? Math.round(d.expectedM2 / hrs) : 0;
+        const rollsPerHour = hrs > 0 ? Number((d.rollsCount / hrs).toFixed(1)) : 0;
+        return {
+          ...d,
+          productiveHours: Number(hrs.toFixed(1)),
+          actualNetPerHour,
+          actualGrossPerHour,
+          targetPerHour,
+          avgReferencePerHour: overallActualNetPerHour,
+          rollsPerHour,
+          efficiencyPct: targetPerHour > 0 ? Number(((actualNetPerHour / targetPerHour) * 100).toFixed(1)) : 0,
+        };
+      });
+
+    return {
+      machineComparisonData,
+      dailyData,
+      overall: {
+        actualNetPerHour: overallActualNetPerHour,
+        actualGrossPerHour: overallActualGrossPerHour,
+        targetPerHour: overallTargetPerHour,
+        efficiencyPct: overallEfficiencyPct,
+        rollsPerHour: overallRollsPerHour,
+        totalProductiveHours: Number(overallProductiveHours.toFixed(1)),
+        totalNetProdM2: overallNetProdM2,
+        totalStoppedMin: overallStoppedMin,
+        totalIncludedStopsMin: overallIncludedStopsMin,
+        totalObsDeductedMin: overallObsDeductedMin,
+        totalRolls: overallRolls,
+        opsCount: overallOps,
+        launchesCount: overallLaunches,
+      },
+    };
+  }, [ribbonEntries, ribbonChartEntries, dashboardMonth, ribbonBiOperatorFilter, ribbonBiShiftFilter]);
+
   const ribbonDashboardStats = useMemo(() => {
     const currentGoal = getRibbonTotalGoal(ribbonGoals, dashboardMonth);
     const res = { 
@@ -10053,6 +10351,16 @@ Atenciosamente,
       chartType = 'ribbon-chart-stacked';
       dataForLegend = ribbonProportionalStopsData;
       extraInfo = { groupBy: ribbonStopsGroupBy };
+    } else if (id === 'ribbon-chart-hourly') {
+      chartType = 'ribbon-chart-hourly';
+      dataForLegend = ribbonHourlyChartViewMode === 'machines'
+        ? ribbonHourlyProductivityAnalytics.machineComparisonData
+        : ribbonHourlyProductivityAnalytics.dailyData;
+      extraInfo = {
+        subtitle: ribbonHourlyChartViewMode === 'machines'
+          ? 'Comparativo por Cortadeira (Ghezzi, Lintech, Wultec)'
+          : (ribbonBiMachineFilter === 'all' ? 'Média Geral Todas as Máquinas' : getRibbonMachineKey(ribbonBiMachineFilter)),
+      };
     } else if (id === 'stops-motifs-card') {
       chartType = 'stops-motifs-card';
     }
@@ -24599,6 +24907,352 @@ Atenciosamente,
                     )}
 
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                      {/* Gráfico 0 (Novo): Produtividade por Hora (m²/h) — Capacidade por Máquina & Média Geral Atual */}
+                      <div id="ribbon-chart-hourly" className="bg-white border border-slate-100 rounded-3xl p-6 shadow-sm space-y-5 col-span-1 lg:col-span-2">
+                        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h3 className="text-sm font-black uppercase text-indigo-950 flex items-center gap-2">
+                                <Gauge className="w-4 h-4 text-indigo-600" />
+                                Produtividade por Hora (m²/h) • Média Real & Capacidade
+                              </h3>
+                              <span className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-full ${
+                                ribbonBiMachineFilter === 'all'
+                                  ? 'bg-slate-100 text-slate-700'
+                                  : (ribbonBiMachineFilter === 'Ghezzi' || ribbonBiMachineFilter === 'Gehl' || ribbonBiMachineFilter === 'Ghezze')
+                                  ? 'bg-blue-100 text-blue-700'
+                                  : (ribbonBiMachineFilter === 'Lintech' || ribbonBiMachineFilter === 'Lintec')
+                                  ? 'bg-emerald-100 text-emerald-700'
+                                  : 'bg-purple-100 text-purple-700'
+                              }`}>
+                                {ribbonBiMachineFilter === 'all' ? 'Todas as Máquinas' : getRibbonMachineKey(ribbonBiMachineFilter)}
+                              </span>
+                            </div>
+                            <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mt-0.5">
+                              Calculado sobre produção líquida (m²), duração das OPs lançadas, paradas abatidas e desconto de Observações Gerais (50%)
+                            </p>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <div className="flex bg-slate-100 p-0.5 rounded-xl border border-slate-200/80">
+                              <button
+                                type="button"
+                                onClick={() => setRibbonHourlyChartViewMode('daily')}
+                                className={`px-2.5 py-1 rounded-lg text-[9px] font-black uppercase tracking-wider transition-all cursor-pointer ${
+                                  ribbonHourlyChartViewMode === 'daily'
+                                    ? 'bg-white text-indigo-950 shadow-xs'
+                                    : 'text-slate-500 hover:text-slate-900'
+                                }`}
+                              >
+                                📅 Evolução Diária (m²/h)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setRibbonHourlyChartViewMode('machines')}
+                                className={`px-2.5 py-1 rounded-lg text-[9px] font-black uppercase tracking-wider transition-all cursor-pointer ${
+                                  ribbonHourlyChartViewMode === 'machines'
+                                    ? 'bg-white text-indigo-950 shadow-xs'
+                                    : 'text-slate-500 hover:text-slate-900'
+                                }`}
+                              >
+                                🏭 Média por Máquina
+                              </button>
+                            </div>
+
+                            <div className="flex gap-1">
+                              <button
+                                onClick={() => downloadChartAsPNG('ribbon-chart-hourly', `Produtividade por Hora (m²/h) - ${ribbonBiMachineFilter === 'all' ? 'Todas as Máquinas' : getRibbonMachineKey(ribbonBiMachineFilter)}`)}
+                                className="p-1.5 text-slate-400 hover:text-emerald-500 hover:bg-emerald-50/50 rounded-lg transition-all cursor-pointer"
+                                title="Baixar Relatório / Imagem"
+                              >
+                                <Download size={15} />
+                              </button>
+                              <button
+                                onClick={() => setFullscreenChart('ribbon-chart-hourly')}
+                                className="p-1.5 text-slate-400 hover:text-indigo-500 hover:bg-indigo-50/50 rounded-lg transition-all cursor-pointer"
+                                title="Visualizar em Tela Cheia"
+                              >
+                                <Maximize2 size={15} />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Faixa de Resumo: Média Geral Atual + Capacidade/Realizado de cada Máquina */}
+                        <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                          <div className="bg-gradient-to-br from-indigo-950 to-slate-900 text-white rounded-2xl p-4 shadow-sm border border-indigo-900/60 flex flex-col justify-between">
+                            <div>
+                              <span className="text-[9.5px] font-black uppercase tracking-wider text-indigo-300 block">
+                                Média Geral Atual ({ribbonBiMachineFilter === 'all' ? 'Todas' : getRibbonMachineKey(ribbonBiMachineFilter)})
+                              </span>
+                              <div className="text-2xl font-black text-emerald-400 mt-1 font-mono">
+                                {ribbonHourlyProductivityAnalytics.overall.actualNetPerHour.toLocaleString('pt-BR')} <span className="text-xs font-bold text-emerald-200">m²/h</span>
+                              </div>
+                            </div>
+                            <div className="mt-2 pt-2 border-t border-white/10 text-[10px] space-y-0.5 text-slate-300 font-semibold">
+                              <div className="flex justify-between">
+                                <span>Capacidade / Meta:</span>
+                                <strong className="text-white">{ribbonHourlyProductivityAnalytics.overall.targetPerHour.toLocaleString('pt-BR')} m²/h</strong>
+                              </div>
+                              <div className="flex justify-between">
+                                <span>Eficiência Média:</span>
+                                <strong className={ribbonHourlyProductivityAnalytics.overall.efficiencyPct >= 100 ? 'text-emerald-300' : 'text-amber-300'}>
+                                  {ribbonHourlyProductivityAnalytics.overall.efficiencyPct.toFixed(1)}%
+                                </strong>
+                              </div>
+                              <div className="flex justify-between">
+                                <span>Horas Úteis / Paradas:</span>
+                                <strong className="text-slate-100">{ribbonHourlyProductivityAnalytics.overall.totalProductiveHours}h • {ribbonHourlyProductivityAnalytics.overall.totalStoppedMin}m</strong>
+                              </div>
+                            </div>
+                          </div>
+
+                          {ribbonHourlyProductivityAnalytics.machineComparisonData.map((m) => {
+                            const isSelected = ribbonBiMachineFilter !== 'all' && getRibbonMachineKey(ribbonBiMachineFilter) === m.machine;
+                            const badgeClasses =
+                              m.machine === 'Ghezzi'
+                                ? 'bg-blue-50 border-blue-200 text-blue-900'
+                                : m.machine === 'Lintech'
+                                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                                : 'bg-purple-50 border-purple-200 text-purple-900';
+                            const dotClass =
+                              m.machine === 'Ghezzi'
+                                ? 'bg-blue-600'
+                                : m.machine === 'Lintech'
+                                ? 'bg-emerald-600'
+                                : 'bg-purple-600';
+
+                            return (
+                              <button
+                                key={m.machine}
+                                type="button"
+                                onClick={() => setRibbonBiMachineFilter(isSelected ? 'all' : m.machine)}
+                                className={`text-left rounded-2xl p-4 border transition-all cursor-pointer flex flex-col justify-between ${badgeClasses} ${
+                                  isSelected ? 'ring-2 ring-indigo-600 shadow-sm' : 'hover:shadow-xs'
+                                }`}
+                                title={`Clique para filtrar gráficos por ${m.machine}`}
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-xs font-black uppercase flex items-center gap-1.5">
+                                    <span className={`w-2.5 h-2.5 rounded-full ${dotClass}`} />
+                                    {m.machine}
+                                  </span>
+                                  <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-white/80 border border-black/5">
+                                    {m.launchesCount > 0 ? `${m.efficiencyPct.toFixed(0)}% da meta` : 'Sem lançamentos'}
+                                  </span>
+                                </div>
+
+                                <div className="mt-2">
+                                  <div className="text-xl font-black font-mono text-slate-900">
+                                    {m.actualNetPerHour > 0 ? `${m.actualNetPerHour.toLocaleString('pt-BR')} m²/h` : '—'}
+                                  </div>
+                                  <div className="text-[10px] font-bold opacity-80">
+                                    Meta/Capacidade: <strong>{m.targetPerHour.toLocaleString('pt-BR')} m²/h</strong>
+                                  </div>
+                                </div>
+
+                                <div className="mt-2 pt-2 border-t border-black/10 text-[10px] font-semibold flex items-center justify-between opacity-90">
+                                  <span>{m.productiveHours}h úteis ({m.opsCount} OPs)</span>
+                                  <span>{m.rollsPerHour} rolos/h</span>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {/* Área do Gráfico */}
+                        <div className="w-full h-[310px]">
+                          {ribbonHourlyChartViewMode === 'machines' ? (
+                            <ResponsiveContainer width="100%" height={310}>
+                              <ComposedChart data={ribbonHourlyProductivityAnalytics.machineComparisonData} margin={{ top: 15, right: 20, left: 0, bottom: 5 }}>
+                                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                                <XAxis dataKey="machine" stroke="#64748b" style={{ fontSize: 11, fontWeight: 'bold' }} />
+                                <YAxis stroke="#475569" style={{ fontSize: 10, fontWeight: 'bold' }} tickFormatter={(v) => `${Number(v).toLocaleString('pt-BR')}`} unit=" m²/h" />
+                                <RechartsTooltip
+                                  content={({ active, payload }: any) => {
+                                    if (!active || !payload || !payload.length) return null;
+                                    const item = payload[0]?.payload;
+                                    if (!item) return null;
+                                    return (
+                                      <div className="bg-slate-900/95 backdrop-blur-md text-white rounded-2xl p-4 shadow-2xl border border-slate-700/80 text-[11px] space-y-2 min-w-[240px] pointer-events-none z-50">
+                                        <div className="flex items-center justify-between border-b border-slate-800 pb-1.5">
+                                          <span className="font-black text-xs uppercase text-indigo-300">🏭 {item.machine}</span>
+                                          <span className="text-[9px] font-black px-2 py-0.5 rounded bg-white/10">{item.launchesCount} lançamentos • {item.opsCount} OPs</span>
+                                        </div>
+                                        <div className="space-y-1">
+                                          <div className="flex justify-between">
+                                            <span className="text-emerald-400 font-bold">Média Real Líquida:</span>
+                                            <strong className="text-emerald-300">{item.actualNetPerHour.toLocaleString('pt-BR')} m²/h</strong>
+                                          </div>
+                                          <div className="flex justify-between">
+                                            <span className="text-slate-300">Média Bruta:</span>
+                                            <strong>{item.actualGrossPerHour.toLocaleString('pt-BR')} m²/h</strong>
+                                          </div>
+                                          <div className="flex justify-between">
+                                            <span className="text-indigo-300 font-bold">Meta / Capacidade Esperada:</span>
+                                            <strong className="text-indigo-200">{item.targetPerHour.toLocaleString('pt-BR')} m²/h</strong>
+                                          </div>
+                                          <div className="flex justify-between border-t border-slate-800 pt-1">
+                                            <span className="text-slate-300">Horas Úteis Trabalhadas:</span>
+                                            <strong>{item.productiveHours}h</strong>
+                                          </div>
+                                          <div className="flex justify-between">
+                                            <span className="text-amber-300">Paradas Abatidas / Obs. 50%:</span>
+                                            <strong>{item.stoppedMin}m {item.obsDeductedMin > 0 ? `(+${item.obsDeductedMin}m Obs.)` : ''}</strong>
+                                          </div>
+                                          <div className="flex justify-between">
+                                            <span className="text-sky-300">Cadência em Rolos:</span>
+                                            <strong>{item.rollsPerHour} rolos/h</strong>
+                                          </div>
+                                        </div>
+                                      </div>
+                                    );
+                                  }}
+                                />
+                                <Legend iconType="circle" wrapperStyle={{ fontSize: 10, fontWeight: 'bold', paddingTop: 10 }} />
+                                {ribbonHourlyProductivityAnalytics.overall.actualNetPerHour > 0 && (
+                                  <ReferenceLine
+                                    y={ribbonHourlyProductivityAnalytics.overall.actualNetPerHour}
+                                    stroke="#f59e0b"
+                                    strokeDasharray="6 4"
+                                    strokeWidth={2}
+                                    label={{
+                                      value: `Média Geral: ${ribbonHourlyProductivityAnalytics.overall.actualNetPerHour.toLocaleString('pt-BR')} m²/h`,
+                                      position: 'insideTopRight',
+                                      fill: '#b45309',
+                                      fontSize: 10,
+                                      fontWeight: 'bold',
+                                    }}
+                                  />
+                                )}
+                                <Bar dataKey="actualNetPerHour" name="Produtividade Real Atual (m²/h)" fill="#10b981" radius={[8, 8, 0, 0]} maxBarSize={56} />
+                                <Bar dataKey="targetPerHour" name="Capacidade / Meta Nominal (m²/h)" fill="#6366f1" radius={[8, 8, 0, 0]} maxBarSize={56} />
+                              </ComposedChart>
+                            </ResponsiveContainer>
+                          ) : ribbonHourlyProductivityAnalytics.dailyData.length > 0 ? (
+                            <ResponsiveContainer width="100%" height={310}>
+                              <ComposedChart data={ribbonHourlyProductivityAnalytics.dailyData} margin={{ top: 15, right: 20, left: 0, bottom: 5 }}>
+                                <defs>
+                                  <linearGradient id="ribbonHourlyAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                                    <stop offset="5%" stopColor="#10b981" stopOpacity={0.28} />
+                                    <stop offset="95%" stopColor="#10b981" stopOpacity={0.02} />
+                                  </linearGradient>
+                                </defs>
+                                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                                <XAxis dataKey="label" stroke="#94a3b8" style={{ fontSize: 10, fontWeight: 'bold' }} />
+                                <YAxis stroke="#475569" style={{ fontSize: 10, fontWeight: 'bold' }} tickFormatter={(v) => `${Number(v).toLocaleString('pt-BR')}`} unit=" m²/h" />
+                                <RechartsTooltip
+                                  content={({ active, payload }: any) => {
+                                    if (!active || !payload || !payload.length) return null;
+                                    const item = payload[0]?.payload;
+                                    if (!item) return null;
+                                    const dateStr = item.date ? item.date.split('-').reverse().join('/') : item.label;
+                                    return (
+                                      <div className="bg-slate-900/95 backdrop-blur-md text-white rounded-2xl p-4 shadow-2xl border border-slate-700/80 text-[11px] space-y-2 min-w-[260px] max-w-[320px] pointer-events-none z-50">
+                                        <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-2">
+                                          <div className="font-extrabold text-slate-100 flex items-center gap-1.5 text-xs">
+                                            <span>📅</span>
+                                            <span>Dia {dateStr}</span>
+                                          </div>
+                                          <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                                            {item.efficiencyPct.toFixed(0)}% da meta/h
+                                          </span>
+                                        </div>
+
+                                        <div className="space-y-1">
+                                          <div className="flex justify-between">
+                                            <span className="text-emerald-400 font-bold">Produtividade Real (Líq.):</span>
+                                            <strong className="text-emerald-300">{item.actualNetPerHour.toLocaleString('pt-BR')} m²/h</strong>
+                                          </div>
+                                          <div className="flex justify-between">
+                                            <span className="text-slate-300">Produtividade Bruta:</span>
+                                            <strong>{item.actualGrossPerHour.toLocaleString('pt-BR')} m²/h</strong>
+                                          </div>
+                                          <div className="flex justify-between">
+                                            <span className="text-indigo-300 font-bold">Meta / Capacidade Esperada:</span>
+                                            <strong className="text-indigo-200">{item.targetPerHour.toLocaleString('pt-BR')} m²/h</strong>
+                                          </div>
+                                          <div className="flex justify-between">
+                                            <span className="text-amber-300 font-bold">Média Geral do Período:</span>
+                                            <strong className="text-amber-200">{item.avgReferencePerHour.toLocaleString('pt-BR')} m²/h</strong>
+                                          </div>
+                                        </div>
+
+                                        <div className="border-t border-slate-800 pt-1.5 space-y-1 text-[10px] text-slate-300">
+                                          <div className="flex justify-between">
+                                            <span>Produção Líquida / Rolos:</span>
+                                            <strong className="text-white">{formatM2(item.netProdM2)} ({item.rollsPerHour} un/h)</strong>
+                                          </div>
+                                          <div className="flex justify-between">
+                                            <span>Horas Produtivas (OPs/Paradas):</span>
+                                            <strong className="text-white">{item.productiveHours}h úteis</strong>
+                                          </div>
+                                          <div className="flex justify-between">
+                                            <span>Paradas Abatidas:</span>
+                                            <strong className="text-rose-300">{item.stoppedMin} min{item.obsDeductedMin > 0 ? ` + ${item.obsDeductedMin}m Obs.` : ''}</strong>
+                                          </div>
+                                          {item.includedStopsMin > 0 && (
+                                            <div className="flex justify-between">
+                                              <span>Jumbo/Intervalo (na meta):</span>
+                                              <strong className="text-sky-300">{item.includedStopsMin} min</strong>
+                                            </div>
+                                          )}
+                                          {Array.isArray(item.opLabels) && item.opLabels.length > 0 && (
+                                            <div className="pt-1 text-[9.5px] text-slate-400">
+                                              <span className="font-bold text-slate-300">OPs:</span> {item.opLabels.slice(0, 4).join(' • ')}
+                                              {item.opLabels.length > 4 ? ` (+${item.opLabels.length - 4})` : ''}
+                                            </div>
+                                          )}
+                                        </div>
+                                      </div>
+                                    );
+                                  }}
+                                />
+                                <Legend iconType="circle" wrapperStyle={{ fontSize: 10, fontWeight: 'bold', paddingTop: 10 }} />
+                                {ribbonHourlyProductivityAnalytics.overall.actualNetPerHour > 0 && (
+                                  <ReferenceLine
+                                    y={ribbonHourlyProductivityAnalytics.overall.actualNetPerHour}
+                                    stroke="#f59e0b"
+                                    strokeDasharray="6 4"
+                                    strokeWidth={2}
+                                    label={{
+                                      value: `Média Atual: ${ribbonHourlyProductivityAnalytics.overall.actualNetPerHour.toLocaleString('pt-BR')} m²/h`,
+                                      position: 'insideTopRight',
+                                      fill: '#b45309',
+                                      fontSize: 10,
+                                      fontWeight: 'bold',
+                                    }}
+                                  />
+                                )}
+                                <Area
+                                  type="monotone"
+                                  dataKey="actualNetPerHour"
+                                  name="Produtividade Real (m²/h)"
+                                  stroke="#10b981"
+                                  strokeWidth={3}
+                                  fill="url(#ribbonHourlyAreaGrad)"
+                                  dot={{ r: 3.5, fill: '#10b981' }}
+                                  activeDot={{ r: 6 }}
+                                />
+                                <Line
+                                  type="monotone"
+                                  dataKey="targetPerHour"
+                                  name="Meta / Capacidade Nominal (m²/h)"
+                                  stroke="#6366f1"
+                                  strokeWidth={2}
+                                  strokeDasharray="4 4"
+                                  dot={{ r: 2.5 }}
+                                />
+                              </ComposedChart>
+                            </ResponsiveContainer>
+                          ) : (
+                            <div className="h-full flex items-center justify-center text-slate-300 font-bold text-[10px] uppercase">
+                              Sem dados de produção para calcular produtividade por hora no período selecionado
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
                       {/* Gráfico 1: Evolução de Perdas vs Produção Líquida */}
                       <div id="ribbon-chart-composed" className="bg-white border border-slate-100 rounded-3xl p-6 shadow-sm space-y-4 col-span-1 lg:col-span-2 min-h-[420px]">
                         <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-50">
@@ -28720,6 +29374,7 @@ Atenciosamente,
                   <div className="flex items-center gap-2">
                     <h3 className="text-base font-black text-slate-800 uppercase tracking-tight">
                       {fullscreenChart === 'stops-motifs-card' && 'Relação de Paradas e Motivos'}
+                      {fullscreenChart === 'ribbon-chart-hourly' && `Produtividade por Hora (m²/h) • ${ribbonBiMachineFilter === 'all' ? 'Todas as Máquinas' : getRibbonMachineKey(ribbonBiMachineFilter)}`}
                       {fullscreenChart === 'ribbon-chart-composed' && `Evolução de Perdas vs Produção Líquida (Corte de Fita) • ${ribbonBiMachineFilter === 'all' ? 'Todas as Máquinas' : ribbonBiMachineFilter}`}
                       {fullscreenChart === 'ribbon-chart-prod' && `Produção Física Diária por Máquina • ${ribbonBiMachineFilter === 'all' ? 'Ghezzi, Lintech, Wultec' : ribbonBiMachineFilter}`}
                       {fullscreenChart === 'ribbon-chart-waste' && `Indicadores de Lixo Acumulado por Máquina • ${ribbonBiMachineFilter === 'all' ? 'Ghezzi, Lintech, Wultec' : ribbonBiMachineFilter}`}
@@ -28732,6 +29387,7 @@ Atenciosamente,
                   </div>
                   <p className="text-xs text-slate-400 font-bold uppercase tracking-widest mt-1">
                     {fullscreenChart === 'stops-motifs-card' && 'Detalhamento completo das paradas ocorridas por máquina'}
+                    {fullscreenChart === 'ribbon-chart-hourly' && 'Média de m²/h considerando produção líquida, tempo útil das OPs, paradas abatidas e Obs. Gerais (50%)'}
                     {fullscreenChart === 'ribbon-chart-composed' && 'Barras (Não conforme [Tipo 1 & Tipo 2] & Lixo) vs Linha de Produção (Eixo Secundário - m²)'}
                     {fullscreenChart === 'ribbon-chart-prod' && 'Metros quadrados produzidos dia a dia por cortadeira (Ghezzi, Lintech, Wultec)'}
                     {fullscreenChart === 'ribbon-chart-waste' && 'Mapeamento de descarte diário em peso (Kg) e m² equivalente por máquina'}
@@ -29297,6 +29953,98 @@ Atenciosamente,
                     ) : (
                       <div className="h-full flex items-center justify-center text-slate-300 font-bold text-sm uppercase">Sem dados para o período</div>
                     )
+                  )}
+
+                  {fullscreenChart === 'ribbon-chart-hourly' && (
+                    <div className="w-full h-full flex flex-col gap-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-3 text-xs font-bold">
+                          <span className="px-3 py-1 rounded-xl bg-indigo-950 text-emerald-300 font-black">
+                            Média Geral Atual: {ribbonHourlyProductivityAnalytics.overall.actualNetPerHour.toLocaleString('pt-BR')} m²/h
+                          </span>
+                          <span className="px-3 py-1 rounded-xl bg-slate-100 text-slate-700 font-bold">
+                            Capacidade/Meta: {ribbonHourlyProductivityAnalytics.overall.targetPerHour.toLocaleString('pt-BR')} m²/h ({ribbonHourlyProductivityAnalytics.overall.efficiencyPct.toFixed(1)}%)
+                          </span>
+                        </div>
+                        <div className="flex bg-slate-100 p-0.5 rounded-xl border border-slate-200">
+                          <button
+                            type="button"
+                            onClick={() => setRibbonHourlyChartViewMode('daily')}
+                            className={`px-3 py-1 rounded-lg text-[10px] font-black uppercase cursor-pointer ${ribbonHourlyChartViewMode === 'daily' ? 'bg-white text-indigo-950 shadow-xs' : 'text-slate-500'}`}
+                          >
+                            📅 Evolução Diária
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setRibbonHourlyChartViewMode('machines')}
+                            className={`px-3 py-1 rounded-lg text-[10px] font-black uppercase cursor-pointer ${ribbonHourlyChartViewMode === 'machines' ? 'bg-white text-indigo-950 shadow-xs' : 'text-slate-500'}`}
+                          >
+                            🏭 Por Máquina
+                          </button>
+                        </div>
+                      </div>
+                      <div className="flex-1 min-h-0">
+                        {ribbonHourlyChartViewMode === 'machines' ? (
+                          <ResponsiveContainer width="100%" height="100%">
+                            <ComposedChart data={ribbonHourlyProductivityAnalytics.machineComparisonData} margin={{ top: 20, right: 20, left: 10, bottom: 20 }}>
+                              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                              <XAxis dataKey="machine" stroke="#64748b" style={{ fontSize: 12, fontWeight: 'bold' }} />
+                              <YAxis stroke="#475569" style={{ fontSize: 11, fontWeight: 'bold' }} tickFormatter={(v) => `${Number(v).toLocaleString('pt-BR')}`} unit=" m²/h" />
+                              <RechartsTooltip formatter={(v: any, name: any) => [`${Number(v).toLocaleString('pt-BR')} m²/h`, name]} />
+                              <Legend wrapperStyle={{ fontSize: 12, fontWeight: 'bold', paddingTop: 12 }} />
+                              {ribbonHourlyProductivityAnalytics.overall.actualNetPerHour > 0 && (
+                                <ReferenceLine
+                                  y={ribbonHourlyProductivityAnalytics.overall.actualNetPerHour}
+                                  stroke="#f59e0b"
+                                  strokeDasharray="6 4"
+                                  strokeWidth={2}
+                                  label={{
+                                    value: `Média Geral: ${ribbonHourlyProductivityAnalytics.overall.actualNetPerHour.toLocaleString('pt-BR')} m²/h`,
+                                    position: 'insideTopRight',
+                                    fill: '#b45309',
+                                    fontSize: 11,
+                                    fontWeight: 'bold',
+                                  }}
+                                />
+                              )}
+                              <Bar dataKey="actualNetPerHour" name="Produtividade Real Atual (m²/h)" fill="#10b981" radius={[8, 8, 0, 0]} maxBarSize={72} />
+                              <Bar dataKey="targetPerHour" name="Capacidade / Meta Nominal (m²/h)" fill="#6366f1" radius={[8, 8, 0, 0]} maxBarSize={72} />
+                            </ComposedChart>
+                          </ResponsiveContainer>
+                        ) : ribbonHourlyProductivityAnalytics.dailyData.length > 0 ? (
+                          <ResponsiveContainer width="100%" height="100%">
+                            <ComposedChart data={ribbonHourlyProductivityAnalytics.dailyData} margin={{ top: 20, right: 20, left: 10, bottom: 20 }}>
+                              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                              <XAxis dataKey="label" stroke="#94a3b8" style={{ fontSize: 11, fontWeight: 'bold' }} />
+                              <YAxis stroke="#475569" style={{ fontSize: 11, fontWeight: 'bold' }} tickFormatter={(v) => `${Number(v).toLocaleString('pt-BR')}`} unit=" m²/h" />
+                              <RechartsTooltip formatter={(v: any, name: any) => [`${Number(v).toLocaleString('pt-BR')} m²/h`, name]} />
+                              <Legend wrapperStyle={{ fontSize: 12, fontWeight: 'bold', paddingTop: 12 }} />
+                              {ribbonHourlyProductivityAnalytics.overall.actualNetPerHour > 0 && (
+                                <ReferenceLine
+                                  y={ribbonHourlyProductivityAnalytics.overall.actualNetPerHour}
+                                  stroke="#f59e0b"
+                                  strokeDasharray="6 4"
+                                  strokeWidth={2}
+                                  label={{
+                                    value: `Média Atual: ${ribbonHourlyProductivityAnalytics.overall.actualNetPerHour.toLocaleString('pt-BR')} m²/h`,
+                                    position: 'insideTopRight',
+                                    fill: '#b45309',
+                                    fontSize: 11,
+                                    fontWeight: 'bold',
+                                  }}
+                                />
+                              )}
+                              <Line type="monotone" dataKey="actualNetPerHour" name="Produtividade Real (m²/h)" stroke="#10b981" strokeWidth={3} dot={{ r: 4 }} />
+                              <Line type="monotone" dataKey="targetPerHour" name="Meta / Capacidade Nominal (m²/h)" stroke="#6366f1" strokeWidth={2} strokeDasharray="4 4" dot={{ r: 3 }} />
+                            </ComposedChart>
+                          </ResponsiveContainer>
+                        ) : (
+                          <div className="h-full flex items-center justify-center text-slate-300 font-bold text-sm uppercase">
+                            Sem dados para exibir
+                          </div>
+                        )}
+                      </div>
+                    </div>
                   )}
 
                   {fullscreenChart === 'ribbon-chart-stacked' && (
