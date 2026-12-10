@@ -479,6 +479,116 @@ export const evaluateExtrusionLosses = (entry: {
   };
 };
 
+export interface EcoABonusEvaluation {
+  rawEcoAKg: number;
+  dayBaseVolumeKg: number;
+  effectiveBaseKg: number;
+  tolerancePercent: number;
+  ecoAPct: number;
+  ecoACountsForDiscount: boolean;
+  isFullLossNoExemption: boolean;
+  isZeroGoodProductionWithEcoA: boolean;
+  isEcoAExempt: boolean;
+  evaluatedEcoAKg: number;
+}
+
+/**
+ * Avalia a perda de Eco A (Sede) para desconto no bônus e na tolerância de refugo:
+ * - Se `ecoACountForBonusDiscount === false`: 100% isento (0 kg).
+ * - Se `ecoAFullLossNoExemption === true`: desconta 100% do Eco A sem isenção de 8% (ex.: produção reprovada que virou Eco A).
+ * - Se não houve produção boa (`grossWeight` e `netWeight` zerados) e há Eco A > 0:
+ *   toda a produção do turno foi convertida em Eco A (`ecoAPct = 100%`, nunca 0% isento),
+ *   usando o próprio Eco A como base ou aplicando 100% integral se marcado.
+ */
+export const evaluateEcoAForBonus = (entry: {
+  date?: string;
+  ecoA?: number;
+  grossWeight?: number;
+  netWeight?: number;
+  tara?: number;
+  lossTolerancePercent?: number;
+  ecoACountForBonusDiscount?: boolean;
+  ecoAFullLossNoExemption?: boolean;
+}): EcoABonusEvaluation => {
+  const entryDate = entry?.date || '';
+  const isFromNov2026 = !entryDate || entryDate >= BONUS_RULES_EFFECTIVE_DATE;
+  const rawEcoAKg = Math.max(0, Number(entry?.ecoA) || 0);
+  const netKg = Math.max(0, Number(entry?.netWeight) || 0);
+  const taraKg = Math.max(0, Number(entry?.tara) || 0);
+  const grossKg = Math.max(0, Number(entry?.grossWeight) || 0) || (netKg > 0 ? netKg + taraKg : 0);
+  const dayBaseVolumeKg = grossKg > 0 ? grossKg : netKg;
+  const tolerancePercent = Number(entry?.lossTolerancePercent) > 0 ? Number(entry.lossTolerancePercent) : 8;
+  const ecoACountsForDiscount = entry?.ecoACountForBonusDiscount !== false;
+  const isFullLossNoExemption = Boolean(entry?.ecoAFullLossNoExemption);
+  const isZeroGoodProductionWithEcoA = rawEcoAKg > 0 && dayBaseVolumeKg <= 0;
+
+  if (rawEcoAKg <= 0) {
+    return {
+      rawEcoAKg: 0,
+      dayBaseVolumeKg,
+      effectiveBaseKg: dayBaseVolumeKg,
+      tolerancePercent,
+      ecoAPct: 0,
+      ecoACountsForDiscount,
+      isFullLossNoExemption,
+      isZeroGoodProductionWithEcoA: false,
+      isEcoAExempt: true,
+      evaluatedEcoAKg: 0,
+    };
+  }
+
+  const effectiveBaseKg = dayBaseVolumeKg > 0 ? dayBaseVolumeKg : rawEcoAKg;
+  const ecoAPct = effectiveBaseKg > 0 ? (rawEcoAKg / effectiveBaseKg) * 100 : 100;
+
+  if (!ecoACountsForDiscount) {
+    return {
+      rawEcoAKg,
+      dayBaseVolumeKg,
+      effectiveBaseKg,
+      tolerancePercent,
+      ecoAPct,
+      ecoACountsForDiscount: false,
+      isFullLossNoExemption,
+      isZeroGoodProductionWithEcoA,
+      isEcoAExempt: true,
+      evaluatedEcoAKg: 0,
+    };
+  }
+
+  if (!isFromNov2026 || isFullLossNoExemption) {
+    return {
+      rawEcoAKg,
+      dayBaseVolumeKg,
+      effectiveBaseKg,
+      tolerancePercent,
+      ecoAPct,
+      ecoACountsForDiscount: true,
+      isFullLossNoExemption,
+      isZeroGoodProductionWithEcoA,
+      isEcoAExempt: false,
+      evaluatedEcoAKg: rawEcoAKg,
+    };
+  }
+
+  const isEcoAExempt = ecoAPct <= tolerancePercent;
+  const evaluatedEcoAKg = isEcoAExempt
+    ? 0
+    : Math.max(0, rawEcoAKg - (effectiveBaseKg * (tolerancePercent / 100)));
+
+  return {
+    rawEcoAKg,
+    dayBaseVolumeKg,
+    effectiveBaseKg,
+    tolerancePercent,
+    ecoAPct,
+    ecoACountsForDiscount: true,
+    isFullLossNoExemption: false,
+    isZeroGoodProductionWithEcoA,
+    isEcoAExempt,
+    evaluatedEcoAKg,
+  };
+};
+
 /**
  * Converte peso de refugo/lixo de fita (kg) em m² com base no tipo de jumbo/micras.
  */
@@ -1104,15 +1214,11 @@ export const evaluateEmployeeDailyGoalEntry = (entry: any): DailyGoalAuditItem =
   }
 
   // Extrusão / Erema losses
-  const dayProd = Number(entry?.grossWeight) || Number(entry?.netWeight) || 0;
-  const rawEcoA = Number(entry?.ecoA) || 0;
-  const ecoA1Count = entry?.ecoACountForBonusDiscount !== false;
-  const ecoAPct = dayProd > 0 ? (rawEcoA / dayProd) * 100 : 0;
-  const evaluatedEcoA = ecoA1Count
-    ? (isFromNov2026
-        ? (ecoAPct <= 8.0 ? 0 : Math.max(0, rawEcoA - (dayProd * 0.08)))
-        : rawEcoA)
-    : 0;
+  const ecoAEval = evaluateEcoAForBonus(entry);
+  const rawEcoA = ecoAEval.rawEcoAKg;
+  const ecoA1Count = ecoAEval.ecoACountsForDiscount;
+  const ecoAPct = ecoAEval.ecoAPct;
+  const evaluatedEcoA = ecoAEval.evaluatedEcoAKg;
 
   const discountEcoBP = entry?.ecoBPDiscountKg !== undefined
     ? Number(entry.ecoBPDiscountKg)
@@ -1232,7 +1338,15 @@ export const evaluateEmployeeDailyGoalEntry = (entry: any): DailyGoalAuditItem =
     isLossWithinTolerance: isLossOk,
     evaluatedLoss: evaluatedLosses,
     lossLabel: formatAuditWeight(evaluatedLosses) +
-      (rawEcoA > 0 && !ecoA1Count ? ' (EcoA Isento)' : (rawEcoA > 0 && ecoAPct <= 8 ? ` (EcoA ${ecoAPct.toFixed(1)}% ≤ 8% Isento)` : '')) +
+      (rawEcoA > 0 && !ecoA1Count
+        ? ' (EcoA Isento)'
+        : rawEcoA > 0 && ecoAEval.isFullLossNoExemption
+          ? ' (EcoA 100% s/ isenção)'
+          : rawEcoA > 0 && ecoAEval.isEcoAExempt
+            ? ` (EcoA ${ecoAPct.toFixed(1)}% ≤ ${ecoAEval.tolerancePercent}% Isento)`
+            : rawEcoA > 0 && ecoAEval.isZeroGoodProductionWithEcoA
+              ? ' (EcoA 100% s/ prod. boa)'
+              : '') +
       (ecoBM > 0 ? ` (+${formatAuditWeight(ecoBM)} EcoBM Abat.)` : ''),
     stopsSummary: stopsParts.length > 0 ? stopsParts.join(' | ') : (totalAbatedMins > 0 ? `${totalAbatedMins}m` : '0 min'),
     effectiveHoursLabel: `${effectiveOperatingHours.toFixed(1)}h / 12h`,

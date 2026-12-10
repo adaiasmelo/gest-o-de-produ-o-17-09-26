@@ -12,6 +12,7 @@ import {
 } from 'recharts';
 import { Employee } from '../types';
 import { StoppageParetoCard } from './StoppageParetoCard';
+import { evaluateEcoAForBonus } from '../utils/bonusRuleHelpers';
 
 interface BiAnalyticsViewProps {
   productionData: any[];
@@ -623,15 +624,7 @@ export const BiAnalyticsView: React.FC<BiAnalyticsViewProps> = ({
       acc[opKey][m].netProd += (e.netWeight || 0);
       const entryDate = e.date || '';
       const isFromNov2026 = entryDate >= '2026-11-01';
-      
-      const rawEcoA = Number(e.ecoA) || 0;
-      let evaluatedEcoA = rawEcoA;
-      if (isFromNov2026) {
-        // Regra a partir de 01/11/2026: Eco A isento até 8% da produção do turno
-        const dayBaseProd = Number(e.grossWeight) || Number(e.netWeight) || 0;
-        const ecoAPct = dayBaseProd > 0 ? (rawEcoA / dayBaseProd) * 100 : 0;
-        evaluatedEcoA = ecoAPct <= 8.0 ? 0 : Math.max(0, rawEcoA - (dayBaseProd * 0.08));
-      }
+      const evaluatedEcoA = evaluateEcoAForBonus(e).evaluatedEcoAKg;
 
       // Regra de Eco B: ECOBM é manutenção e isento da meta do operador; apenas ECOBP com desconto conta
       const entryEcoB = isFromNov2026

@@ -10,7 +10,7 @@ import { isEmployeeSilenced, isCollaboratorSilenced, getSilencedNamesSet } from 
 import { isOperatorOnVacation, getVacationingOperatorNamesSet } from '../utils/vacationUtils';
 import { triggerHaptic } from '../utils/haptics';
 import { getEremaStandardGoal, DEFAULT_EREMA_STANDARD_GOAL } from '../utils/ribbonStandardGoals';
-import { evaluateExtrusionStoppageAbatement, ParsedStop, evaluateEremaProductivityAndStops } from '../utils/bonusRuleHelpers';
+import { evaluateExtrusionStoppageAbatement, ParsedStop, evaluateEremaProductivityAndStops, evaluateEcoAForBonus } from '../utils/bonusRuleHelpers';
 
 
 interface EcoBReasonCardProps {
@@ -326,6 +326,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
     ecoAMotivo: '',
     ecoACategory: '',
     ecoACountForBonusDiscount: true,
+    ecoAFullLossNoExemption: false,
     ecoBPMotivo: '',
     ecoBPCategory: '',
     ecoBMMotivo: '',
@@ -865,6 +866,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
         borraTotal: initialData.borraTotal,
         ecoAMotivo: initialData.ecoAMotivo || '',
         ecoACountForBonusDiscount: initialData.ecoACountForBonusDiscount !== undefined ? initialData.ecoACountForBonusDiscount : true,
+        ecoAFullLossNoExemption: Boolean(initialData.ecoAFullLossNoExemption),
         ecoBPMotivo: initialData.ecoBPMotivo || '',
         ecoBMMotivo: initialData.ecoBMMotivo || '',
         borraTotalMotivo: initialData.borraTotalMotivo || '',
@@ -972,6 +974,8 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
           ecoBM: 0,
           borraTotal: 0,
           ecoAMotivo: '',
+          ecoACountForBonusDiscount: true,
+          ecoAFullLossNoExemption: false,
           ecoBPMotivo: '',
           ecoBMMotivo: '',
           borraTotalMotivo: '',
@@ -1237,6 +1241,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
         kgPerHour: Number(data.kgPerHour) || 0,
         lossTolerancePercent: Number(data.lossTolerancePercent) || 8,
         ecoACountForBonusDiscount: data.ecoACountForBonusDiscount !== undefined ? data.ecoACountForBonusDiscount : true,
+        ecoAFullLossNoExemption: Boolean(data.ecoAFullLossNoExemption),
         shift: normalizeExtrusionShift(data.shift),
         ecoBP: finalEcoBP,
         ecoBM: finalEcoBM,
@@ -1280,6 +1285,8 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
         tubetes: 0,
         tubetesEcoB: 0,
         ecoA: 0,
+        ecoACountForBonusDiscount: true,
+        ecoAFullLossNoExemption: false,
         ecoBP: 0,
         ecoBM: 0,
         ecoBPDiscountKg: 0,
@@ -1305,6 +1312,8 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
         tubetes: 0,
         tubetesEcoB: 0,
         ecoA: 0,
+        ecoACountForBonusDiscount: true,
+        ecoAFullLossNoExemption: false,
         ecoBP: 0,
         ecoBM: 0,
         ecoBPDiscountKg: 0,
@@ -1326,6 +1335,8 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
         grossWeight: 0,
         tara: 0,
         ecoA: 0,
+        ecoACountForBonusDiscount: true,
+        ecoAFullLossNoExemption: false,
         ecoBP: 0,
         ecoBM: 0,
         ecoBPDiscountKg: 0,
@@ -1394,6 +1405,8 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
         ecoBM: 0,
         borraTotal: 0,
         ecoAMotivo: '',
+        ecoACountForBonusDiscount: true,
+        ecoAFullLossNoExemption: false,
         ecoBPMotivo: '',
         ecoBMMotivo: '',
         borraTotalMotivo: '',
@@ -2187,19 +2200,26 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
             const targetNetKg = Math.max(0, effectiveTheoreticalKg - maxAllowedLossKg - ecoBMKg);
 
             const netKg = Number(formData.netWeight) || 0;
-            const grossKg = Number(formData.grossWeight) || (netKg + (Number(formData.taraTotal) || 0));
-            const dayBaseVolume = grossKg > 0 ? grossKg : netKg;
             
-            // Regra 1: ECO A (Sede) é avaliado INDIVIDUALMENTE:
-            // Se marcado como Isento (ecoACountForBonusDiscount === false), é 100% ISENTO (0 kg).
-            // Caso contrário, só conta como refugo se ultrapassar 8% no dia. Até 8,0% é 100% ISENTO!
-            const rawEcoA = Number(formData.ecoA) || 0;
-            const ecoACountsForDiscount = formData.ecoACountForBonusDiscount !== false;
-            const ecoAPct = dayBaseVolume > 0 ? (rawEcoA / dayBaseVolume) * 100 : 0;
-            const isEcoAExempt = !ecoACountsForDiscount || ecoAPct <= tolerancePct;
-            const evaluatedEcoA = !ecoACountsForDiscount
-              ? 0
-              : (ecoAPct <= tolerancePct ? 0 : Math.max(0, rawEcoA - (dayBaseVolume * (tolerancePct / 100))));
+            // Regra 1: ECO A (Sede) é avaliado INDIVIDUALMENTE via evaluateEcoAForBonus:
+            // - Se marcado como Isento (ecoACountForBonusDiscount === false): 100% ISENTO (0 kg).
+            // - Se marcado como Produção Reprovada / Virou Eco A (ecoAFullLossNoExemption === true): 100% entra como perda sem isenção de 8%.
+            // - Se Bruto e Líquido estiverem zerados (toda produção virou Eco A): usa 100% como percentual real (nunca 0% isento).
+            const ecoAEval = evaluateEcoAForBonus({
+              date: formData.date,
+              ecoA: formData.ecoA,
+              grossWeight: formData.grossWeight,
+              netWeight: formData.netWeight,
+              tara: formData.tara,
+              lossTolerancePercent: tolerancePct,
+              ecoACountForBonusDiscount: formData.ecoACountForBonusDiscount,
+              ecoAFullLossNoExemption: formData.ecoAFullLossNoExemption,
+            });
+            const rawEcoA = ecoAEval.rawEcoAKg;
+            const ecoACountsForDiscount = ecoAEval.ecoACountsForDiscount;
+            const ecoAPct = ecoAEval.ecoAPct;
+            const isEcoAExempt = ecoAEval.isEcoAExempt;
+            const evaluatedEcoA = ecoAEval.evaluatedEcoAKg;
 
             // Regra 2: ECO B (Produção) é avaliado INDIVIDUALMENTE:
             // Apenas ECOBP marcado para desconto no bônus é contabilizado!
@@ -2379,9 +2399,13 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                         <span className={`font-black uppercase text-[7px] px-1 rounded border ${isEcoAExempt ? 'text-emerald-700 bg-emerald-50 border-emerald-200' : 'text-rose-700 bg-rose-50 border-rose-200'}`}>
                           {!ecoACountsForDiscount
                             ? 'Isento (Não Desconta)'
-                            : ecoAPct <= tolerancePct
-                              ? `≤${tolerancePct.toFixed(0)}% (100% Isento)`
-                              : `Excedeu +${(ecoAPct - tolerancePct).toFixed(1)}%`}
+                            : ecoAEval.isFullLossNoExemption
+                              ? '100% Perda (Sem Isenção 8%)'
+                              : ecoAEval.isZeroGoodProductionWithEcoA
+                                ? `100% Eco A (Perda: ${formatWeight(evaluatedEcoA)})`
+                                : ecoAPct <= tolerancePct
+                                  ? `≤${tolerancePct.toFixed(0)}% (100% Isento)`
+                                  : `Excedeu +${(ecoAPct - tolerancePct).toFixed(1)}%`}
                         </span>
                       </div>
                     )}
@@ -3070,6 +3094,58 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                              </p>
                            </div>
                          </label>
+
+                         {formData.ecoACountForBonusDiscount !== false && (() => {
+                           const cardEcoAEval = evaluateEcoAForBonus({
+                             date: formData.date,
+                             ecoA: formData.ecoA,
+                             grossWeight: formData.grossWeight,
+                             netWeight: formData.netWeight,
+                             tara: formData.tara,
+                             lossTolerancePercent: formData.lossTolerancePercent,
+                             ecoACountForBonusDiscount: formData.ecoACountForBonusDiscount,
+                             ecoAFullLossNoExemption: formData.ecoAFullLossNoExemption,
+                           });
+                           return (
+                             <div className="space-y-1.5">
+                               <label className={`flex items-start gap-2.5 p-2 rounded-xl border text-xs cursor-pointer select-none transition-all ${
+                                 formData.ecoAFullLossNoExemption
+                                   ? 'bg-rose-50 border-rose-300 text-rose-950 hover:bg-rose-100/60'
+                                   : 'bg-white border-indigo-200/80 text-slate-700 hover:bg-indigo-50/40'
+                               }`}>
+                                 <input
+                                   type="checkbox"
+                                   checked={Boolean(formData.ecoAFullLossNoExemption)}
+                                   onChange={(e) => setFormData(prev => ({ ...prev, ecoAFullLossNoExemption: e.target.checked }))}
+                                   className="mt-0.5 w-4 h-4 rounded text-rose-600 focus:ring-rose-500 cursor-pointer"
+                                 />
+                                 <div className="flex-1">
+                                   <div className="flex items-center justify-between gap-1.5 font-black text-[10px] flex-wrap">
+                                     <span className={formData.ecoAFullLossNoExemption ? 'text-rose-800' : 'text-slate-800'}>
+                                       🚫 Produção Reprovada / Virou Eco A (Descontar 100% sem isenção de 8%)
+                                     </span>
+                                     {formData.ecoAFullLossNoExemption && (
+                                       <span className="text-[8px] px-1.5 py-0.2 rounded bg-rose-200 text-rose-900 font-black uppercase">
+                                         100% Perda no Bônus
+                                       </span>
+                                     )}
+                                   </div>
+                                   <p className="text-[9px] text-slate-500 font-medium mt-0.5 leading-tight">
+                                     {formData.ecoAFullLossNoExemption
+                                       ? `Todo o Eco A (${formatWeight(cardEcoAEval.rawEcoAKg)}) entra integralmente como perda no bônus, sem abater a tolerância de ${cardEcoAEval.tolerancePercent}%.`
+                                       : 'Marque em casos atípicos (ex.: qualidade reprovou a produção para Eco A) para descontar 100% do Eco A sem isenção de 8%.'}
+                                   </p>
+                                 </div>
+                               </label>
+
+                               {cardEcoAEval.isZeroGoodProductionWithEcoA && (
+                                 <div className="px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-[9px] font-bold text-amber-900 leading-tight">
+                                   ⚠️ Total bruto e líquido estão zerados: o sistema já reconhece que 100% do produzido virou Eco A e está contabilizando <strong>{formatWeight(cardEcoAEval.evaluatedEcoAKg)}</strong> como perda no bônus ({formData.ecoAFullLossNoExemption ? '100% integral sem isenção' : `descontada tolerância de ${cardEcoAEval.tolerancePercent}%`}).
+                                 </div>
+                               )}
+                             </div>
+                           );
+                         })()}
                        </div>
                     )}
                   </div>

@@ -38,6 +38,7 @@ export interface ProductionEntry {
   ecoAMotivo?: string;
   ecoACategory?: string;
   ecoACountForBonusDiscount?: boolean;
+  ecoAFullLossNoExemption?: boolean;
   ecoBPMotivo?: string;
   ecoBPCategory?: string;
   ecoBMMotivo?: string;

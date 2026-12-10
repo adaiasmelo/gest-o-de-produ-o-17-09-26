@@ -32,7 +32,8 @@ import {
   calculateTapeLostM2,
   evaluateTapeProductivityAndLosses,
   DailyGoalAuditItem,
-  evaluateEmployeeDailyGoalEntry
+  evaluateEmployeeDailyGoalEntry,
+  evaluateEcoAForBonus
 } from '../utils/bonusRuleHelpers';
 
 export type BonusIncidentType = 
@@ -582,16 +583,8 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
 
       map[key].entriesCount += 1;
       map[key].totalNet += (e.netWeight || 0);
-      // Regra ECOA: A partir de 01/11/2026, o ECOA terá perda de bônus somente se ultrapassar 8% no dia.
-      // Se não ultrapassar 8% da produção do dia, não haverá perda nenhuma (100% isento).
-      const entryDate = e.date || '';
-      const isFromNov2026 = entryDate >= '2026-11-01';
-      const dayProd = Number(e.grossWeight) || Number(e.netWeight) || 0;
-      const rawEcoA = Number(e.ecoA) || 0;
-      const ecoAPct = dayProd > 0 ? (rawEcoA / dayProd) * 100 : 0;
-      const evaluatedEcoA = isFromNov2026 
-        ? (ecoAPct <= 8.0 ? 0 : Math.max(0, rawEcoA - (dayProd * 0.08)))
-        : (ecoAPct > 8.0 ? rawEcoA : rawEcoA); // mantém comportamento anterior antes de 01/11
+      // Regra ECOA: avaliado via evaluateEcoAForBonus (respeita isenção manual, modo 100% perda e produção zerada)
+      const evaluatedEcoA = evaluateEcoAForBonus(e).evaluatedEcoAKg;
 
       // Regra: ECOBM (Manutenção) é isento e NÃO conta como refugo do operador na meta!
       // Regra: Apenas ECOBP com desconto ativado conta para perda do operador na meta!
@@ -906,21 +899,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
       }
 
       acc[opKey][m].netProd += (e.netWeight || 0);
-      const entryDate = e.date || '';
-      const isFromNov2026 = entryDate >= '2026-11-01';
-
-      const rawEcoA = Number(e.ecoA) || 0;
-      const ecoACountsForDiscount = e.ecoACountForBonusDiscount !== false;
-      let evaluatedEntryEcoA = ecoACountsForDiscount ? rawEcoA : 0;
-
-      if (ecoACountsForDiscount && isFromNov2026) {
-        // Regra a partir de 01/11: ECO A avaliado individualmente!
-        // Se Eco A <= 8% da produção do turno, é 100% isento (0 kg para perda de bônus).
-        // Se > 8%, apenas o excedente é contabilizado.
-        const dayBaseProd = Number(e.grossWeight) || Number(e.netWeight) || 0;
-        const ecoAPct = dayBaseProd > 0 ? (rawEcoA / dayBaseProd) * 100 : 0;
-        evaluatedEntryEcoA = ecoAPct <= 8.0 ? 0 : Math.max(0, rawEcoA - (dayBaseProd * 0.08));
-      }
+      const evaluatedEntryEcoA = evaluateEcoAForBonus(e).evaluatedEcoAKg;
 
       // Regra: ECOBM (Manutenção) é SEMPRE isento e NÃO conta como refugo do operador na meta!
       // Regra: Apenas ECOBP com desconto ativado conta como refugo do operador na meta!
