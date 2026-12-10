@@ -13,8 +13,7 @@ import {
 import { Employee, RibbonCuttingEntry } from '../types';
 import {
   fetchCollectionSmartFromSupabase,
-  saveKvCollectionToSupabase,
-  deleteCollectionItemSmartFromSupabase
+  saveKvCollectionToSupabase
 } from '../lib/supabase';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -309,6 +308,52 @@ const comparePayrollRowsForReport = (
   return normalizeTextSimple(empA.name).localeCompare(normalizeTextSimple(empB.name), 'pt-BR');
 };
 
+const getIncidentTypeLabel = (type?: string): string => {
+  switch (type) {
+    case 'informacao_falsa': return '🚨 Informação Falsa';
+    case 'saida_mais_cedo': return 'Saída Comunicada';
+    case 'saida_nao_comunicada': return 'Saída SEM Avisar';
+    case 'parada_limpeza_nao_realizada': return 'Limpeza Não Realizada (-20% Bônus)';
+    case 'limpeza_excessiva': return 'Limpeza > 30 min (-20%)';
+    case 'partida_demorada': return 'Partida Demorada';
+    case 'atestado': return 'Atestado';
+    case 'atraso_injustificado': return 'Atraso Injust.';
+    case 'atraso_justificado': return 'Atraso Just.';
+    case 'falta_injustificada': return 'Falta Injust.';
+    case 'falta_justificada': return 'Falta Just.';
+    case 'meta_maquina_nao_atingida': return 'Meta Máquina';
+    case 'uso_celular': return 'Uso de Celular (-20%)';
+    case 'uso_celular_reincidente': return 'Uso de Celular Reincidente (-100%)';
+    case 'fumar_trabalho': return 'Fumar no Trabalho (-20%)';
+    case 'fumar_reincidente': return 'Fumar Reincidente (-100%)';
+    case 'nao_uso_epi': return 'Não Uso de EPIs (-20%)';
+    case 'nao_uso_epi_reincidente': return 'Não Uso de EPIs Reincidente (-100%)';
+    case 'advertencia_escrita': return 'Advertência Escrita (-100%)';
+    case 'atraso_10min': return 'Atraso (-1% / 10min)';
+    case 'hora_extra_nao_autorizada': return 'Hora Extra Não Autorizada';
+    case 'devolucao_externa': return 'Devolução Externa (-20%)';
+    case 'reclamacao_interna': return 'Reclamação Interna (-20%)';
+    case 'materia_prima_molhada': return 'Matéria-Prima Molhada (-20%)';
+    case 'mau_preenchimento': return 'Mau Preenchimento (-10%)';
+    case 'outra': return 'Outra Ocorrência';
+    default: return (type || 'Ocorrência').replace(/_/g, ' ');
+  }
+};
+
+const getIncidentEffectivePenaltyPercent = (inc: BonusIncident): number => {
+  if (inc.penaltyRatePercent !== undefined && inc.penaltyRatePercent !== null) {
+    return Number(inc.penaltyRatePercent) || 0;
+  }
+  if (inc.type === 'meta_maquina_nao_atingida') return 30;
+  if (inc.type === 'saida_nao_comunicada') return 35;
+  if (inc.type === 'parada_limpeza_nao_realizada' || inc.type === 'limpeza_excessiva') return 20;
+  if (inc.type === 'partida_demorada') return 15;
+  if (inc.type === 'saida_mais_cedo') return 10;
+  if (inc.type === 'atraso_injustificado') return 20;
+  if (inc.type === 'atraso_justificado') return 5;
+  return 100;
+};
+
 interface ConsolidatedEmployee extends Employee {
   mergedIds: string[];
   mergedRegistrations: string[];
@@ -383,6 +428,10 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
   // Modals
   const [isIncidentModalOpen, setIsIncidentModalOpen] = useState(false);
   const [editingIncident, setEditingIncident] = useState<BonusIncident | null>(null);
+  const [incidentToDelete, setIncidentToDelete] = useState<BonusIncident | null>(null);
+  const [isDeletingIncident, setIsDeletingIncident] = useState(false);
+  const [incidentFormError, setIncidentFormError] = useState<string | null>(null);
+  const [actionFeedback, setActionFeedback] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [selectedEmployeeDetail, setSelectedEmployeeDetail] = useState<Employee | null>(null);
   const [selectedEmployeeForIncidents, setSelectedEmployeeForIncidents] = useState<any | null>(null);
   const [selectedEmployeeStatement, setSelectedEmployeeStatement] = useState<any | null>(null);
@@ -390,6 +439,12 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
   const [isManualOpen, setIsManualOpen] = useState(false);
   const [isDocsMenuOpen, setIsDocsMenuOpen] = useState(false);
   const [docsMenuPos, setDocsMenuPos] = useState<{ top: number; left: number } | null>(null);
+
+  useEffect(() => {
+    if (!actionFeedback) return;
+    const timer = window.setTimeout(() => setActionFeedback(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [actionFeedback]);
 
   const openDocsDropdownMenu = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
@@ -1168,6 +1223,32 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
     return formatWeight(num);
   };
 
+  const cycleProgress = useMemo(() => {
+    const [yStr, mStr] = (selectedCycle || '').split('-');
+    const y = Number(yStr);
+    const m = Number(mStr);
+    const daysInMonth = (y > 0 && m >= 1 && m <= 12) ? new Date(y, m, 0).getDate() : 30;
+    const now = new Date();
+    const currentMonthStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    let elapsedDays = daysInMonth;
+    let isCurrentMonth = false;
+    if (selectedCycle === currentMonthStr) {
+      elapsedDays = Math.min(daysInMonth, Math.max(1, now.getDate()));
+      isCurrentMonth = true;
+    } else if (selectedCycle > currentMonthStr) {
+      elapsedDays = 0;
+    }
+    const ratio = daysInMonth > 0 ? Math.min(1, Math.max(0, elapsedDays / daysInMonth)) : 1;
+    const isClosedOrLastDay = elapsedDays >= daysInMonth;
+    return {
+      daysInMonth,
+      elapsedDays,
+      ratio,
+      isCurrentMonth,
+      isClosedOrLastDay,
+    };
+  }, [selectedCycle]);
+
   // Calculation per employee with Performance Deductions & Proportional Machine Goal Deficit Interlinked
   const payrollData = useMemo(() => {
     const prodCycleEntries = (processedDataFiltered || [])
@@ -1424,6 +1505,9 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
       totalDeductionPercent = Math.min(100, Math.max(0, totalDeductionPercent));
       const deductionAmount = (baseAmount * totalDeductionPercent) / 100;
       const finalAmount = Math.max(0, baseAmount - deductionAmount);
+      const currentAmount = cycleProgress.isClosedOrLastDay
+        ? finalAmount
+        : Number((finalAmount * cycleProgress.ratio).toFixed(2));
       const isEligible = finalAmount > 0;
       const status: 'full' | 'partial' | 'zero' = 
         totalDeductionPercent === 0 ? 'full' : totalDeductionPercent < 100 ? 'partial' : 'zero';
@@ -1433,6 +1517,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
         baseAmount,
         totalDeductionPercent,
         deductionAmount,
+        currentAmount,
         finalAmount,
         isEligible,
         status,
@@ -1447,7 +1532,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
         reasonsText: reasonsList.join(' • ') || 'Sem ocorrências (100% da meta)'
       };
     });
-  }, [activeEmployees, cycleIncidents, autoCleaningIncidents, cycleMachineGoals, baseBonusValues, operatorMetrics, processedDataFiltered, ribbonEntries, selectedCycle, wasteRange, minWaste, metaMensalBonus, effectiveWasteLimit]);
+  }, [activeEmployees, cycleIncidents, autoCleaningIncidents, cycleMachineGoals, baseBonusValues, operatorMetrics, processedDataFiltered, ribbonEntries, selectedCycle, wasteRange, minWaste, metaMensalBonus, effectiveWasteLimit, cycleProgress]);
 
   // Automatically generate incident records for operators with linear performance deductions
   const autoPerformanceIncidents = useMemo(() => {
@@ -1591,6 +1676,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
 
     const totalBaseBudget = payrollData.reduce((acc, d) => acc + d.baseAmount, 0);
     const totalDeductions = payrollData.reduce((acc, d) => acc + d.deductionAmount, 0);
+    const totalCurrentPayout = payrollData.reduce((acc, d) => acc + d.currentAmount, 0);
     const totalFinalPayout = payrollData.reduce((acc, d) => acc + d.finalAmount, 0);
 
     const overallAttainment = totalBaseBudget > 0 ? (totalFinalPayout / totalBaseBudget) * 100 : 100;
@@ -1602,6 +1688,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
       zeroCount,
       totalBaseBudget,
       totalDeductions,
+      totalCurrentPayout,
       totalFinalPayout,
       overallAttainment
     };
@@ -1614,6 +1701,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
       onBlockedAction();
       return;
     }
+    setIncidentFormError(null);
     setEditingIncident(null);
     if (emp) {
       setFormMode('individual');
@@ -1641,6 +1729,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
       onBlockedAction();
       return;
     }
+    setIncidentFormError(null);
     setEditingIncident(inc);
     if (inc.targetMachine || inc.type === 'meta_maquina_nao_atingida') {
       setFormMode('machine');
@@ -1674,11 +1763,12 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
       onBlockedAction();
       return;
     }
+    setIncidentFormError(null);
 
     if (formMode === 'individual') {
       const emp = activeEmployees.find(e => e.id === targetEmployeeId || e.mergedIds.includes(targetEmployeeId)) || employees.find(e => e.id === targetEmployeeId);
       if (!emp && !editingIncident) {
-        alert('Selecione um colaborador válido.');
+        setIncidentFormError('Selecione um colaborador válido antes de salvar.');
         return;
       }
 
@@ -1741,20 +1831,41 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
     setIsIncidentModalOpen(false);
   };
 
-  // Delete incident
-  const handleDeleteIncident = async (id: string) => {
+  // Request incident deletion (opens in-app confirmation modal)
+  const handleRequestDeleteIncident = (inc: BonusIncident) => {
     if (isReadOnly && onBlockedAction) {
       onBlockedAction();
       return;
     }
-    if (confirm('Deseja excluir este lançamento de ocorrência?')) {
-      const updated = incidents.filter(i => i.id !== id);
+    setIncidentToDelete(inc);
+  };
+
+  // Confirm incident deletion and restore deducted % to operator's bonus
+  const handleConfirmDeleteIncident = async () => {
+    if (!incidentToDelete || isDeletingIncident) return;
+    setIsDeletingIncident(true);
+    const target = incidentToDelete;
+    const refundPct = getIncidentEffectivePenaltyPercent(target);
+    const targetLabel = target.employeeName || target.targetMachine || 'colaborador';
+
+    try {
+      const updated = incidents.filter(i => i.id !== target.id);
       await persistIncidents(updated);
-      try {
-        await deleteCollectionItemSmartFromSupabase('bonus_incidents', id);
-      } catch (err) {
-        console.error('Erro ao excluir no Supabase:', err);
-      }
+      setIncidentToDelete(null);
+      setActionFeedback({
+        type: 'success',
+        message: refundPct > 0
+          ? `Apontamento excluído com sucesso! +${refundPct}% devolvido ao bônus de ${targetLabel}.`
+          : `Apontamento de ${targetLabel} excluído com sucesso.`
+      });
+    } catch (err) {
+      console.error('Erro ao excluir apontamento:', err);
+      setActionFeedback({
+        type: 'error',
+        message: 'Não foi possível concluir a exclusão no servidor. Tente novamente.'
+      });
+    } finally {
+      setIsDeletingIncident(false);
     }
   };
 
@@ -2033,7 +2144,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
   // Export CSV
   const handleExportCSV = () => {
     const sortedRows = [...filteredPayroll].sort(comparePayrollRowsForReport);
-    const headers = ['Matrícula', 'Colaborador', 'Cargo', 'Setor', 'Máquina', 'Turno', 'Base R$', 'Desconto %', 'Desconto R$', 'Final R$', 'Situação', 'Motivos'];
+    const headers = ['Matrícula', 'Colaborador', 'Cargo', 'Setor', 'Máquina', 'Turno', 'Base R$', 'Desconto %', 'Desconto R$', `Valor Atual (${cycleProgress.elapsedDays}/${cycleProgress.daysInMonth}d) R$`, 'Valor Final R$', 'Situação', 'Motivos'];
     const rows = sortedRows.map(d => [
       `"${d.employee.registration}"`,
       `"${d.employee.name}"`,
@@ -2044,6 +2155,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
       d.baseAmount.toFixed(2),
       d.totalDeductionPercent.toFixed(1),
       d.deductionAmount.toFixed(2),
+      d.currentAmount.toFixed(2),
       d.finalAmount.toFixed(2),
       d.status === 'full' ? 'Integral' : d.status === 'partial' ? 'Parcial' : 'Sem Bônus',
       `"${d.reasonsText.replace(/"/g, '""')}"`
@@ -2214,7 +2326,14 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
             <div className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-xs space-y-1">
               <div className="text-[10px] font-black uppercase tracking-wider text-emerald-600">Montante Final a Pagar</div>
               <div className="text-3xl font-black text-emerald-600">{formatBRL(stats.totalFinalPayout)}</div>
-              <div className="text-xs text-slate-500 font-semibold">{stats.overallAttainment.toFixed(1)}% do orçamento atingido</div>
+              <div className="text-xs text-slate-500 font-semibold">
+                {stats.overallAttainment.toFixed(1)}% do orçamento atingido
+                {!cycleProgress.isClosedOrLastDay && (
+                  <span className="block text-[10px] text-indigo-600 font-bold mt-0.5">
+                    Valor Atual ({cycleProgress.elapsedDays}/{cycleProgress.daysInMonth}d): {formatBRL(stats.totalCurrentPayout)}
+                  </span>
+                )}
+              </div>
             </div>
           </div>
 
@@ -2445,6 +2564,12 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                     <th className="py-3 px-4 text-center">Meta Diária / Ciclo</th>
                     <th className="py-3 px-4 text-right">Meta Base</th>
                     <th className="py-3 px-4 text-center">Desconto</th>
+                    <th className="py-3 px-4 text-right" title={`Proporcional aos ${cycleProgress.elapsedDays} de ${cycleProgress.daysInMonth} dias do mês (se parasse hoje). No último dia do mês, iguala o Valor Final.`}>
+                      Valor Atual
+                      <span className="block text-[8.5px] font-bold text-indigo-600 normal-case tracking-normal">
+                        ({cycleProgress.elapsedDays}/{cycleProgress.daysInMonth} dias)
+                      </span>
+                    </th>
                     <th className="py-3 px-4 text-right">Valor Final</th>
                     <th className="py-3 px-4 text-center">Situação</th>
                     <th className="py-3 px-4 text-right">Ações</th>
@@ -2561,7 +2686,13 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                               <span className="text-slate-400 font-semibold">—</span>
                             )}
                           </td>
-                          <td className="py-3 px-4 text-right font-black text-sm text-slate-900">
+                          <td className="py-3 px-4 text-right font-black text-sm text-indigo-700 whitespace-nowrap" title={`Se fechasse hoje (${cycleProgress.elapsedDays}/${cycleProgress.daysInMonth} dias): ${formatBRL(item.currentAmount)}`}>
+                            {formatBRL(item.currentAmount)}
+                            <span className="block text-[9.5px] font-semibold text-slate-400">
+                              {cycleProgress.isClosedOrLastDay ? 'Ciclo completo' : `${cycleProgress.elapsedDays}/${cycleProgress.daysInMonth}d`}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 text-right font-black text-sm text-slate-900 whitespace-nowrap">
                             {formatBRL(item.finalAmount)}
                           </td>
                           <td className="py-3 px-4 text-center">
@@ -2621,7 +2752,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                     })
                   ) : (
                     <tr>
-                      <td colSpan={10} className="py-8 text-center text-xs text-slate-400 font-semibold">
+                      <td colSpan={11} className="py-8 text-center text-xs text-slate-400 font-semibold">
                         Nenhum colaborador encontrado com os filtros aplicados.
                       </td>
                     </tr>
@@ -2711,17 +2842,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                                           ? 'bg-purple-100 text-purple-800 border-purple-200'
                                           : 'bg-slate-100 text-slate-700 border-slate-200'
                               }`}>
-                                {inc.type === 'saida_mais_cedo' && 'Saída Comunicada'}
-                                {inc.type === 'saida_nao_comunicada' && 'Saída SEM Avisar'}
-                                {inc.type === 'parada_limpeza_nao_realizada' && 'Limpeza Não Realizada (-20% Bônus)'}
-                                {inc.type === 'limpeza_excessiva' && 'Limpeza > 30 min (-20%)'}
-                                {inc.type === 'partida_demorada' && 'Partida Demorada'}
-                                {inc.type === 'atestado' && 'Atestado'}
-                                {inc.type === 'atraso_injustificado' && 'Atraso Injust.'}
-                                {inc.type === 'atraso_justificado' && 'Atraso Just.'}
-                                {inc.type === 'falta_injustificada' && 'Falta Injust.'}
-                                {inc.type === 'falta_justificada' && 'Falta Just.'}
-                                {inc.type === 'meta_maquina_nao_atingida' && 'Meta Máquina'}
+                                {getIncidentTypeLabel(inc.type)}
                               </span>
                             )}
                           </td>
@@ -2736,7 +2857,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                             )}
                           </td>
                           <td className="py-3 px-4 text-center font-bold text-rose-600">
-                            -{inc.penaltyRatePercent ?? 100}%
+                            -{getIncidentEffectivePenaltyPercent(inc)}%
                           </td>
                           <td className="py-3 px-4 text-right">
                             {isAuto ? (
@@ -2747,6 +2868,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                               canManage && (
                                 <div className="flex items-center justify-end gap-1">
                                   <button
+                                    type="button"
                                     onClick={() => handleOpenEditIncident(inc)}
                                     className="p-1.5 text-slate-500 hover:text-amber-600 rounded-lg hover:bg-amber-50 transition-colors cursor-pointer"
                                     title="Editar Ocorrência / Apontamento"
@@ -2754,9 +2876,10 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                                     <Pencil className="w-4 h-4" />
                                   </button>
                                   <button
-                                    onClick={() => handleDeleteIncident(inc.id)}
+                                    type="button"
+                                    onClick={() => handleRequestDeleteIncident(inc)}
                                     className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition-colors cursor-pointer"
-                                    title="Excluir Ocorrência"
+                                    title="Excluir Ocorrência e Devolver %"
                                   >
                                     <Trash2 className="w-4 h-4" />
                                   </button>
@@ -3086,6 +3209,13 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-slate-800 outline-none"
                 />
               </div>
+
+              {incidentFormError && (
+                <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs font-bold text-rose-700 flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
+                  <span>{incidentFormError}</span>
+                </div>
+              )}
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-2">
@@ -3203,6 +3333,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                         ) : (
                           <>
                             <button
+                              type="button"
                               onClick={() => {
                                 handleOpenEditIncident(inc);
                               }}
@@ -3213,11 +3344,10 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                               <span>Editar</span>
                             </button>
                             <button
-                              onClick={async () => {
-                                await handleDeleteIncident(inc.id);
-                              }}
+                              type="button"
+                              onClick={() => handleRequestDeleteIncident(inc)}
                               className="p-1.5 text-slate-400 hover:text-rose-600 rounded-xl hover:bg-rose-50 transition-colors cursor-pointer"
-                              title="Excluir Ocorrência"
+                              title="Excluir Ocorrência e Devolver %"
                             >
                               <Trash2 className="w-4 h-4" />
                             </button>
@@ -3339,8 +3469,17 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                 </div>
 
                 <div className="bg-amber-50/70 border border-amber-200 rounded-2xl p-4 space-y-1">
-                  <div className="text-[10px] font-black uppercase tracking-wider text-amber-700">Bônus Final a Receber</div>
-                  <div className="text-xl font-black text-slate-900">{formatBRL(currentItem.finalAmount)}</div>
+                  <div className="text-[10px] font-black uppercase tracking-wider text-amber-700">Valor Atual / Valor Final</div>
+                  <div className="flex items-baseline justify-between gap-2">
+                    <div>
+                      <span className="text-[9.5px] font-bold text-indigo-700 uppercase block">Atual ({cycleProgress.elapsedDays}/{cycleProgress.daysInMonth}d)</span>
+                      <div className="text-lg font-black text-indigo-700">{formatBRL(currentItem.currentAmount)}</div>
+                    </div>
+                    <div className="text-right">
+                      <span className="text-[9.5px] font-bold text-slate-500 uppercase block">Valor Final</span>
+                      <div className="text-xl font-black text-slate-900">{formatBRL(currentItem.finalAmount)}</div>
+                    </div>
+                  </div>
                   <div className="text-[11px] font-bold text-amber-800">
                     Base {formatBRL(currentItem.baseAmount)} • Desc. -{currentItem.totalDeductionPercent.toFixed(1)}%
                   </div>
@@ -3593,6 +3732,129 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
         effectiveWasteLimit={effectiveWasteLimit}
         baseBonusValues={baseBonusValues}
       />
+
+      {/* ======================================================== */}
+      {/* MODAL: CONFIRMAÇÃO DE EXCLUSÃO DE APONTAMENTO (IN-APP)   */}
+      {/* ======================================================== */}
+      {incidentToDelete && typeof document !== 'undefined' && createPortal(
+        (() => {
+          const refundPct = getIncidentEffectivePenaltyPercent(incidentToDelete);
+          const isMachineTarget = Boolean(incidentToDelete.targetMachine && incidentToDelete.type === 'meta_maquina_nao_atingida');
+          return (
+            <div className="fixed inset-0 z-[80] bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
+              <div className="bg-white rounded-3xl shadow-2xl max-w-md w-full p-6 space-y-5 border border-slate-200">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="w-11 h-11 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+                      <Trash2 className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h3 className="text-base font-black text-slate-800 tracking-tight">
+                        Excluir Apontamento?
+                      </h3>
+                      <p className="text-xs text-slate-500 font-semibold">
+                        Confirme para remover do sistema e devolver o bônus.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isDeletingIncident}
+                    onClick={() => setIncidentToDelete(null)}
+                    className="p-1.5 text-slate-400 hover:text-slate-600 rounded-xl hover:bg-slate-100 transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+
+                <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-slate-500 uppercase text-[10px]">
+                      {isMachineTarget ? 'Alvo / Máquina' : 'Colaborador'}
+                    </span>
+                    <span className="font-black text-slate-800 text-right">
+                      {incidentToDelete.employeeName || incidentToDelete.targetMachine || 'Colaborador'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-slate-500 uppercase text-[10px]">Data</span>
+                    <span className="font-semibold text-slate-700">{incidentToDelete.date || '—'}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-slate-500 uppercase text-[10px]">Tipo</span>
+                    <span className="font-bold text-slate-800 text-right">{getIncidentTypeLabel(incidentToDelete.type)}</span>
+                  </div>
+                  {incidentToDelete.description && (
+                    <div className="pt-2 border-t border-slate-200/80 text-slate-600 leading-snug">
+                      {incidentToDelete.description}
+                    </div>
+                  )}
+                </div>
+
+                <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-2xl flex items-start gap-2.5 text-xs text-emerald-900">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  <p className="leading-relaxed font-medium">
+                    Ao confirmar, este lançamento será excluído do sistema e{' '}
+                    <strong className="font-black text-emerald-800">
+                      +{refundPct}% será devolvido imediatamente
+                    </strong>{' '}
+                    {isMachineTarget ? 'à equipe vinculada.' : 'ao bônus do operador.'}
+                  </p>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={isDeletingIncident}
+                    onClick={() => setIncidentToDelete(null)}
+                    className="px-4 py-2.5 border border-slate-200 rounded-xl text-slate-700 font-bold text-xs hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isDeletingIncident}
+                    onClick={handleConfirmDeleteIncident}
+                    className="px-5 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-bold text-xs shadow-xs transition-colors cursor-pointer disabled:opacity-60 flex items-center gap-1.5"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>{isDeletingIncident ? 'Excluindo...' : `Excluir e Devolver +${refundPct}%`}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })(),
+        document.body
+      )}
+
+      {/* ======================================================== */}
+      {/* FEEDBACK DE AÇÃO (ESTORNO / ERRO)                        */}
+      {/* ======================================================== */}
+      {actionFeedback && typeof document !== 'undefined' && createPortal(
+        <div className="fixed bottom-5 right-5 z-[85] max-w-sm animate-in fade-in slide-in-from-bottom-3 duration-200">
+          <div className={`rounded-2xl shadow-xl border px-4 py-3 flex items-center gap-3 text-xs font-bold ${
+            actionFeedback.type === 'success'
+              ? 'bg-emerald-900 text-white border-emerald-700'
+              : 'bg-rose-900 text-white border-rose-700'
+          }`}>
+            {actionFeedback.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0" />
+            )}
+            <span className="leading-snug">{actionFeedback.message}</span>
+            <button
+              type="button"
+              onClick={() => setActionFeedback(null)}
+              className="p-1 rounded-lg hover:bg-white/10 text-white/80 hover:text-white cursor-pointer shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>,
+        document.body
+      )}
     </div>
   );
 };
