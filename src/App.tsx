@@ -927,7 +927,28 @@ const isExternalOperatorRoute = (): boolean => {
 
 export const App: React.FC = () => {
   const [currentUser, setCurrentUser] = useState<any>(null);
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const detectInstalledAppMode = (): boolean => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return (
+        window.matchMedia('(display-mode: standalone)').matches ||
+        window.matchMedia('(display-mode: fullscreen)').matches ||
+        window.matchMedia('(display-mode: window-controls-overlay)').matches ||
+        (window.navigator as any).standalone === true ||
+        window.location.search.includes('standalone=true') ||
+        (typeof document !== 'undefined' && document.referrer.includes('android-app://'))
+      );
+    } catch {
+      return false;
+    }
+  };
+
+  const [isFullscreen, setIsFullscreen] = useState(() => {
+    if (typeof document === 'undefined') return false;
+    return Boolean(document.fullscreenElement || (document as any).webkitFullscreenElement);
+  });
+  const userExitedAppFullscreenRef = useRef(false);
+  const wasFullscreenRef = useRef(false);
   const [isExternalCalculatorView, setIsExternalCalculatorView] = useState(() => isExternalCalculatorRoute());
   const [isExternalTvView, setIsExternalTvView] = useState(() => isExternalTvRoute());
   const [isExternalOperatorView, setIsExternalOperatorView] = useState(() => isExternalOperatorRoute());
@@ -948,23 +969,66 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     const onFullscreenChange = () => {
-      setIsFullscreen(!!document.fullscreenElement);
+      const active = Boolean(document.fullscreenElement || (document as any).webkitFullscreenElement);
+      if (wasFullscreenRef.current && !active) {
+        userExitedAppFullscreenRef.current = true;
+      }
+      wasFullscreenRef.current = active;
+      setIsFullscreen(active);
     };
     document.addEventListener('fullscreenchange', onFullscreenChange);
-    return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', onFullscreenChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+      document.removeEventListener('webkitfullscreenchange', onFullscreenChange);
+    };
   }, []);
 
-  const toggleFullscreen = () => {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen().catch((err) => {
-        console.error(`Erro ao tentar ativar tela cheia: ${err.message}`);
-      });
-    } else {
-      if (document.exitFullscreen) {
-        document.exitFullscreen().catch((err) => {
-          console.error(`Erro ao tentar sair da tela cheia: ${err.message}`);
-        });
+  const enterFullscreen = async (isManualAction = false): Promise<boolean> => {
+    if (typeof document === 'undefined') return false;
+    if (isManualAction) {
+      userExitedAppFullscreenRef.current = false;
+    }
+    const currentFs = document.fullscreenElement || (document as any).webkitFullscreenElement;
+    if (currentFs) return true;
+    const el: any = document.documentElement;
+    try {
+      if (el.requestFullscreen) {
+        await el.requestFullscreen();
+        return true;
       }
+      if (el.webkitRequestFullscreen) {
+        await el.webkitRequestFullscreen();
+        return true;
+      }
+    } catch {
+      return false;
+    }
+    return false;
+  };
+
+  const exitFullscreen = async () => {
+    if (typeof document === 'undefined') return;
+    userExitedAppFullscreenRef.current = true;
+    const currentFs = document.fullscreenElement || (document as any).webkitFullscreenElement;
+    if (!currentFs) return;
+    try {
+      if (document.exitFullscreen) {
+        await document.exitFullscreen();
+      } else if ((document as any).webkitExitFullscreen) {
+        await (document as any).webkitExitFullscreen();
+      }
+    } catch (err: any) {
+      console.error(`Erro ao tentar sair da tela cheia: ${err?.message || err}`);
+    }
+  };
+
+  const toggleFullscreen = () => {
+    const currentFs = document.fullscreenElement || (document as any).webkitFullscreenElement;
+    if (!currentFs) {
+      enterFullscreen(true);
+    } else {
+      exitFullscreen();
     }
   };
 
@@ -2163,7 +2227,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
   const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
   const [isInstallable, setIsInstallable] = useState(false);
   const [isIOS, setIsIOS] = useState(false);
-  const [isStandalone, setIsStandalone] = useState(false);
+  const [isStandalone, setIsStandalone] = useState(() => detectInstalledAppMode());
   const [showBiometricPrompt, setShowBiometricPrompt] = useState(false);
   const [biometricUser, setBiometricUser] = useState<SystemUser | null>(null);
   
@@ -2464,13 +2528,15 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
   useEffect(() => {
     isBiometricAvailable().then(setBiometricSupported);
 
-    // Detectar iOS e se é standalone
+    // Detectar iOS e se é aplicativo instalado (standalone/PWA)
     const userAgent = window.navigator.userAgent.toLowerCase();
     const isIOSDevice = /ipad|iphone|ipod/.test(userAgent) && !(window as any).MSStream;
-    const checkStandalone = window.matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone === true || window.location.search.includes('standalone=true');
+    const checkStandalone = detectInstalledAppMode();
     
     setIsIOS(isIOSDevice);
-    setIsStandalone(checkStandalone);
+    if (checkStandalone) {
+      setIsStandalone(true);
+    }
 
     const handleBeforeInstall = (e: any) => {
       console.log('PWA: beforeinstallprompt disparado!');
@@ -2598,6 +2664,52 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       window.removeEventListener('focus', clearBadge);
     };
   }, []);
+
+  // Tela cheia automática EXCLUSIVA para o aplicativo instalado (standalone/PWA).
+  // No navegador comum (!isStandalone), o sistema abre normalmente sem forçar tela cheia.
+  useEffect(() => {
+    if (!isStandalone || isExternalTvView || isExternalCalculatorView || showInstallExperience) {
+      return;
+    }
+
+    if (!userExitedAppFullscreenRef.current) {
+      enterFullscreen(false);
+    }
+
+    const handleFirstAppInteraction = (ev: Event) => {
+      if (userExitedAppFullscreenRef.current) return;
+      const target = ev.target as HTMLElement | null;
+      if (target && target.closest('[data-fullscreen-toggle="true"]')) return;
+      if (ev instanceof KeyboardEvent) {
+        if (ev.key === 'Escape' || ev.key === 'F11' || ['Shift', 'Control', 'Alt', 'Meta', 'Tab'].includes(ev.key)) {
+          return;
+        }
+      }
+      const currentFs = document.fullscreenElement || (document as any).webkitFullscreenElement;
+      if (!currentFs) {
+        enterFullscreen(false);
+      }
+    };
+
+    const handleEscapeExitFullscreen = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        const currentFs = document.fullscreenElement || (document as any).webkitFullscreenElement;
+        if (currentFs) {
+          exitFullscreen();
+        }
+      }
+    };
+
+    window.addEventListener('pointerdown', handleFirstAppInteraction, true);
+    window.addEventListener('keydown', handleFirstAppInteraction, true);
+    window.addEventListener('keydown', handleEscapeExitFullscreen, true);
+
+    return () => {
+      window.removeEventListener('pointerdown', handleFirstAppInteraction, true);
+      window.removeEventListener('keydown', handleFirstAppInteraction, true);
+      window.removeEventListener('keydown', handleEscapeExitFullscreen, true);
+    };
+  }, [isStandalone, isExternalTvView, isExternalCalculatorView, showInstallExperience]);
 
   useEffect(() => {
     let active = true;
@@ -15063,6 +15175,19 @@ Atenciosamente,
 
         <LoginChristmasBackdrop />
 
+        {isStandalone && !isLockOverlay && (
+          <button
+            type="button"
+            data-fullscreen-toggle="true"
+            onClick={toggleFullscreen}
+            className="fixed top-3 right-3 z-50 px-3 py-1.5 rounded-xl bg-slate-900/75 hover:bg-slate-800/90 text-cyan-200 border border-cyan-500/35 backdrop-blur-md text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 shadow-lg transition-all cursor-pointer active:scale-95"
+            title={isFullscreen ? 'Pressione ESC ou clique para sair da tela cheia' : 'Ativar Tela Cheia'}
+          >
+            {isFullscreen ? <Minimize2 size={13} className="text-cyan-400" /> : <Maximize2 size={13} className="text-cyan-400" />}
+            <span>{isFullscreen ? 'ESC p/ sair' : 'Tela Cheia'}</span>
+          </button>
+        )}
+
         <div className="relative z-10 flex items-center justify-center gap-3 sm:gap-5 lg:gap-10 w-full max-w-5xl px-1">
         <div className="w-full max-w-[355px] sm:max-w-[360px] md:max-w-[390px] lg:max-w-[400px] bg-[#0c1a2e]/85 backdrop-blur-2xl rounded-[2.5rem] px-5 py-5 sm:px-6 sm:py-6 shadow-[0_0_50px_rgba(8,145,178,0.25),0_20px_50px_rgba(0,0,0,0.8)] border border-cyan-500/30 relative z-10 animate-in fade-in zoom-in-95 duration-500 text-white">
            <div className="flex flex-col items-center mb-3">
@@ -15733,6 +15858,34 @@ Atenciosamente,
               <Download size={14} className="animate-bounce text-amber-300" />
               <span className="hidden xs:inline">Baixar Sistema</span>
               <span className="xs:hidden">Baixar</span>
+            </button>
+          )}
+
+          {/* Opção de Tela Cheia na Barra Superior */}
+          {!isIframe && (
+            <button
+              type="button"
+              data-fullscreen-toggle="true"
+              onClick={toggleFullscreen}
+              className={`px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl md:rounded-2xl transition-all shadow-xs active:scale-95 flex items-center gap-1.5 cursor-pointer font-black text-[10px] sm:text-xs uppercase tracking-wider border ${
+                isFullscreen
+                  ? 'bg-cyan-50 hover:bg-cyan-100 text-cyan-800 border-cyan-200/90'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200/90'
+              }`}
+              title={isFullscreen ? 'Sair da Tela Cheia (ou pressione Esc)' : 'Abrir em Tela Cheia'}
+              aria-label={isFullscreen ? 'Sair da Tela Cheia' : 'Abrir em Tela Cheia'}
+            >
+              {isFullscreen ? (
+                <>
+                  <Minimize2 size={14} className="text-cyan-700 shrink-0" />
+                  <span className="hidden sm:inline">Sair (Esc)</span>
+                </>
+              ) : (
+                <>
+                  <Maximize2 size={14} className="text-blue-600 shrink-0" />
+                  <span className="hidden sm:inline">Tela Cheia</span>
+                </>
+              )}
             </button>
           )}
 
@@ -16680,6 +16833,7 @@ Atenciosamente,
                     {/* Tela Cheia */}
                     <button
                       type="button"
+                      data-fullscreen-toggle="true"
                       onClick={() => {
                         toggleFullscreen();
                       }}
@@ -16690,7 +16844,7 @@ Atenciosamente,
                       ) : (
                         <Maximize2 size={18} className="text-blue-600 shrink-0" />
                       )}
-                      <span>{isFullscreen ? 'Sair da Tela Cheia' : 'Expandir Tela Cheia'}</span>
+                      <span>{isFullscreen ? 'Sair da Tela Cheia (Esc)' : 'Expandir Tela Cheia'}</span>
                     </button>
                   </div>
                 </div>
