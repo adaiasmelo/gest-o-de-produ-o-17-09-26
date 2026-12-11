@@ -1,5 +1,7 @@
-import React, { useEffect, useState } from 'react';
-import { Sparkles, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Download, Sparkles, X } from 'lucide-react';
+import { toPng } from 'html-to-image';
+import html2canvas from 'html2canvas';
 import cafeteriaTreeImg from '../assets/christmas/cafeteria-tree.png';
 import pineGarlandImg from '../assets/christmas/pine-garland.png';
 import tealBaubleImg from '../assets/christmas/teal-bauble.png';
@@ -235,26 +237,107 @@ interface ChristmasMessageModalProps {
 }
 
 export const ChristmasMessageModal: React.FC<ChristmasMessageModalProps> = ({ isOpen, onClose }) => {
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const [isDownloading, setIsDownloading] = useState(false);
+  const [isCapturingCard, setIsCapturingCard] = useState(false);
+
   useEffect(() => {
     if (!isOpen) return;
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !isDownloading) onClose();
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, isDownloading]);
+
+  const handleDownloadCard = async () => {
+    if (isDownloading || !cardRef.current) return;
+    setIsDownloading(true);
+    setIsCapturingCard(true);
+
+    try {
+      // Aguarda a remoção visual do botão X e dos botões inferiores antes da captura
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 70)))
+      );
+
+      const el = cardRef.current;
+      if (!el) return;
+
+      const imgs = Array.from(el.querySelectorAll('img')) as HTMLImageElement[];
+      await Promise.all(
+        imgs.map((img) =>
+          img.complete
+            ? Promise.resolve()
+            : new Promise<void>((res) => {
+                img.onload = () => res();
+                img.onerror = () => res();
+                setTimeout(res, 1500);
+              })
+        )
+      );
+
+      let dataUrl: string | null = null;
+      try {
+        dataUrl = await toPng(el, {
+          pixelRatio: 3,
+          cacheBust: false,
+          skipFonts: false,
+        });
+      } catch {
+        try {
+          dataUrl = await toPng(el, {
+            pixelRatio: 3,
+            cacheBust: false,
+            skipFonts: true,
+          });
+        } catch (err2) {
+          console.warn('Fallback para html2canvas ao exportar cartão de Natal:', err2);
+        }
+      }
+
+      if (!dataUrl || dataUrl.length < 1000) {
+        const canvas = await html2canvas(el, {
+          scale: 3,
+          useCORS: true,
+          allowTaint: true,
+          backgroundColor: null,
+          scrollX: 0,
+          scrollY: 0,
+        });
+        dataUrl = canvas.toDataURL('image/png', 1.0);
+      }
+
+      if (dataUrl) {
+        const link = document.createElement('a');
+        link.download = `Cartao_Natal_Manupackaging_${new Date().getFullYear()}.png`;
+        link.href = dataUrl;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+      }
+    } catch (err) {
+      console.error('Erro ao baixar cartão de Natal:', err);
+    } finally {
+      setIsCapturingCard(false);
+      setIsDownloading(false);
+    }
+  };
 
   if (!isOpen) return null;
 
   return (
     <div
       className="fixed inset-0 z-[100005] flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-200 no-print"
-      onClick={onClose}
+      onClick={() => {
+        if (!isDownloading) onClose();
+      }}
       role="dialog"
       aria-modal="true"
       aria-label="Mensagem de Natal Manupackaging"
     >
       <div
+        ref={cardRef}
         className="relative w-full max-w-xl rounded-[2rem] bg-gradient-to-b from-[#0c1e33] via-[#081728] to-[#06111e] border border-amber-300/30 shadow-[0_25px_70px_rgba(0,0,0,0.85),0_0_45px_rgba(6,182,212,0.2)] overflow-hidden text-white px-6 py-7 sm:px-8 flex flex-col items-center"
         onClick={(e) => e.stopPropagation()}
       >
@@ -271,14 +354,16 @@ export const ChristmasMessageModal: React.FC<ChristmasMessageModalProps> = ({ is
           className="absolute -top-4 -left-4 w-32 sm:w-40 h-auto opacity-70 scale-x-[-1] pointer-events-none select-none"
         />
 
-        <button
-          type="button"
-          onClick={onClose}
-          className="absolute top-4 right-4 z-30 w-9 h-9 rounded-full bg-slate-900/80 hover:bg-slate-800 border border-white/15 text-slate-200 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
-          aria-label="Fechar mensagem"
-        >
-          <X size={17} />
-        </button>
+        {!isCapturingCard && (
+          <button
+            type="button"
+            onClick={onClose}
+            className="absolute top-4 right-4 z-30 w-9 h-9 rounded-full bg-slate-900/80 hover:bg-slate-800 border border-white/15 text-slate-200 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+            aria-label="Fechar mensagem"
+          >
+            <X size={17} />
+          </button>
+        )}
 
         <div className="relative z-10 flex flex-col items-center text-center mt-2">
           <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-[0.22em] text-amber-300 mb-1">
@@ -301,7 +386,7 @@ export const ChristmasMessageModal: React.FC<ChristmasMessageModalProps> = ({ is
             </div>
           </div>
 
-          <div className="max-w-md space-y-2.5 text-xs sm:text-[13px] text-cyan-100/90 leading-relaxed mb-5">
+          <div className="max-w-md space-y-2.5 text-xs sm:text-[13px] text-cyan-100/90 leading-relaxed">
             <p>
               Agradecemos a cada colaborador pelo empenho, dedicação e trabalho em equipe ao longo de todo este ano.
             </p>
@@ -310,13 +395,26 @@ export const ChristmasMessageModal: React.FC<ChristmasMessageModalProps> = ({ is
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-7 py-2.5 rounded-xl bg-gradient-to-r from-[#065266] to-cyan-700 hover:from-cyan-700 hover:to-cyan-600 border border-cyan-400/30 text-[11px] font-black uppercase tracking-widest text-white shadow-lg transition-all cursor-pointer"
-          >
-            Continuar para o Login
-          </button>
+          {!isCapturingCard && (
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={handleDownloadCard}
+                disabled={isDownloading}
+                className="px-5 py-2.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-300/45 text-[11px] font-black uppercase tracking-widest text-amber-200 shadow-lg transition-all cursor-pointer flex items-center gap-2 disabled:opacity-60"
+              >
+                <Download size={14} className="text-amber-300 shrink-0" />
+                <span>{isDownloading ? 'Gerando Imagem...' : 'Baixar Cartão'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-7 py-2.5 rounded-xl bg-gradient-to-r from-[#065266] to-cyan-700 hover:from-cyan-700 hover:to-cyan-600 border border-cyan-400/30 text-[11px] font-black uppercase tracking-widest text-white shadow-lg transition-all cursor-pointer"
+              >
+                Continuar para o Login
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </div>
