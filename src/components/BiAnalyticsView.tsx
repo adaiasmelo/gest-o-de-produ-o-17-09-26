@@ -12,7 +12,11 @@ import {
 } from 'recharts';
 import { Employee } from '../types';
 import { StoppageParetoCard } from './StoppageParetoCard';
-import { evaluateEcoAForBonus } from '../utils/bonusRuleHelpers';
+import {
+  evaluateEcoAForBonus,
+  isNewBonusRulesCycle,
+  calculateProportionalWastePenalty
+} from '../utils/bonusRuleHelpers';
 
 interface BiAnalyticsViewProps {
   productionData: any[];
@@ -81,6 +85,7 @@ export const BiAnalyticsView: React.FC<BiAnalyticsViewProps> = ({
 }) => {
   const effectiveWasteLimit = wasteLimit !== undefined ? wasteLimit : 8.0;
   const activeRefMonth = targetMonth || dashboardMonth;
+  const isNewRulesActiveMonth = Boolean(activeRefMonth && isNewBonusRulesCycle(activeRefMonth));
   // 100% Consistent Filter replicating App.tsx logic for data validity
   const processedDataFiltered = useMemo(() => {
     if (!Array.isArray(productionData)) return [];
@@ -576,6 +581,7 @@ export const BiAnalyticsView: React.FC<BiAnalyticsViewProps> = ({
       netProd: number;
       waste: number;
       ecoA: number;
+      rawEcoA: number;
       ecoB: number;
       borra: number;
       logsCount: number;
@@ -615,6 +621,7 @@ export const BiAnalyticsView: React.FC<BiAnalyticsViewProps> = ({
           netProd: 0,
           waste: 0,
           ecoA: 0,
+          rawEcoA: 0,
           ecoB: 0,
           borra: 0,
           logsCount: 0
@@ -624,7 +631,9 @@ export const BiAnalyticsView: React.FC<BiAnalyticsViewProps> = ({
       acc[opKey][m].netProd += (e.netWeight || 0);
       const entryDate = e.date || '';
       const isFromNov2026 = entryDate >= '2026-11-01';
-      const evaluatedEcoA = evaluateEcoAForBonus(e).evaluatedEcoAKg;
+      const ecoAEval = evaluateEcoAForBonus(e);
+      const evaluatedEcoA = ecoAEval.evaluatedEcoAKg;
+      const eligibleRawEcoA = ecoAEval.ecoACountsForDiscount ? ecoAEval.rawEcoAKg : 0;
 
       // Regra de Eco B: ECOBM é manutenção e isento da meta do operador; apenas ECOBP com desconto conta
       const entryEcoB = isFromNov2026
@@ -638,6 +647,7 @@ export const BiAnalyticsView: React.FC<BiAnalyticsViewProps> = ({
       const entryBorra = Number(e.borraTotal) || 0;
       acc[opKey][m].waste += (evaluatedEcoA + entryEcoB + entryBorra);
       acc[opKey][m].ecoA += evaluatedEcoA;
+      acc[opKey][m].rawEcoA += eligibleRawEcoA;
       acc[opKey][m].ecoB += entryEcoB;
       acc[opKey][m].borra += entryBorra;
       acc[opKey][m].logsCount += 1;
@@ -692,10 +702,16 @@ export const BiAnalyticsView: React.FC<BiAnalyticsViewProps> = ({
       const monthProd = monthItem ? monthItem.netProd : 0;
       const monthWaste = monthItem ? monthItem.waste : 0;
       const monthEcoA = monthItem ? monthItem.ecoA : 0;
+      const monthRawEcoA = monthItem ? monthItem.rawEcoA : 0;
       const monthEcoB = monthItem ? monthItem.ecoB : 0;
       const monthBorra = monthItem ? monthItem.borra : 0;
+      const monthEcoBPlusBorra = monthEcoB + monthBorra;
       const monthWasteIdx = (monthProd + monthWaste) === 0 ? 0 : (monthWaste / (monthProd + monthWaste)) * 100;
-      const hasMonthProd = !!monthItem && (monthProd > 0 || monthWaste > 0);
+      const monthEcoARatePct =
+        monthRawEcoA <= 0 ? 0 : monthProd <= 0 ? 100 : (monthRawEcoA / (monthProd + monthRawEcoA)) * 100;
+      const monthEcoBRatePct =
+        monthEcoBPlusBorra <= 0 ? 0 : monthProd <= 0 ? 100 : (monthEcoBPlusBorra / (monthProd + monthEcoBPlusBorra)) * 100;
+      const hasMonthProd = !!monthItem && (monthProd > 0 || monthWaste > 0 || monthRawEcoA > 0);
 
       list.push({
         operator: displayNames[opKey],
@@ -711,9 +727,12 @@ export const BiAnalyticsView: React.FC<BiAnalyticsViewProps> = ({
         monthProd,
         monthWaste,
         monthEcoA,
+        monthRawEcoA,
         monthEcoB,
         monthBorra,
         monthWasteIdx,
+        monthEcoARatePct,
+        monthEcoBRatePct,
         hasMonthProd
       });
     });
@@ -767,9 +786,11 @@ export const BiAnalyticsView: React.FC<BiAnalyticsViewProps> = ({
             </div>
             <h2 className="text-xl sm:text-2xl font-black uppercase tracking-tight">Evolução Histórica das Equipes</h2>
             <p className="text-xs text-slate-300 font-medium mt-1 leading-relaxed max-w-2xl">
-              {activeRefMonth 
-                ? `Cálculo analítico do mês de referência: ${translateMonthYear(activeRefMonth)}. Regra oficial da tolerância de ${effectiveWasteLimit.toFixed(1).replace('.', ',')}%: Isenção total para perdas de até ${effectiveWasteLimit.toFixed(2).replace('.', ',')}%. Acima de ${effectiveWasteLimit.toFixed(2).replace('.', ',')}%, desconto linear de R$ 5,00 por décimo (0,10%) excedente.`
-                : `Cálculo analítico idêntico e sincronizado ao BI Extrusão. Isenção total até ${effectiveWasteLimit.toFixed(2).replace('.', ',')}% de perda; acima de ${effectiveWasteLimit.toFixed(2).replace('.', ',')}%, desconto linear de R$ 5,00 por cada décimo (0,10%) que passar do limite.`}
+              {activeRefMonth
+                ? (isNewRulesActiveMonth
+                    ? `Cálculo analítico de ${translateMonthYear(activeRefMonth)} (vigência a partir de 01/11/2026): Eco A e Eco B separados com isenção até ${effectiveWasteLimit.toFixed(1).replace('.', ',')}% e desconto proporcional de ${effectiveWasteLimit.toFixed(1).replace('.', ',')}% a 10,0% (teto máximo de 10% cada).`
+                    : `Cálculo analítico do mês de referência: ${translateMonthYear(activeRefMonth)} (regra pré-novembro/2026). Isenção total para perdas de até ${effectiveWasteLimit.toFixed(2).replace('.', ',')}% e desconto linear de R$ 5,00 por décimo (0,10%) excedente.`)
+                : `Cálculo analítico idêntico e sincronizado ao BI Extrusão. Isenção total até ${effectiveWasteLimit.toFixed(2).replace('.', ',')}% de perda; a partir de 01/11/2026 aplicam-se tetos de 10% para Eco A e 10% para Eco B (faixa 8%→10%).`}
             </p>
           </div>
           <div className="flex items-center gap-3 bg-slate-800/80 px-4 py-3 rounded-2xl border border-slate-700/60 shrink-0">
@@ -1790,11 +1811,13 @@ export const BiAnalyticsView: React.FC<BiAnalyticsViewProps> = ({
                       </th>
                       <th className="px-4 py-3 text-right text-amber-600">
                         <div className="flex items-center justify-end gap-1">
-                          Desconto Linear
+                          {isNewRulesActiveMonth ? 'Desconto Refugo (A/B)' : 'Desconto Linear'}
                           <span className="group relative inline-block cursor-help align-middle text-slate-400">
                             <Info size={10} className="hover:text-slate-600 inline" />
-                            <span className="pointer-events-none absolute top-full right-0 mt-1.5 w-56 bg-slate-900 border border-slate-700 text-white text-[9px] font-semibold py-1.5 px-2 rounded-lg shadow-xl opacity-0 group-hover:opacity-100 transition-opacity duration-200 z-[100] text-center normal-case tracking-normal">
-                              Regra Oficial: Perda ≤ {effectiveWasteLimit.toFixed(1).replace('.', ',')}% é 100% isenta (0% desconto). Acima de {effectiveWasteLimit.toFixed(1).replace('.', ',')}%, desconto linear de R$ 5,00 por cada décimo (0,10%) que passar (R$ 50,00 por 1%).
+                            <span className="pointer-events-none absolute top-full right-0 mt-1.5 w-60 bg-slate-900 border border-slate-700 text-white text-[9px] font-semibold py-1.5 px-2 rounded-lg shadow-xl opacity-0 group-hover:opacity-100 transition-opacity duration-200 z-[100] text-center normal-case tracking-normal">
+                              {isNewRulesActiveMonth
+                                ? `Vigência desde 01/11/2026: Eco A (teto 10%) e Eco B (teto 10%) isentos até ${effectiveWasteLimit.toFixed(1).replace('.', ',')}% e proporcionais de ${effectiveWasteLimit.toFixed(1).replace('.', ',')}% até 10,0%.`
+                                : `Regra Pré-Nov/2026: Perda ≤ ${effectiveWasteLimit.toFixed(1).replace('.', ',')}% é 100% isenta. Acima de ${effectiveWasteLimit.toFixed(1).replace('.', ',')}%, desconto linear de R$ 5,00 por cada décimo (0,10%) excedente.`}
                             </span>
                           </span>
                         </div>
@@ -1805,7 +1828,9 @@ export const BiAnalyticsView: React.FC<BiAnalyticsViewProps> = ({
                           <span className="group relative inline-block cursor-help align-middle text-slate-400">
                             <Info size={10} className="hover:text-slate-600 inline" />
                             <span className="pointer-events-none absolute top-full right-0 mt-1.5 w-52 bg-slate-900 border border-slate-700 text-white text-[9px] font-semibold py-1.5 px-2 rounded-lg shadow-xl opacity-0 group-hover:opacity-100 transition-opacity duration-200 z-[100] text-center normal-case tracking-normal">
-                              Valor final do bônus após o desconto linear por perdas excedentes acima de {effectiveWasteLimit.toFixed(1).replace('.', ',')}% (Base: R$ {metaMensalBonus.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}).
+                              {isNewRulesActiveMonth
+                                ? `Valor após descontos de Eco A e Eco B (8%→10%, teto 10% cada) na base R$ ${metaMensalBonus.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}.`
+                                : `Valor final do bônus após o desconto linear por perdas excedentes acima de ${effectiveWasteLimit.toFixed(1).replace('.', ',')}% (Base: R$ ${metaMensalBonus.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}).`}
                             </span>
                           </span>
                         </div>
@@ -1904,26 +1929,41 @@ export const BiAnalyticsView: React.FC<BiAnalyticsViewProps> = ({
                                 if (activeRefMonth && !op.hasMonthProd) {
                                   return <span className="text-slate-400 italic font-semibold text-[10px]">Sem apontamento</span>;
                                 }
-                                const targetIdx = activeRefMonth ? op.monthWasteIdx : op.averageWasteIdx;
                                 let discountPct = 0;
                                 let lossAmt = 0;
-                                if (targetIdx > effectiveWasteLimit) {
-                                  const excessPoints = targetIdx - effectiveWasteLimit;
-                                  const tenths = excessPoints / 0.1;
-                                  lossAmt = Math.min(metaMensalBonus, Math.max(0, tenths * 5.0));
-                                  discountPct = metaMensalBonus > 0 ? (lossAmt / metaMensalBonus) * 100 : 0;
+                                let ecoADisc = 0;
+                                let ecoBDisc = 0;
+                                if (isNewRulesActiveMonth) {
+                                  const upperCap = effectiveWasteLimit + 2.0;
+                                  ecoADisc = calculateProportionalWastePenalty(op.monthEcoARatePct || 0, effectiveWasteLimit, upperCap, 10);
+                                  ecoBDisc = calculateProportionalWastePenalty(op.monthEcoBRatePct || 0, effectiveWasteLimit, upperCap, 10);
+                                  discountPct = Number((ecoADisc + ecoBDisc).toFixed(2));
+                                  lossAmt = (metaMensalBonus * discountPct) / 100;
+                                } else {
+                                  const targetIdx = activeRefMonth ? op.monthWasteIdx : op.averageWasteIdx;
+                                  if (targetIdx > effectiveWasteLimit) {
+                                    const excessPoints = targetIdx - effectiveWasteLimit;
+                                    const tenths = excessPoints / 0.1;
+                                    lossAmt = Math.min(metaMensalBonus, Math.max(0, tenths * 5.0));
+                                    discountPct = metaMensalBonus > 0 ? (lossAmt / metaMensalBonus) * 100 : 0;
+                                  }
                                 }
 
                                 if (discountPct === 0) {
                                   return <span className="text-emerald-700 font-black bg-emerald-50 px-2 py-1 rounded-lg">0,0% (Meta ≤{effectiveWasteLimit.toFixed(0)}%)</span>;
                                 }
                                 if (discountPct >= 100) {
-                                  return <span className="text-rose-600 font-black bg-rose-50 px-2 py-1 rounded-lg">100,0% (-R$ 300)</span>;
+                                  return <span className="text-rose-600 font-black bg-rose-50 px-2 py-1 rounded-lg">100,0% (-R$ {metaMensalBonus.toFixed(0)})</span>;
                                 }
                                 return (
                                   <div className="flex flex-col items-end">
                                     <span className="text-amber-800 font-black">{discountPct.toFixed(1).replace('.', ',')}%</span>
                                     <span className="text-[8.5px] text-slate-400 font-bold">-R$ {lossAmt.toFixed(2).replace('.', ',')}</span>
+                                    {isNewRulesActiveMonth && (
+                                      <span className="text-[8px] text-slate-500 font-bold">
+                                        Eco A: -{ecoADisc.toFixed(1)}% | Eco B: -{ecoBDisc.toFixed(1)}%
+                                      </span>
+                                    )}
                                   </div>
                                 );
                               })()}
@@ -1938,14 +1978,22 @@ export const BiAnalyticsView: React.FC<BiAnalyticsViewProps> = ({
                                     </div>
                                   );
                                 }
-                                const targetIdx = activeRefMonth ? op.monthWasteIdx : op.averageWasteIdx;
                                 let discountPct = 0;
                                 let lossAmt = 0;
-                                if (targetIdx > effectiveWasteLimit) {
-                                  const excessPoints = targetIdx - effectiveWasteLimit;
-                                  const tenths = excessPoints / 0.1;
-                                  lossAmt = Math.min(metaMensalBonus, Math.max(0, tenths * 5.0));
-                                  discountPct = metaMensalBonus > 0 ? (lossAmt / metaMensalBonus) * 100 : 0;
+                                if (isNewRulesActiveMonth) {
+                                  const upperCap = effectiveWasteLimit + 2.0;
+                                  const ecoADisc = calculateProportionalWastePenalty(op.monthEcoARatePct || 0, effectiveWasteLimit, upperCap, 10);
+                                  const ecoBDisc = calculateProportionalWastePenalty(op.monthEcoBRatePct || 0, effectiveWasteLimit, upperCap, 10);
+                                  discountPct = Number((ecoADisc + ecoBDisc).toFixed(2));
+                                  lossAmt = (metaMensalBonus * discountPct) / 100;
+                                } else {
+                                  const targetIdx = activeRefMonth ? op.monthWasteIdx : op.averageWasteIdx;
+                                  if (targetIdx > effectiveWasteLimit) {
+                                    const excessPoints = targetIdx - effectiveWasteLimit;
+                                    const tenths = excessPoints / 0.1;
+                                    lossAmt = Math.min(metaMensalBonus, Math.max(0, tenths * 5.0));
+                                    discountPct = metaMensalBonus > 0 ? (lossAmt / metaMensalBonus) * 100 : 0;
+                                  }
                                 }
                                 const bonusAmt = Math.max(0, metaMensalBonus - lossAmt);
 

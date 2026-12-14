@@ -10,7 +10,14 @@ import { isEmployeeSilenced, isCollaboratorSilenced, getSilencedNamesSet } from 
 import { isOperatorOnVacation, getVacationingOperatorNamesSet } from '../utils/vacationUtils';
 import { triggerHaptic } from '../utils/haptics';
 import { getEremaStandardGoal, DEFAULT_EREMA_STANDARD_GOAL } from '../utils/ribbonStandardGoals';
-import { evaluateExtrusionStoppageAbatement, ParsedStop, evaluateEremaProductivityAndStops, evaluateEcoAForBonus } from '../utils/bonusRuleHelpers';
+import {
+  evaluateExtrusionStoppageAbatement,
+  ParsedStop,
+  evaluateEremaProductivityAndStops,
+  evaluateEcoAForBonus,
+  isNewBonusRulesDate,
+  getDefaultIncidentPenaltyPercent
+} from '../utils/bonusRuleHelpers';
 
 
 interface EcoBReasonCardProps {
@@ -3736,22 +3743,8 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                             value={formData.bonusOccurrenceType || 'informacao_falsa'}
                             onChange={(e) => {
                               const val = e.target.value;
-                              let defaultDiscount = 20;
-                              if (val === 'informacao_falsa' || val === 'falta_injustificada' || val === 'atestado' || val === 'advertencia_escrita' || val === 'uso_celular_reincidente' || val === 'fumar_reincidente' || val === 'nao_uso_epi_reincidente') {
-                                defaultDiscount = 100;
-                              } else if (val === 'parada_limpeza_nao_realizada') {
-                                defaultDiscount = 50;
-                              } else if (val === 'saida_nao_comunicada') {
-                                defaultDiscount = 35;
-                              } else if (val === 'meta_maquina_nao_atingida') {
-                                defaultDiscount = 30;
-                              } else if (val === 'limpeza_excessiva' || val === 'devolucao_externa' || val === 'reclamacao_interna' || val === 'materia_prima_molhada' || val === 'uso_celular' || val === 'fumar_trabalho' || val === 'nao_uso_epi' || val === 'partida_demorada' || val === 'atraso_injustificado') {
-                                defaultDiscount = 20;
-                              } else if (val === 'mau_preenchimento' || val === 'saida_mais_cedo' || val === 'atraso_justificado') {
-                                defaultDiscount = 10;
-                              } else if (val === 'atraso_10min' || val === 'hora_extra_nao_autorizada') {
-                                defaultDiscount = 1;
-                              }
+                              const isNewLaunchRule = isNewBonusRulesDate(formData.date);
+                              const defaultDiscount = getDefaultIncidentPenaltyPercent(val, formData.date);
                               
                               setFormData(prev => ({
                                 ...prev,
@@ -3760,47 +3753,87 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                                 infractionType: val === 'informacao_falsa' 
                                   ? '🚨 Informação Falsa (Desqualificação Imediata)' 
                                   : val === 'parada_limpeza_nao_realizada'
-                                    ? '🛑 Parada de Limpeza Não Realizada (50% Desc. no Ranking)'
+                                    ? (isNewLaunchRule
+                                        ? '🛑 Parada de Limpeza Não Realizada (-20% Bônus / -50% Ranking)'
+                                        : '🛑 Parada de Limpeza Não Realizada (-50% Bônus / -50% Ranking)')
                                     : val === 'materia_prima_molhada'
                                       ? '💧 Abastecimento c/ Matéria-Prima Molhada (-20%)'
                                       : `Ocorrência: ${val}`,
-                                penaltyType: val === 'informacao_falsa' ? 'disqualify' : 'deduction_percent',
+                                penaltyType: defaultDiscount >= 100 ? 'disqualify' : 'deduction_percent',
                                 deductionValue: defaultDiscount
                               }));
                             }}
                             className="w-full bg-white border border-amber-300 rounded-xl px-2.5 py-1.5 text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500/30 h-8 cursor-pointer shadow-2xs"
                           >
-                            <optgroup label="1. Qualidade">
-                              <option value="devolucao_externa">📦 Erro Operacional / Devolução Externa (-20%)</option>
-                              <option value="reclamacao_interna">⚠️ Reclamação Interna (-20%)</option>
-                              <option value="materia_prima_molhada">💧 Abastecimento com Matéria-Prima Molhada (-20%)</option>
-                              <option value="mau_preenchimento">📝 Mau Preenchimento de Apontamento (-10%)</option>
-                            </optgroup>
-                            <optgroup label="2. Assiduidade & Comportamento">
-                              <option value="atestado">🏥 Atestado Médico (-100%)</option>
-                              <option value="falta_injustificada">❌ Falta sem Justificativa (-100%)</option>
-                              <option value="advertencia_escrita">⚠️ Advertência por Escrito (-100%)</option>
-                              <option value="atraso_10min">⏰ Atraso (-1% a cada 10 min)</option>
-                              <option value="hora_extra_nao_autorizada">⏱️ Hora Extra Não Autorizada (-1% a cada 10 min)</option>
-                              <option value="uso_celular">📱 Uso de Celular no Trabalho (-20%)</option>
-                              <option value="uso_celular_reincidente">📱 Uso de Celular Reincidente (-100%)</option>
-                              <option value="fumar_trabalho">🚬 Fumar no Trabalho (-20%)</option>
-                              <option value="fumar_reincidente">🚬 Fumar no Trabalho Reincidente (-100%)</option>
-                              <option value="nao_uso_epi">🦺 Não Uso de EPIs (-20%)</option>
-                              <option value="nao_uso_epi_reincidente">🦺 Não Uso de EPIs Reincidente (-100%)</option>
-                              <option value="saida_mais_cedo">🚪 Saída Antecipada Comunicada (-10%)</option>
-                              <option value="saida_nao_comunicada">🚪 Saída Antecipada Não Comunicada (-35%)</option>
-                              <option value="atraso_injustificado">⏰ Atraso Injustificado (-20%)</option>
-                              <option value="atraso_justificado">⚠️ Atraso Justificado (-10%)</option>
-                            </optgroup>
-                            <optgroup label="3. Operacional & Paradas de Máquina">
-                              <option value="parada_limpeza_nao_realizada">🛑 Parada de Limpeza Não Realizada (50% Desc. no Ranking)</option>
-                              <option value="informacao_falsa">🚨 Informação Falsa / Fraude (100% Desconto)</option>
-                              <option value="limpeza_excessiva">⏱️ Limpeza de Matriz &gt; 30 min (20% Desconto no Bônus)</option>
-                              <option value="meta_maquina_nao_atingida">📉 Meta de Produção Não Atingida (30% Desconto)</option>
-                              <option value="partida_demorada">⏳ Partida de Máquina Demorada (20% Desconto)</option>
-                              <option value="outra">📝 Outra Ocorrência Personalizada...</option>
-                            </optgroup>
+                            {isNewBonusRulesDate(formData.date) ? (
+                              <>
+                                <optgroup label="1. Qualidade, Erro Operacional e Apontamento (Desde 01/11/2026)">
+                                  <option value="devolucao_externa">📦 Erro Operacional / Devolução Externa (-10% | Teto 10%)</option>
+                                  <option value="reclamacao_interna">⚠️ Qualidade / Reclamação Interna (-20% | Teto 20%)</option>
+                                  <option value="materia_prima_molhada">💧 Qualidade / Matéria-Prima Molhada (-20% | Teto 20%)</option>
+                                  <option value="mau_preenchimento">📝 Mau Preenchimento de Apontamento (-10% | Teto 10%)</option>
+                                </optgroup>
+                                <optgroup label="2. RH, Segurança e Comportamento">
+                                  <option value="atestado">🏥 Atestado Médico (-100% — Perda Total)</option>
+                                  <option value="falta_injustificada">❌ Falta sem Justificativa (-100% — Perda Total)</option>
+                                  <option value="atraso_injustificado">⏰ Atraso Não Justificado (-100% — Perda Total)</option>
+                                  <option value="advertencia_escrita">⚠️ Medida Disciplinar / Advertência (-100% — Perda Total)</option>
+                                  <option value="atraso_10min">⏰ RH: Atraso (-1% / 10 min | Teto 10%)</option>
+                                  <option value="hora_extra_nao_autorizada">⏱️ RH: Hora Extra Não Autorizada (-1% / 10 min | Teto 10%)</option>
+                                  <option value="atraso_justificado">⚠️ RH: Atraso Justificado (-5% | Teto 10%)</option>
+                                  <option value="saida_mais_cedo">🚪 RH: Saída Antecipada Comunicada (-10% | Teto 10%)</option>
+                                  <option value="saida_nao_comunicada">🚪 RH: Saída Não Comunicada (-10% | Teto 10%)</option>
+                                  <option value="uso_celular">📱 Erro Op.: Uso de Celular (-10% | Teto 10%)</option>
+                                  <option value="uso_celular_reincidente">📱 Medida Disciplinar: Celular Reincidente (-100%)</option>
+                                  <option value="fumar_trabalho">🚬 Segurança: Fumar no Trabalho (-10% | Teto 10%)</option>
+                                  <option value="fumar_reincidente">🚬 Falta Grave: Fumar Reincidente (-100%)</option>
+                                  <option value="nao_uso_epi">🦺 Segurança: Não Uso de EPIs (-10% | Teto 10%)</option>
+                                  <option value="nao_uso_epi_reincidente">🦺 Falta Grave: Não Uso de EPIs Reincidente (-100%)</option>
+                                </optgroup>
+                                <optgroup label="3. Paradas de Máquina &amp; Operacional">
+                                  <option value="parada_limpeza_nao_realizada">🛑 Paradas: Limpeza Não Realizada (-20% Bônus / -50% Ranking)</option>
+                                  <option value="limpeza_excessiva">⏱️ Paradas: Limpeza &gt; 30 min (0,5%/min até -20% Teto)</option>
+                                  <option value="partida_demorada">⏳ Paradas: Partida Demorada (-15% | Teto 20%)</option>
+                                  <option value="informacao_falsa">🚨 Informação Falsa / Fraude (-100% — Perda Total)</option>
+                                  <option value="meta_maquina_nao_atingida">📉 Meta de Produção Não Atingida (-30%)</option>
+                                  <option value="outra">📝 Outra Ocorrência Personalizada...</option>
+                                </optgroup>
+                              </>
+                            ) : (
+                              <>
+                                <optgroup label="1. Qualidade &amp; Apontamento (Regra Pré-Nov/2026)">
+                                  <option value="devolucao_externa">📦 Devolução Externa (-20%)</option>
+                                  <option value="reclamacao_interna">⚠️ Reclamação Interna (-20%)</option>
+                                  <option value="materia_prima_molhada">💧 Matéria-Prima Molhada (-20%)</option>
+                                  <option value="mau_preenchimento">📝 Mau Preenchimento de Apontamento (-10%)</option>
+                                </optgroup>
+                                <optgroup label="2. RH, Segurança e Comportamento (Pré-Nov/2026)">
+                                  <option value="atestado">🏥 Atestado Médico (-100%)</option>
+                                  <option value="falta_injustificada">❌ Falta sem Justificativa (-100%)</option>
+                                  <option value="atraso_injustificado">⏰ Atraso Sem Justificativa (-20%)</option>
+                                  <option value="advertencia_escrita">⚠️ Medida Disciplinar / Advertência (-100%)</option>
+                                  <option value="atraso_10min">⏰ Atraso (-1% / 10 min)</option>
+                                  <option value="hora_extra_nao_autorizada">⏱️ Hora Extra Não Autorizada (-1% / 10 min)</option>
+                                  <option value="atraso_justificado">⚠️ Atraso Justificado (-5%)</option>
+                                  <option value="saida_mais_cedo">🚪 Saída Antecipada Comunicada (-10%)</option>
+                                  <option value="saida_nao_comunicada">🚪 Saída Não Comunicada (-35%)</option>
+                                  <option value="uso_celular">📱 Uso de Celular (-20%)</option>
+                                  <option value="uso_celular_reincidente">📱 Celular Reincidente (-100%)</option>
+                                  <option value="fumar_trabalho">🚬 Fumar no Trabalho (-20%)</option>
+                                  <option value="fumar_reincidente">🚬 Fumar Reincidente (-100%)</option>
+                                  <option value="nao_uso_epi">🦺 Não Uso de EPIs (-20%)</option>
+                                  <option value="nao_uso_epi_reincidente">🦺 Não Uso de EPIs Reincidente (-100%)</option>
+                                </optgroup>
+                                <optgroup label="3. Paradas &amp; Operacional (Pré-Nov/2026)">
+                                  <option value="parada_limpeza_nao_realizada">🛑 Parada de Limpeza Não Realizada (-50%)</option>
+                                  <option value="limpeza_excessiva">⏱️ Limpeza &gt; 30 min (-20%)</option>
+                                  <option value="partida_demorada">⏳ Partida Demorada (-15%)</option>
+                                  <option value="informacao_falsa">🚨 Informação Falsa / Fraude (-100%)</option>
+                                  <option value="meta_maquina_nao_atingida">📉 Meta de Produção Não Atingida (-30%)</option>
+                                  <option value="outra">📝 Outra Ocorrência Personalizada...</option>
+                                </optgroup>
+                              </>
+                            )}
                           </select>
                         </div>
 

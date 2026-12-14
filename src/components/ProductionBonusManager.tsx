@@ -32,7 +32,16 @@ import {
   evaluateTapeProductivityAndLosses,
   DailyGoalAuditItem,
   evaluateEmployeeDailyGoalEntry,
-  evaluateEcoAForBonus
+  evaluateEcoAForBonus,
+  BONUS_CRITERIA_WEIGHTS,
+  BONUS_CRITERIA_DEFINITIONS,
+  BonusCriterionKey,
+  calculateProportionalWastePenalty,
+  calculateCleaningExcessPenaltyPct,
+  classifyBonusIncident,
+  isNewBonusRulesCycle,
+  isNewBonusRulesDate,
+  getDefaultIncidentPenaltyPercent
 } from '../utils/bonusRuleHelpers';
 
 export type BonusIncidentType = 
@@ -308,50 +317,44 @@ const comparePayrollRowsForReport = (
   return normalizeTextSimple(empA.name).localeCompare(normalizeTextSimple(empB.name), 'pt-BR');
 };
 
-const getIncidentTypeLabel = (type?: string): string => {
+const getIncidentTypeLabel = (type?: string, dateOrCycle?: string): string => {
+  const isNewRule = isNewBonusRulesDate(dateOrCycle);
   switch (type) {
-    case 'informacao_falsa': return '🚨 Informação Falsa';
-    case 'saida_mais_cedo': return 'Saída Comunicada';
-    case 'saida_nao_comunicada': return 'Saída SEM Avisar';
-    case 'parada_limpeza_nao_realizada': return 'Limpeza Não Realizada (-20% Bônus)';
-    case 'limpeza_excessiva': return 'Limpeza > 30 min (-20%)';
-    case 'partida_demorada': return 'Partida Demorada';
-    case 'atestado': return 'Atestado';
-    case 'atraso_injustificado': return 'Atraso Injust.';
-    case 'atraso_justificado': return 'Atraso Just.';
-    case 'falta_injustificada': return 'Falta Injust.';
-    case 'falta_justificada': return 'Falta Just.';
+    case 'informacao_falsa': return '🚨 Informação Falsa (-100%)';
+    case 'saida_mais_cedo': return isNewRule ? 'RH: Saída Comunicada (-10%)' : 'Saída Mais Cedo (Com Avisos)';
+    case 'saida_nao_comunicada': return isNewRule ? 'RH: Saída Não Comunicada (-10%)' : 'Saída Não Comunicada (-35%)';
+    case 'parada_limpeza_nao_realizada': return isNewRule ? 'Paradas: Limpeza Não Realizada (-20% Bônus)' : 'Parada Limpeza Não Realizada (-50%)';
+    case 'limpeza_excessiva': return isNewRule ? 'Paradas: Limpeza > 30 min (0,5%/min até 20%)' : 'Limpeza > 30 min (-20%)';
+    case 'partida_demorada': return isNewRule ? 'Paradas: Partida Demorada (-15%)' : 'Partida Demorada (-15%)';
+    case 'atestado': return 'Atestado Médico (-100%)';
+    case 'atraso_injustificado': return isNewRule ? 'Atraso Não Justificado (-100%)' : 'Atraso Sem Justificativa (-20%)';
+    case 'atraso_justificado': return isNewRule ? 'RH: Atraso Justificado (-5%)' : 'Atraso Justificado (-5%)';
+    case 'falta_injustificada': return 'Falta Injustificada (-100%)';
+    case 'falta_justificada': return 'Falta Justificada (-100%)';
     case 'meta_maquina_nao_atingida': return 'Meta Máquina';
-    case 'uso_celular': return 'Uso de Celular (-20%)';
+    case 'uso_celular': return isNewRule ? 'Erro Op.: Uso de Celular (-10%)' : 'Uso de Celular (-20%)';
     case 'uso_celular_reincidente': return 'Uso de Celular Reincidente (-100%)';
-    case 'fumar_trabalho': return 'Fumar no Trabalho (-20%)';
+    case 'fumar_trabalho': return isNewRule ? 'Segurança: Fumar no Trabalho (-10%)' : 'Fumar no Trabalho (-20%)';
     case 'fumar_reincidente': return 'Fumar Reincidente (-100%)';
-    case 'nao_uso_epi': return 'Não Uso de EPIs (-20%)';
+    case 'nao_uso_epi': return isNewRule ? 'Segurança: Não Uso de EPIs (-10%)' : 'Não Uso de EPIs (-20%)';
     case 'nao_uso_epi_reincidente': return 'Não Uso de EPIs Reincidente (-100%)';
-    case 'advertencia_escrita': return 'Advertência Escrita (-100%)';
-    case 'atraso_10min': return 'Atraso (-1% / 10min)';
-    case 'hora_extra_nao_autorizada': return 'Hora Extra Não Autorizada';
-    case 'devolucao_externa': return 'Devolução Externa (-20%)';
-    case 'reclamacao_interna': return 'Reclamação Interna (-20%)';
-    case 'materia_prima_molhada': return 'Matéria-Prima Molhada (-20%)';
+    case 'advertencia_escrita': return 'Medida Disciplinar / Advertência (-100%)';
+    case 'atraso_10min': return isNewRule ? 'RH: Atraso (-1% / 10min)' : 'Atraso (-1% / 10min)';
+    case 'hora_extra_nao_autorizada': return isNewRule ? 'RH: Hora Extra Não Autorizada (-1% / 10min)' : 'Hora Extra Não Autorizada (-1% / 10min)';
+    case 'devolucao_externa': return isNewRule ? 'Erro Op.: Devolução Externa (-10%)' : 'Devolução Externa (-20%)';
+    case 'reclamacao_interna': return isNewRule ? 'Qualidade: Reclamação Interna (-20%)' : 'Reclamação Interna (-20%)';
+    case 'materia_prima_molhada': return isNewRule ? 'Qualidade: Matéria-Prima Molhada (-20%)' : 'Matéria-Prima Molhada (-20%)';
     case 'mau_preenchimento': return 'Mau Preenchimento (-10%)';
     case 'outra': return 'Outra Ocorrência';
     default: return (type || 'Ocorrência').replace(/_/g, ' ');
   }
 };
 
-const getIncidentEffectivePenaltyPercent = (inc: BonusIncident): number => {
+const getIncidentEffectivePenaltyPercent = (inc: BonusIncident, fallbackCycle?: string): number => {
   if (inc.penaltyRatePercent !== undefined && inc.penaltyRatePercent !== null) {
     return Number(inc.penaltyRatePercent) || 0;
   }
-  if (inc.type === 'meta_maquina_nao_atingida') return 30;
-  if (inc.type === 'saida_nao_comunicada') return 35;
-  if (inc.type === 'parada_limpeza_nao_realizada' || inc.type === 'limpeza_excessiva') return 20;
-  if (inc.type === 'partida_demorada') return 15;
-  if (inc.type === 'saida_mais_cedo') return 10;
-  if (inc.type === 'atraso_injustificado') return 20;
-  if (inc.type === 'atraso_justificado') return 5;
-  return 100;
+  return getDefaultIncidentPenaltyPercent(inc.type, inc.date || inc.cyclePeriod || fallbackCycle);
 };
 
 interface ConsolidatedEmployee extends Employee {
@@ -383,6 +386,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
   // O Gestão de Bônus de Produção é diretamente vinculado ao Mês de Referência das Configurações Gerais
   const fallbackMonth = new Date().toISOString().substring(0, 7);
   const selectedCycle = dashboardMonth || fallbackMonth;
+  const isNewRulesCycle = isNewBonusRulesCycle(selectedCycle);
   const [cycleYear, cycleMonth] = (selectedCycle || fallbackMonth).split('-').map(Number);
 
   // Base bonus configurations by role (Operadores = R$ 300,00 | Auxiliares = R$ 250,00)
@@ -914,6 +918,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
   }, [employees]);
 
   // Operator Consistency database (grouped by accent/case/whitespace-normalized operator name)
+  // Refugo Eco A e Refugo Eco B (Eco BP marcado + Borra; Eco BM isento) são acompanhados separadamente
   const operatorMetrics = useMemo(() => {
     const acc: Record<string, Record<string, {
       operator: string;
@@ -921,8 +926,10 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
       netProd: number;
       waste: number;
       ecoA: number;
+      rawEcoA: number;
       ecoB: number;
       borra: number;
+      hasFullLossEcoA: boolean;
       logsCount: number;
     }>> = {};
     const displayNames: Record<string, string> = {};
@@ -947,29 +954,38 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
           netProd: 0,
           waste: 0,
           ecoA: 0,
+          rawEcoA: 0,
           ecoB: 0,
           borra: 0,
+          hasFullLossEcoA: false,
           logsCount: 0
         };
       }
 
-      acc[opKey][m].netProd += (e.netWeight || 0);
-      const evaluatedEntryEcoA = evaluateEcoAForBonus(e).evaluatedEcoAKg;
+      const netKg = Number(e.netWeight) || 0;
+      const ecoAEval = evaluateEcoAForBonus(e);
+      const evaluatedEntryEcoA = ecoAEval.evaluatedEcoAKg;
+      const eligibleRawEcoA = ecoAEval.ecoACountsForDiscount ? ecoAEval.rawEcoAKg : 0;
 
       // Regra: ECOBM (Manutenção) é SEMPRE isento e NÃO conta como refugo do operador na meta!
-      // Regra: Apenas ECOBP com desconto ativado conta como refugo do operador na meta!
+      // Regra: Apenas ECOBP com desconto ativado + Borra contam para o critério Refugo Eco B!
       const entryDiscountEcoBP = e.ecoBPDiscountKg !== undefined
         ? Number(e.ecoBPDiscountKg)
         : (Array.isArray(e.ecoBItems) && e.ecoBItems.length > 0
             ? e.ecoBItems.filter(i => i.type === 'producao' && i.countForBonusDiscount).reduce((s, i) => s + (Number(i.weightKg) || 0), 0)
             : Number(e.ecoBP) || 0);
-      const entryEcoB = entryDiscountEcoBP; // apenas ECOBP de produção sujeito a desconto
+      const entryEcoB = entryDiscountEcoBP;
       const entryBorra = Number(e.borraTotal) || 0;
-      
+
+      acc[opKey][m].netProd += netKg;
       acc[opKey][m].waste += (evaluatedEntryEcoA + entryEcoB + entryBorra);
       acc[opKey][m].ecoA += evaluatedEntryEcoA;
+      acc[opKey][m].rawEcoA += eligibleRawEcoA;
       acc[opKey][m].ecoB += entryEcoB;
       acc[opKey][m].borra += entryBorra;
+      if (ecoAEval.isFullLossNoExemption || ecoAEval.isZeroGoodProductionWithEcoA) {
+        acc[opKey][m].hasFullLossEcoA = true;
+      }
       acc[opKey][m].logsCount += 1;
     });
 
@@ -977,12 +993,14 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
     Object.keys(acc).forEach(opKey => {
       const monthRecords = acc[opKey];
       const sortedMonths = Object.keys(monthRecords).sort();
-      
+
       let totalProd = 0;
       let totalWaste = 0;
       let totalEcoA = 0;
+      let totalRawEcoA = 0;
       let totalEcoB = 0;
       let totalBorra = 0;
+      let hasFullLossEcoA = false;
       const history: any[] = [];
 
       sortedMonths.forEach(m => {
@@ -990,15 +1008,18 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
         totalProd += item.netProd;
         totalWaste += item.waste;
         totalEcoA += item.ecoA;
+        totalRawEcoA += item.rawEcoA;
         totalEcoB += item.ecoB;
         totalBorra += item.borra;
+        if (item.hasFullLossEcoA) hasFullLossEcoA = true;
         const wasteIdx = item.netProd + item.waste === 0 ? 0 : (item.waste / (item.netProd + item.waste)) * 100;
-        
+
         history.push({
           month: m,
           netProd: item.netProd,
           waste: item.waste,
           ecoA: item.ecoA,
+          rawEcoA: item.rawEcoA,
           ecoB: item.ecoB,
           borra: item.borra,
           wasteIdx
@@ -1017,6 +1038,20 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
       }
       const volatility = count > 0 ? Math.sqrt(sumDiffSq / count) : 0;
 
+      const totalEcoBPlusBorra = totalEcoB + totalBorra;
+      const ecoARatePct =
+        totalRawEcoA <= 0
+          ? 0
+          : totalProd <= 0
+            ? 100
+            : (totalRawEcoA / (totalProd + totalRawEcoA)) * 100;
+      const ecoBRatePct =
+        totalEcoBPlusBorra <= 0
+          ? 0
+          : totalProd <= 0
+            ? 100
+            : (totalEcoBPlusBorra / (totalProd + totalEcoBPlusBorra)) * 100;
+
       list.push({
         operator: displayNames[opKey],
         operatorKey: opKey,
@@ -1024,8 +1059,13 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
         totalProd,
         totalWaste,
         totalEcoA,
+        totalRawEcoA,
         totalEcoB,
         totalBorra,
+        totalEcoBPlusBorra,
+        hasFullLossEcoA,
+        ecoARatePct,
+        ecoBRatePct,
         averageWasteIdx: totalProd + totalWaste === 0 ? 0 : (totalWaste / (totalProd + totalWaste)) * 100,
         volatility,
         monthsActive: sortedMonths.length
@@ -1076,8 +1116,10 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
     return { level, roleName: roleDisplay, bonusRef: metaMensalBonus };
   };
 
-  // Helper to match an employee with their operator metrics strictly (accent/case/whitespace insensitive)
-  const findOperatorPerformance = (empName?: string, reg?: string, extraNames?: string[]) => {
+  // Helper to match an employee with their operator metrics and compute cycle-versioned waste penalty
+  // A partir de 01/11/2026: Eco A (8%->10%, teto 10%) e Eco B (8%->10%, teto 10%) separados.
+  // Anterior a 01/11/2026: Regra linear histórica unificada (R$ 5,00 por décimo excedente acima de 8,0%).
+  const findOperatorPerformance = (empName?: string, _reg?: string, extraNames?: string[]) => {
     if (!empName) return null;
     const candidateNames = new Set(
       [empName, ...(extraNames || [])].map(normalizePersonName).filter(Boolean)
@@ -1091,24 +1133,58 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
 
     if (!found) return null;
 
-    const wasteIdx = found.averageWasteIdx || 0;
-    let discountPct = 0;
-    let lossAmt = 0;
+    const upperWasteCap = effectiveWasteLimit + 2.0;
+    const ecoARatePct = Number(found.ecoARatePct) || 0;
+    const ecoBRatePct = Number(found.ecoBRatePct) || 0;
 
-    // Regra Oficial de Desconto Linear dos Décimos:
-    // Se perda <= effectiveWasteLimit%: 0% de desconto (R$ 0,00). Totalmente isento dentro da meta.
-    // Se perda > effectiveWasteLimit%: Desconto linear de R$ 5,00 por décimo (0,10%) que passar de effectiveWasteLimit%.
-    if (wasteIdx > effectiveWasteLimit) {
-      const excessPoints = wasteIdx - effectiveWasteLimit;
-      const tenths = excessPoints / 0.1;
-      lossAmt = Math.min(metaMensalBonus, Math.max(0, tenths * 5.0));
-      discountPct = metaMensalBonus > 0 ? (lossAmt / metaMensalBonus) * 100 : 0;
+    if (!isNewRulesCycle) {
+      const targetIdx = Number(found.averageWasteIdx) || 0;
+      let lossAmt = 0;
+      let discountPct = 0;
+      if (targetIdx > effectiveWasteLimit) {
+        const tenths = Math.max(0, targetIdx - effectiveWasteLimit) / 0.1;
+        lossAmt = Math.min(metaMensalBonus, tenths * 5.0);
+        discountPct = metaMensalBonus > 0 ? Number(((lossAmt / metaMensalBonus) * 100).toFixed(2)) : 0;
+      }
+      const bonusAmt = Math.max(0, metaMensalBonus - lossAmt);
+      return {
+        ...found,
+        ecoARatePct,
+        ecoBRatePct,
+        ecoADiscountPct: 0,
+        ecoBDiscountPct: 0,
+        discountPct,
+        bonusAmt,
+        lossAmt
+      };
     }
 
+    // Nova Regra (a partir de 01/11/2026 — 8% a 10%, trava no teto de 10% cada):
+    // - Até 8,0%: 0% de desconto (100% isento).
+    // - Entre 8,0% e 10,0%: desconto proporcional linear (0,5% por décimo excedente) até bater 10,0%.
+    // - Passou de 10,0%: para de descontar no teto máximo de 10,0%.
+    const ecoADiscountPct = calculateProportionalWastePenalty(
+      ecoARatePct,
+      effectiveWasteLimit,
+      upperWasteCap,
+      BONUS_CRITERIA_WEIGHTS.ecoA
+    );
+    const ecoBDiscountPct = calculateProportionalWastePenalty(
+      ecoBRatePct,
+      effectiveWasteLimit,
+      upperWasteCap,
+      BONUS_CRITERIA_WEIGHTS.ecoB
+    );
+    const discountPct = Number((ecoADiscountPct + ecoBDiscountPct).toFixed(2));
+    const lossAmt = (metaMensalBonus * discountPct) / 100;
     const bonusAmt = Math.max(0, metaMensalBonus - lossAmt);
 
     return {
       ...found,
+      ecoARatePct,
+      ecoBRatePct,
+      ecoADiscountPct,
+      ecoBDiscountPct,
       discountPct,
       bonusAmt,
       lossAmt
@@ -1177,6 +1253,12 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
       const excessDetails = abatement.cleaningEval.cleaningStopsOver30
         .map(s => `${s.durationMinutes}m (+${s.durationMinutes - 30}m exc.)`)
         .join(', ');
+      const cleaningPenaltyPct = calculateCleaningExcessPenaltyPct(abatement.excessCleaningMinutes);
+      const excessRounded = Math.round(abatement.excessCleaningMinutes);
+
+      const cleaningDurationsLabel = abatement.cleaningEval.cleaningStopsOver30
+        .map(s => `${s.durationMinutes}m`)
+        .join(', ');
 
       generated.push({
         id: `auto_clean_${e.id || `${e.date}_${matchedEmp?.id || opNorm}`}`,
@@ -1189,15 +1271,16 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
         type: 'limpeza_excessiva',
         date: e.date,
         cyclePeriod: selectedCycle,
-        description: `Parada de limpeza acima de 30 min em ${e.machine || 'Extrusão'} (${excessDetails}). Tempo excedente não abate da meta e desconta do bônus.`,
+        description: `Parada de limpeza acima de 30 min em ${e.machine || 'Extrusão'} (${excessDetails}). Excedente de ${excessRounded} min → -${cleaningPenaltyPct}% no bônus (0,5%/min, teto 20%).`,
         documentNumber: 'AUTO-LIMPEZA',
-        documentDetails: `${abatement.cleaningEval.cleaningStopsOver30.length} parada(s) > 30 min`,
+        documentDetails: `${abatement.cleaningEval.cleaningStopsOver30.length} parada(s) > 30 min (${cleaningDurationsLabel} • +${excessRounded}m exc.)`,
         isJustified: false,
-        penaltyRatePercent: 20,
-        registeredBy: 'Automático (Regra Limpeza > 30m)',
+        penaltyRatePercent: cleaningPenaltyPct,
+        registeredBy: 'Automático (Paradas de Máquina > 30m)',
         isAutomatic: true,
+        cleaningDurationSummary: cleaningDurationsLabel,
         createdAt: e.updatedAt || e.createdAt || new Date().toISOString()
-      });
+      } as BonusIncident & { isAutomatic?: boolean; cleaningDurationSummary?: string });
     });
 
     return generated;
@@ -1222,32 +1305,6 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
     }
     return formatWeight(num);
   };
-
-  const cycleProgress = useMemo(() => {
-    const [yStr, mStr] = (selectedCycle || '').split('-');
-    const y = Number(yStr);
-    const m = Number(mStr);
-    const daysInMonth = (y > 0 && m >= 1 && m <= 12) ? new Date(y, m, 0).getDate() : 30;
-    const now = new Date();
-    const currentMonthStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-    let elapsedDays = daysInMonth;
-    let isCurrentMonth = false;
-    if (selectedCycle === currentMonthStr) {
-      elapsedDays = Math.min(daysInMonth, Math.max(1, now.getDate()));
-      isCurrentMonth = true;
-    } else if (selectedCycle > currentMonthStr) {
-      elapsedDays = 0;
-    }
-    const ratio = daysInMonth > 0 ? Math.min(1, Math.max(0, elapsedDays / daysInMonth)) : 1;
-    const isClosedOrLastDay = elapsedDays >= daysInMonth;
-    return {
-      daysInMonth,
-      elapsedDays,
-      ratio,
-      isCurrentMonth,
-      isClosedOrLastDay,
-    };
-  }, [selectedCycle]);
 
   // Calculation per employee with Performance Deductions & Proportional Machine Goal Deficit Interlinked
   const payrollData = useMemo(() => {
@@ -1410,72 +1467,126 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
       const empAutoCleaningIncidents = autoCleaningIncidents.filter(matchesEmployeeIncident);
       const personalIncidents = [...manualPersonalIncidents, ...empAutoCleaningIncidents];
 
+      const personalIncidentIds = new Set(personalIncidents.map(i => i.id));
+
       // Machine goal incidents / penalties affecting this employee's sector/machine/shift
+      // Apenas ocorrências COLETIVAS de equipe/máquina (sem colaborador individual vinculado)
       const machineIncidents = cycleIncidents.filter(i => {
         if (i.type !== 'meta_maquina_nao_atingida') return false;
         if (isLegacyAutoReplacedRibbonGoalInc(i)) return false;
-        const matchesMachine = !i.targetMachine || empMachinesSet.has(i.targetMachine);
-        const matchesShift = !i.targetShift || i.targetShift === 'Todos' || empShiftsList.includes(i.targetShift) || empShiftNormsSet.has(i.targetShift);
+        if (personalIncidentIds.has(i.id)) return false;
+
+        const hasIndividualBinding =
+          Boolean(i.employeeId && i.employeeId.trim()) ||
+          Boolean(normalizeRegistration(i.registration)) ||
+          Boolean((i as any).productionEntryId) ||
+          (Boolean(i.employeeName && i.employeeName.trim()) &&
+            !normalizeTextSimple(i.employeeName).startsWith('equipe da maquina'));
+        if (hasIndividualBinding) return false;
+
+        if (!i.targetMachine || !i.targetMachine.trim()) return false;
+        const targetMachineKey = normalizeMachineKeyForBonus(i.targetMachine);
+        const matchesMachine = targetMachineKey
+          ? empMachineKeysSet.has(targetMachineKey)
+          : empMachinesSet.has(i.targetMachine);
+
+        const targetShiftNorm = normalizeShiftCategory(i.targetShift);
+        const matchesShift =
+          !i.targetShift ||
+          i.targetShift === 'Todos' ||
+          empShiftsList.includes(i.targetShift) ||
+          (targetShiftNorm ? empShiftNormsSet.has(targetShiftNorm) : false);
         return matchesMachine && matchesShift;
       });
 
       // Check machine goals config for the cycle
       const unfulfilledGoals = cycleMachineGoals.filter(g => {
         if (g.goalMet) return false;
-        const matchesMachine = !g.machine || empMachinesSet.has(g.machine);
-        const matchesShift = g.shift === 'Todos' || empShiftsList.includes(g.shift) || empShiftNormsSet.has(g.shift);
+        if (!g.machine || !g.machine.trim()) return false;
+        const goalMachineKey = normalizeMachineKeyForBonus(g.machine);
+        const matchesMachine = goalMachineKey
+          ? empMachineKeysSet.has(goalMachineKey)
+          : empMachinesSet.has(g.machine);
+
+        const goalShiftNorm = normalizeShiftCategory(g.shift);
+        const matchesShift =
+          g.shift === 'Todos' ||
+          empShiftsList.includes(g.shift) ||
+          (goalShiftNorm ? empShiftNormsSet.has(goalShiftNorm) : false);
         return matchesMachine && matchesShift;
       });
 
-      // Total deduction calculation
-      let totalDeductionPercent = 0;
+      // Total deduction calculation:
+      // - Ciclos >= 2026-11: Matriz oficial de 8 critérios (100%) com tetos + Regras Eliminatórias.
+      // - Ciclos < 2026-11: Regra histórica (sem tetos por critério, refugo linear unificado).
+      const rawCriteria: Record<BonusCriterionKey, number> = {
+        rh: 0,
+        ecoA: 0,
+        ecoB: 0,
+        paradas: 0,
+        seguranca: 0,
+        qualidade: 0,
+        erroOperacional: 0,
+        mauPreenchimento: 0,
+      };
+      let hasDisqualifier = false;
+      let personalIncidentsPct = 0;
+      let otherIncidentsPct = 0;
+      let machineGoalManualPct = 0;
       const reasonsList: string[] = [];
 
       personalIncidents.forEach(inc => {
-        let pct = inc.penaltyRatePercent ?? 100;
-        let label = inc.type.replace(/_/g, ' ').toUpperCase();
+        const incRefDate = inc.date || inc.cyclePeriod || selectedCycle;
+        const pct = getIncidentEffectivePenaltyPercent(inc, selectedCycle);
+        const cls = classifyBonusIncident(inc.type, incRefDate);
+        let label = getIncidentTypeLabel(inc.type, incRefDate).replace(/\s*\([^)]*\)\s*$/g, '').trim();
 
         if (inc.type === 'informacao_falsa') {
-          pct = inc.penaltyRatePercent !== undefined ? inc.penaltyRatePercent : 100;
           label = 'INFORMAÇÃO FALSA / FRAUDE DE APONTAMENTO';
-        } else if (inc.type === 'atestado' || inc.type === 'falta_injustificada' || inc.type === 'falta_justificada') {
-          pct = inc.penaltyRatePercent !== undefined ? inc.penaltyRatePercent : 100;
-        } else if (inc.type === 'atraso_injustificado') {
-          pct = inc.penaltyRatePercent !== undefined ? inc.penaltyRatePercent : 20;
-        } else if (inc.type === 'atraso_justificado') {
-          pct = inc.penaltyRatePercent !== undefined ? inc.penaltyRatePercent : 5;
         } else if (inc.type === 'saida_mais_cedo') {
-          pct = inc.penaltyRatePercent !== undefined ? inc.penaltyRatePercent : 10;
-          label = 'SAÍDA MAIS CEDO (COMUNICADA)';
+          label = 'SAÍDA ANTECIPADA COMUNICADA';
         } else if (inc.type === 'saida_nao_comunicada') {
-          pct = inc.penaltyRatePercent !== undefined ? inc.penaltyRatePercent : 35;
-          label = 'SAÍDA SEM AVISAR GESTOR';
+          label = 'SAÍDA NÃO COMUNICADA';
         } else if (inc.type === 'parada_limpeza_nao_realizada') {
-          pct = inc.penaltyRatePercent !== undefined ? inc.penaltyRatePercent : 20;
-          label = 'LIMPEZA OBRIGATÓRIA NÃO REALIZADA (-50% RANKING / -20% BÔNUS)';
+          label = 'LIMPEZA OBRIGATÓRIA NÃO REALIZADA (-50% RANKING)';
         } else if (inc.type === 'limpeza_excessiva') {
-          pct = inc.penaltyRatePercent !== undefined ? inc.penaltyRatePercent : 20;
-          label = 'LIMPEZA EXCEDEU 30 MIN (-20%)';
+          label = `LIMPEZA > 30 MIN`;
         } else if (inc.type === 'partida_demorada') {
-          pct = inc.penaltyRatePercent !== undefined ? inc.penaltyRatePercent : 15;
           label = 'PARTIDA DEMORADA';
         }
 
-        totalDeductionPercent += pct;
-        reasonsList.push(`${label} (${pct}%)`);
+        if (cls.kind === 'disqualifying') {
+          hasDisqualifier = true;
+        } else if (isNewRulesCycle) {
+          if (cls.kind === 'criterion') {
+            rawCriteria[cls.criterion] += pct;
+          } else {
+            otherIncidentsPct += pct;
+          }
+        } else {
+          personalIncidentsPct += pct;
+        }
+
+        reasonsList.push(`${label} (-${pct}%)`);
       });
+
+      const machineGoalItems: { label: string; pct: number }[] = [];
 
       machineIncidents.forEach(inc => {
         const pct = inc.penaltyRatePercent ?? 30;
-        totalDeductionPercent += pct;
-        reasonsList.push(`Meta Máquina Não Atingida [${inc.targetMachine}] (${pct}%)`);
+        machineGoalManualPct += pct;
+        const lbl = `Meta Máquina Não Atingida [${inc.targetMachine}]`;
+        machineGoalItems.push({ label: lbl, pct });
+        reasonsList.push(`${lbl} (-${pct}%)`);
       });
 
       unfulfilledGoals.forEach(g => {
         const pct = g.abatementPercent ?? 30;
-        totalDeductionPercent += pct;
+        machineGoalManualPct += pct;
         const targetKgH = g.targetKgPerHour ? ` [${g.targetKgPerHour} kg/h]` : '';
-        reasonsList.push(`Meta Não Batida (${g.machine} - ${g.shift}${targetKgH}) (${pct}%)`);
+        const lbl = `Meta Não Batida (${g.machine} - ${g.shift}${targetKgH})`;
+        machineGoalItems.push({ label: lbl, pct });
+        reasonsList.push(`${lbl} (-${pct}%)`);
       });
 
       // Proportional deficit deduction for unmet machine production goal
@@ -1484,30 +1595,74 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
       if (goalPerf && goalPerf.deficitPercent > 0) {
         goalDiscountPct = goalPerf.deficitPercent;
         goalLossAmount = (baseAmount * goalDiscountPct) / 100;
-        totalDeductionPercent += goalDiscountPct;
         const faltaStr = goalPerf.hasMixedUnits
           ? `${goalPerf.kgDeficit > 0 ? formatWeight(goalPerf.kgDeficit) : ''}${goalPerf.kgDeficit > 0 && goalPerf.m2Deficit > 0 ? ' + ' : ''}${goalPerf.m2Deficit > 0 ? formatShortfallAmount(goalPerf.m2Deficit, 'm²') : ''}`
           : formatShortfallAmount(goalPerf.totalDeficit, goalPerf.unit);
         reasonsList.push(`Desconto Proporcional Meta Não Atingida (Falta ${faltaStr} • Ating. ${goalPerf.attainmentPercent.toFixed(1)}% | -${goalDiscountPct.toFixed(1)}% / -${formatBRL(goalLossAmount)})`);
       }
 
-      // Performance linear discount deduction from historical teams evolution
-      let perfDiscountPct = 0;
-      let perfLossAmount = 0;
-      if (perf && perf.discountPct > 0) {
-        perfDiscountPct = perf.discountPct;
-        perfLossAmount = perf.lossAmt || ((baseAmount * perfDiscountPct) / 100);
-        totalDeductionPercent += perfDiscountPct;
-        const excessPts = Math.max(0, perf.averageWasteIdx - effectiveWasteLimit);
-        reasonsList.push(`Desconto Linear Perdas >${effectiveWasteLimit.toFixed(1).replace('.', ',')}% (Perda: ${perf.averageWasteIdx.toFixed(2)}% • Excesso: +${excessPts.toFixed(2)}% • R$ 5/décimo | -${formatBRL(perfLossAmount)})`);
+      // Refugo Eco A & Refugo Eco B proportional discounts (Nov/2026+) or legacy linear combined waste (< Nov/2026)
+      let ecoADiscountPct = 0;
+      let ecoBDiscountPct = 0;
+      let ecoALossAmount = 0;
+      let ecoBLossAmount = 0;
+      let legacyPerfDiscountPct = 0;
+      let legacyPerfLossAmount = 0;
+      if (perf) {
+        if (isNewRulesCycle) {
+          if (perf.ecoADiscountPct > 0) {
+            ecoADiscountPct = perf.ecoADiscountPct;
+            rawCriteria.ecoA += ecoADiscountPct;
+            ecoALossAmount = (baseAmount * ecoADiscountPct) / 100;
+            const capNote = perf.ecoARatePct >= (effectiveWasteLimit + 2.0) ? ' [Teto 10%]' : '';
+            reasonsList.push(`Refugo Eco A (${perf.ecoARatePct.toFixed(2)}% > ${effectiveWasteLimit.toFixed(1).replace('.', ',')}%): -${ecoADiscountPct.toFixed(1)}%${capNote} (-${formatBRL(ecoALossAmount)})`);
+          }
+          if (perf.ecoBDiscountPct > 0) {
+            ecoBDiscountPct = perf.ecoBDiscountPct;
+            rawCriteria.ecoB += ecoBDiscountPct;
+            ecoBLossAmount = (baseAmount * ecoBDiscountPct) / 100;
+            const capNote = perf.ecoBRatePct >= (effectiveWasteLimit + 2.0) ? ' [Teto 10%]' : '';
+            reasonsList.push(`Refugo Eco B (${perf.ecoBRatePct.toFixed(2)}% > ${effectiveWasteLimit.toFixed(1).replace('.', ',')}%): -${ecoBDiscountPct.toFixed(1)}%${capNote} (-${formatBRL(ecoBLossAmount)})`);
+          }
+        } else if (perf.discountPct > 0) {
+          legacyPerfDiscountPct = perf.discountPct;
+          legacyPerfLossAmount = (baseAmount * legacyPerfDiscountPct) / 100;
+          reasonsList.push(`Desconto Linear Refugo (${perf.averageWasteIdx.toFixed(2)}% > ${effectiveWasteLimit.toFixed(1).replace('.', ',')}%): -${legacyPerfDiscountPct.toFixed(1)}% (-${formatBRL(legacyPerfLossAmount)})`);
+        }
       }
 
-      totalDeductionPercent = Math.min(100, Math.max(0, totalDeductionPercent));
+      const criteriaBreakdown = isNewRulesCycle
+        ? BONUS_CRITERIA_DEFINITIONS.map(def => {
+            const rawPct = rawCriteria[def.key] || 0;
+            const appliedPct = Math.min(def.maxWeightPercent, rawPct);
+            return {
+              key: def.key,
+              label: def.label,
+              shortLabel: def.shortLabel,
+              maxWeightPercent: def.maxWeightPercent,
+              rawPercent: Number(rawPct.toFixed(2)),
+              appliedPercent: Number(appliedPct.toFixed(2)),
+              lossAmount: (baseAmount * appliedPct) / 100,
+              isCapped: rawPct > def.maxWeightPercent,
+            };
+          })
+        : [];
+
+      const criteriaTotalPct = criteriaBreakdown.reduce((sum, c) => sum + c.appliedPercent, 0);
+      const perfDiscountPct = isNewRulesCycle
+        ? Number((ecoADiscountPct + ecoBDiscountPct).toFixed(2))
+        : legacyPerfDiscountPct;
+      const perfLossAmount = isNewRulesCycle
+        ? (baseAmount * perfDiscountPct) / 100
+        : legacyPerfLossAmount;
+
+      const totalDeductionPercent = hasDisqualifier
+        ? 100
+        : isNewRulesCycle
+          ? Math.min(100, Math.max(0, criteriaTotalPct + otherIncidentsPct + machineGoalManualPct + goalDiscountPct))
+          : Math.min(100, Math.max(0, personalIncidentsPct + machineGoalManualPct + goalDiscountPct + legacyPerfDiscountPct));
       const deductionAmount = (baseAmount * totalDeductionPercent) / 100;
       const finalAmount = Math.max(0, baseAmount - deductionAmount);
-      const currentAmount = cycleProgress.isClosedOrLastDay
-        ? finalAmount
-        : Number((finalAmount * cycleProgress.ratio).toFixed(2));
       const isEligible = finalAmount > 0;
       const status: 'full' | 'partial' | 'zero' = 
         totalDeductionPercent === 0 ? 'full' : totalDeductionPercent < 100 ? 'partial' : 'zero';
@@ -1517,29 +1672,66 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
         baseAmount,
         totalDeductionPercent,
         deductionAmount,
-        currentAmount,
         finalAmount,
         isEligible,
         status,
+        hasDisqualifier,
+        criteriaBreakdown,
+        criteriaTotalPct,
         personalIncidents,
         perf,
         perfDiscountPct,
         perfLossAmount,
+        ecoADiscountPct,
+        ecoBDiscountPct,
+        ecoALossAmount,
+        ecoBLossAmount,
         goalPerf,
         goalDiscountPct,
         goalLossAmount,
+        machineGoalItems,
+        machineGoalManualPct,
         dailyAudits,
         reasonsText: reasonsList.join(' • ') || 'Sem ocorrências (100% da meta)'
       };
     });
-  }, [activeEmployees, cycleIncidents, autoCleaningIncidents, cycleMachineGoals, baseBonusValues, operatorMetrics, processedDataFiltered, ribbonEntries, selectedCycle, wasteRange, minWaste, metaMensalBonus, effectiveWasteLimit, cycleProgress]);
+  }, [activeEmployees, cycleIncidents, autoCleaningIncidents, cycleMachineGoals, baseBonusValues, operatorMetrics, processedDataFiltered, ribbonEntries, selectedCycle, isNewRulesCycle, wasteRange, minWaste, metaMensalBonus, effectiveWasteLimit]);
 
-  // Automatically generate incident records for operators with linear performance deductions
+  // Automatically generate incident records for operators with Eco A/B or legacy waste deductions
   const autoPerformanceIncidents = useMemo(() => {
     return payrollData
-      .filter(item => item.perf && item.perf.discountPct > 0)
+      .filter(item => item.perf && item.perfDiscountPct > 0)
       .map(item => {
-        const excessPts = Math.max(0, item.perf!.averageWasteIdx - effectiveWasteLimit);
+        if (!isNewRulesCycle) {
+          return {
+            id: `auto_perf_${item.employee.id}_${selectedCycle}`,
+            employeeId: item.employee.id,
+            employeeName: item.employee.name,
+            registration: item.employee.registration,
+            sector: item.employee.sector || 'Extrusão',
+            machine: item.employee.machine || 'Cast',
+            shift: item.employee.shift || 'Todos',
+            type: 'meta_maquina_nao_atingida' as BonusIncidentType,
+            date: `${selectedCycle}-01`,
+            cyclePeriod: selectedCycle,
+            description: `Desconto Linear de Refugo (>${effectiveWasteLimit.toFixed(1).replace('.', ',')}% — regra pré-novembro/2026): Média ${item.perf!.averageWasteIdx.toFixed(2)}% → -${item.perfDiscountPct.toFixed(1)}% (-${formatBRL(item.perfLossAmount)}).`,
+            documentNumber: 'BI-DESEMPENHO',
+            documentDetails: `Produção: ${formatWeight(item.perf!.totalProd)} | Perdas Avaliadas: ${formatWeight(item.perf!.totalWaste)}`,
+            isJustified: false,
+            penaltyRatePercent: Number(item.perfDiscountPct.toFixed(1)),
+            registeredBy: 'Automático (Desconto Linear BI)',
+            isAutomatic: true,
+            createdAt: new Date().toISOString()
+          };
+        }
+
+        const parts: string[] = [];
+        if (item.ecoADiscountPct > 0) {
+          parts.push(`Eco A: ${item.perf!.ecoARatePct.toFixed(2)}% (-${item.ecoADiscountPct.toFixed(1)}% / teto 10%)`);
+        }
+        if (item.ecoBDiscountPct > 0) {
+          parts.push(`Eco B: ${item.perf!.ecoBRatePct.toFixed(2)}% (-${item.ecoBDiscountPct.toFixed(1)}% / teto 10%)`);
+        }
         return {
           id: `auto_perf_${item.employee.id}_${selectedCycle}`,
           employeeId: item.employee.id,
@@ -1551,17 +1743,17 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
           type: 'meta_maquina_nao_atingida' as BonusIncidentType,
           date: `${selectedCycle}-01`,
           cyclePeriod: selectedCycle,
-          description: `Desconto Linear por Excesso de Perdas (>${effectiveWasteLimit.toFixed(1).replace('.', ',')}%): Coeficiente de ${item.perf!.averageWasteIdx.toFixed(2)}% (excesso de +${excessPts.toFixed(2)}% acima da meta), gerando desconto linear de R$ 5,00 por décimo excedente (-${formatBRL(item.perfLossAmount)} / ${item.perf!.discountPct.toFixed(1)}%).`,
+          description: `Desconto Proporcional de Refugo (>${effectiveWasteLimit.toFixed(1).replace('.', ',')}% até ${(effectiveWasteLimit + 2).toFixed(1).replace('.', ',')}%): ${parts.join(' | ')} → Total -${item.perfDiscountPct.toFixed(1)}% (-${formatBRL(item.perfLossAmount)}).`,
           documentNumber: 'BI-DESEMPENHO',
-          documentDetails: `Produção: ${formatWeight(item.perf!.totalProd)} | Histórico: ${item.perf!.monthsActive} meses`,
+          documentDetails: `Produção: ${formatWeight(item.perf!.totalProd)} | Eco A: ${formatWeight(item.perf!.totalRawEcoA)} | Eco B+Borra: ${formatWeight(item.perf!.totalEcoBPlusBorra)}`,
           isJustified: false,
-          penaltyRatePercent: Number(item.perf!.discountPct.toFixed(1)),
-          registeredBy: 'Automático (Evolução Histórica BI)',
+          penaltyRatePercent: Number(item.perfDiscountPct.toFixed(1)),
+          registeredBy: 'Automático (Refugo Eco A & Eco B)',
           isAutomatic: true,
           createdAt: new Date().toISOString()
         };
       });
-  }, [payrollData, selectedCycle, effectiveWasteLimit]);
+  }, [payrollData, selectedCycle, isNewRulesCycle, effectiveWasteLimit]);
 
   // Automatically generate incident records for proportional unmet machine goals
   const autoGoalDeficitIncidents = useMemo(() => {
@@ -1676,7 +1868,6 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
 
     const totalBaseBudget = payrollData.reduce((acc, d) => acc + d.baseAmount, 0);
     const totalDeductions = payrollData.reduce((acc, d) => acc + d.deductionAmount, 0);
-    const totalCurrentPayout = payrollData.reduce((acc, d) => acc + d.currentAmount, 0);
     const totalFinalPayout = payrollData.reduce((acc, d) => acc + d.finalAmount, 0);
 
     const overallAttainment = totalBaseBudget > 0 ? (totalFinalPayout / totalBaseBudget) * 100 : 100;
@@ -1688,7 +1879,6 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
       zeroCount,
       totalBaseBudget,
       totalDeductions,
-      totalCurrentPayout,
       totalFinalPayout,
       overallAttainment
     };
@@ -1713,7 +1903,8 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
       setTargetEmployeeId(activeEmployees[0]?.id || '');
     }
     setIncidentType('atestado');
-    setIncidentDate(new Date().toISOString().split('T')[0]);
+    const todayIso = new Date().toISOString().split('T')[0];
+    setIncidentDate(todayIso.startsWith(selectedCycle) ? todayIso : `${selectedCycle}-01`);
     setIncidentDescription('');
     setDocumentNumber('');
     setDocumentDetails('');
@@ -1731,7 +1922,13 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
     }
     setIncidentFormError(null);
     setEditingIncident(inc);
-    if (inc.targetMachine || inc.type === 'meta_maquina_nao_atingida') {
+    const isCollectiveMachineIncident =
+      !inc.employeeId &&
+      !normalizeRegistration(inc.registration) &&
+      (Boolean(inc.targetMachine) ||
+        (inc.type === 'meta_maquina_nao_atingida' &&
+          (!inc.employeeName || normalizeTextSimple(inc.employeeName).startsWith('equipe da maquina'))));
+    if (isCollectiveMachineIncident) {
       setFormMode('machine');
       setTargetMachine(inc.targetMachine || inc.machine || 'Cast 1');
       setTargetShift(inc.targetShift || inc.shift || 'Todos');
@@ -1782,7 +1979,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
         shift: emp ? emp.shift : editingIncident?.shift,
         type: incidentType,
         date: incidentDate,
-        cyclePeriod: selectedCycle,
+        cyclePeriod: incidentDate && /^\d{4}-\d{2}/.test(incidentDate) ? incidentDate.substring(0, 7) : selectedCycle,
         description: incidentDescription || `Ocorrência de ${incidentType.replace(/_/g, ' ')}`,
         documentNumber: documentNumber || undefined,
         documentDetails: documentDetails || undefined,
@@ -1992,18 +2189,26 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
 
     // 2. Incidents & Deductions Table
     const incidentRows = item.personalIncidents.map(inc => {
+      const incRef = inc.date || inc.cyclePeriod || selectedCycle;
+      const incIsNewRule = isNewBonusRulesDate(incRef, selectedCycle);
       let typeLabel = inc.type.replace(/_/g, ' ').toUpperCase();
       if (inc.type === 'informacao_falsa') typeLabel = 'INFORMAÇÃO FALSA / FRAUDE (-100%)';
       if (inc.type === 'saida_mais_cedo') typeLabel = 'SAÍDA MAIS CEDO (COMUNICADA)';
       if (inc.type === 'saida_nao_comunicada') typeLabel = 'SAÍDA SEM AVISAR GESTOR';
-      if (inc.type === 'parada_limpeza_nao_realizada') typeLabel = 'LIMPEZA NÃO REALIZADA (-50% RANKING / -20% BÔNUS)';
-      if (inc.type === 'limpeza_excessiva') typeLabel = 'LIMPEZA EXCEDEU 30 MIN (-20% BÔNUS)';
-      if (inc.type === 'partida_demorada') typeLabel = 'PARTIDA DEMORADA';
+      if (inc.type === 'parada_limpeza_nao_realizada') {
+        typeLabel = incIsNewRule ? 'LIMPEZA NÃO REALIZADA (-50% RANKING / -20% BÔNUS)' : 'LIMPEZA NÃO REALIZADA (-50%)';
+      }
+      if (inc.type === 'limpeza_excessiva') {
+        typeLabel = incIsNewRule
+          ? `PARADAS: LIMPEZA > 30 MIN (-${inc.penaltyRatePercent ?? 20}%)`
+          : `LIMPEZA > 30 MIN (-${inc.penaltyRatePercent ?? 20}%)`;
+      }
+      if (inc.type === 'partida_demorada') typeLabel = 'PARADAS: PARTIDA DEMORADA';
       return [
         inc.date,
         typeLabel,
         inc.description + (inc.documentNumber ? ` (Doc: ${inc.documentNumber})` : ''),
-        `-${inc.penaltyRatePercent ?? 100}%`
+        `-${getIncidentEffectivePenaltyPercent(inc, selectedCycle)}%`
       ];
     });
 
@@ -2018,12 +2223,39 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
       ]);
     }
 
-    if (item.perf && item.perf.discountPct > 0) {
+    (item.machineGoalItems || []).forEach(mg => {
       incidentRows.push([
         `${selectedCycle}-01`,
-        'DESCONTO LINEAR HISTÓRICO',
-        `Evolução de Equipe (Perda Média: ${item.perf.averageWasteIdx.toFixed(2)}% | Descarte: ${formatWeight(item.perf.totalWaste)})`,
-        `-${item.perf.discountPct.toFixed(1)}% (- ${formatBRL(item.perfLossAmount)})`
+        'META COLETIVA DE MÁQUINA',
+        mg.label,
+        `-${mg.pct}% (- ${formatBRL((item.baseAmount * mg.pct) / 100)})`
+      ]);
+    });
+
+    if (isNewRulesCycle) {
+      if (item.perf && item.ecoADiscountPct > 0) {
+        incidentRows.push([
+          `${selectedCycle}-01`,
+          'REFUGO ECO A (8% A 10%, TETO 10%)',
+          `Índice Eco A: ${item.perf.ecoARatePct.toFixed(2)}% | Descarte Eco A: ${formatWeight(item.perf.totalRawEcoA)}`,
+          `-${item.ecoADiscountPct.toFixed(1)}% (- ${formatBRL(item.ecoALossAmount)})`
+        ]);
+      }
+
+      if (item.perf && item.ecoBDiscountPct > 0) {
+        incidentRows.push([
+          `${selectedCycle}-01`,
+          'REFUGO ECO B (8% A 10%, TETO 10%)',
+          `Índice Eco B (Eco BP + Borra): ${item.perf.ecoBRatePct.toFixed(2)}% | Descarte: ${formatWeight(item.perf.totalEcoBPlusBorra)}`,
+          `-${item.ecoBDiscountPct.toFixed(1)}% (- ${formatBRL(item.ecoBLossAmount)})`
+        ]);
+      }
+    } else if (item.perf && item.perfDiscountPct > 0) {
+      incidentRows.push([
+        `${selectedCycle}-01`,
+        'DESCONTO LINEAR DE REFUGO (PRÉ-NOV/2026)',
+        `Índice Médio: ${item.perf.averageWasteIdx.toFixed(2)}% > ${effectiveWasteLimit.toFixed(1).replace('.', ',')}% | Perdas: ${formatWeight(item.perf.totalWaste)}`,
+        `-${item.perfDiscountPct.toFixed(1)}% (- ${formatBRL(item.perfLossAmount)})`
       ]);
     }
 
@@ -2059,8 +2291,18 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
     if (item.goalPerf && item.goalDiscountPct > 0) {
       summaryLines.push(`Desconto Proporcional Meta Não Atingida: - ${formatBRL(item.goalLossAmount)} (${item.goalDiscountPct.toFixed(1)}% desc. | Falta ${formatShortfallAmount(item.goalPerf.totalDeficit, item.goalPerf.unit)})`);
     }
-    if (item.perf && item.perf.discountPct > 0) {
-      summaryLines.push(`Desconto Linear de Perdas (>${effectiveWasteLimit.toFixed(1).replace('.', ',')}%): - ${formatBRL(item.perfLossAmount)} (${item.perf.discountPct.toFixed(1)}% desc. | Perda: ${item.perf.averageWasteIdx.toFixed(2)}%)`);
+    if (isNewRulesCycle) {
+      if (item.perf && item.ecoADiscountPct > 0) {
+        summaryLines.push(`Refugo Eco A (>${effectiveWasteLimit.toFixed(1).replace('.', ',')}%, Teto 10%): - ${formatBRL(item.ecoALossAmount)} (-${item.ecoADiscountPct.toFixed(1)}% | Índice: ${item.perf.ecoARatePct.toFixed(2)}%)`);
+      }
+      if (item.perf && item.ecoBDiscountPct > 0) {
+        summaryLines.push(`Refugo Eco B (>${effectiveWasteLimit.toFixed(1).replace('.', ',')}%, Teto 10%): - ${formatBRL(item.ecoBLossAmount)} (-${item.ecoBDiscountPct.toFixed(1)}% | Índice: ${item.perf.ecoBRatePct.toFixed(2)}%)`);
+      }
+    } else if (item.perf && item.perfDiscountPct > 0) {
+      summaryLines.push(`Desconto Linear Refugo (>${effectiveWasteLimit.toFixed(1).replace('.', ',')}% — pré-nov/2026): - ${formatBRL(item.perfLossAmount)} (-${item.perfDiscountPct.toFixed(1)}% | Índice: ${item.perf.averageWasteIdx.toFixed(2)}%)`);
+    }
+    if (item.hasDisqualifier) {
+      summaryLines.push('REGRA ELIMINATÓRIA (-100%): Falta, atestado, atraso não justificado ou medida disciplinar.');
     }
     summaryLines.push(`Percentual de Desconto Total: ${item.totalDeductionPercent.toFixed(1)}% (- ${formatBRL(item.deductionAmount)})`);
 
@@ -2144,7 +2386,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
   // Export CSV
   const handleExportCSV = () => {
     const sortedRows = [...filteredPayroll].sort(comparePayrollRowsForReport);
-    const headers = ['Matrícula', 'Colaborador', 'Cargo', 'Setor', 'Máquina', 'Turno', 'Base R$', 'Desconto %', 'Desconto R$', `Valor Atual (${cycleProgress.elapsedDays}/${cycleProgress.daysInMonth}d) R$`, 'Valor Final R$', 'Situação', 'Motivos'];
+    const headers = ['Matrícula', 'Colaborador', 'Cargo', 'Setor', 'Máquina', 'Turno', 'Base R$', 'Desconto %', 'Desconto R$', 'Valor Final R$', 'Situação', 'Motivos'];
     const rows = sortedRows.map(d => [
       `"${d.employee.registration}"`,
       `"${d.employee.name}"`,
@@ -2155,7 +2397,6 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
       d.baseAmount.toFixed(2),
       d.totalDeductionPercent.toFixed(1),
       d.deductionAmount.toFixed(2),
-      d.currentAmount.toFixed(2),
       d.finalAmount.toFixed(2),
       d.status === 'full' ? 'Integral' : d.status === 'partial' ? 'Parcial' : 'Sem Bônus',
       `"${d.reasonsText.replace(/"/g, '""')}"`
@@ -2328,11 +2569,6 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
               <div className="text-3xl font-black text-emerald-600">{formatBRL(stats.totalFinalPayout)}</div>
               <div className="text-xs text-slate-500 font-semibold">
                 {stats.overallAttainment.toFixed(1)}% do orçamento atingido
-                {!cycleProgress.isClosedOrLastDay && (
-                  <span className="block text-[10px] text-indigo-600 font-bold mt-0.5">
-                    Valor Atual ({cycleProgress.elapsedDays}/{cycleProgress.daysInMonth}d): {formatBRL(stats.totalCurrentPayout)}
-                  </span>
-                )}
               </div>
             </div>
           </div>
@@ -2420,13 +2656,31 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
             {/* Quick Action & Information Box */}
             <div className="bg-gradient-to-br from-amber-50 via-white to-amber-50/30 border border-amber-200/60 rounded-3xl p-6 shadow-xs flex flex-col justify-between">
               <div className="space-y-3">
-                <div className="flex items-center gap-2 text-amber-800 font-black text-sm">
-                  <Info className="w-5 h-5 text-amber-600" />
-                  Regras Gerais da Bonificação Operacional
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2 text-amber-800 font-black text-sm">
+                    <Info className="w-5 h-5 text-amber-600" />
+                    {isNewRulesCycle
+                      ? 'Matriz Oficial dos 8 Critérios (Soma Máxima = 100%)'
+                      : 'Regras Históricas do Ciclo (Anterior a 01/11/2026)'}
+                  </div>
+                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-amber-100 text-amber-900 border border-amber-300">
+                    {isNewRulesCycle ? 'Vigência: desde 01/11/2026' : 'Ciclo Pré-Novembro/2026'}
+                  </span>
                 </div>
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  O bônus de produção premia a assiduidade e o cumprimento das metas por máquina. Apresentação de <strong>atestados médicos</strong> ou <strong>faltas injustificadas</strong> acarreta desconto integral (100%) conforme diretriz corporativa. Metas de máquina não atingidas abatem percentual da equipe daquela linha/turno.
-                </p>
+                {isNewRulesCycle ? (
+                  <>
+                    <p className="text-xs text-slate-600 leading-relaxed">
+                      Bases mensais: <strong>Operador R$ 300,00</strong> e <strong>Auxiliar R$ 250,00</strong> (vigente a partir de <strong>01/11/2026</strong>). A avaliação soma <strong>100% em 8 critérios com tetos fixos</strong>: <strong>RH (10%)</strong>, <strong>Eco A (10% — isento ≤8%, prop. 8%→10%)</strong>, <strong>Eco B (10% — isento ≤8%, prop. 8%→10%)</strong>, <strong>Paradas de Máquina (20% — 0,5%/min após 30m)</strong>, <strong>Segurança (10%)</strong>, <strong>Qualidade (20%)</strong>, <strong>Erro Operacional (10%)</strong> e <strong>Mau Preenchimento (10%)</strong>.
+                    </p>
+                    <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-[11px] font-bold text-rose-800">
+                      ATENÇÃO: Faltas, atestados, atrasos não justificados, faltas graves de segurança ou medidas disciplinares perdem 100% do bônus.
+                    </div>
+                  </>
+                ) : (
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    Ciclo anterior a <strong>01/11/2026</strong>: mantidas as regras históricas de apuração vigentes à época (<strong>Operador R$ 300,00</strong> / <strong>Auxiliar R$ 250,00</strong>, refugo unificado com desconto linear de <strong>R$ 5,00 por décimo</strong> acima de {effectiveWasteLimit.toFixed(1).replace('.', ',')}% e tabela anterior de ocorrências). A Matriz Oficial de 8 Critérios (100%) passa a valer a partir de <strong>1º de novembro de 2026</strong>.
+                  </p>
+                )}
               </div>
 
               <div className="pt-4 flex items-center gap-3">
@@ -2564,13 +2818,9 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                     <th className="py-3 px-4 text-center">Meta Diária / Ciclo</th>
                     <th className="py-3 px-4 text-right">Meta Base</th>
                     <th className="py-3 px-4 text-center">Desconto</th>
-                    <th className="py-3 px-4 text-right" title={`Proporcional aos ${cycleProgress.elapsedDays} de ${cycleProgress.daysInMonth} dias do mês (se parasse hoje). No último dia do mês, iguala o Valor Final.`}>
-                      Valor Atual
-                      <span className="block text-[8.5px] font-bold text-indigo-600 normal-case tracking-normal">
-                        ({cycleProgress.elapsedDays}/{cycleProgress.daysInMonth} dias)
-                      </span>
+                    <th className="py-3 px-4 text-right" title="Começa na Meta Base (R$ 300,00 ou R$ 250,00) e diminui diretamente conforme os abatimentos do ciclo">
+                      Valor Final
                     </th>
-                    <th className="py-3 px-4 text-right">Valor Final</th>
                     <th className="py-3 px-4 text-center">Situação</th>
                     <th className="py-3 px-4 text-right">Ações</th>
                   </tr>
@@ -2638,13 +2888,22 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                                     Meta ({item.goalPerf.daysGoalMet}/{item.goalPerf.entriesCount}d): -{formatBRL(item.goalLossAmount)} (-{item.goalDiscountPct.toFixed(1)}%)
                                   </span>
                                 )}
+                                {(item.machineGoalItems || []).map((mg, mgIdx) => (
+                                  <span
+                                    key={`mg_${mgIdx}`}
+                                    className="text-[9px] bg-rose-50 text-rose-700 border border-rose-200 px-1.5 py-0.5 rounded font-bold mt-0.5 whitespace-nowrap"
+                                  >
+                                    {mg.label}: -{mg.pct}%
+                                  </span>
+                                ))}
                                 {item.personalIncidents.map(inc => {
                                   const isAutoInc = Boolean((inc as any).isAutomatic);
+                                  const cleanSummary = (inc as any).cleaningDurationSummary as string | undefined;
                                   return (
                                   <span 
                                     key={inc.id} 
                                     onClick={() => canManage && !isAutoInc && handleOpenEditIncident(inc)}
-                                    title={isAutoInc ? 'Gerado automaticamente pelo apontamento de limpeza > 30 min' : (canManage ? "Clique para editar este apontamento" : undefined)}
+                                    title={isAutoInc ? (inc.description || 'Gerado automaticamente pelo apontamento de limpeza > 30 min') : (canManage ? "Clique para editar este apontamento" : undefined)}
                                     className={`text-[9px] font-bold px-1.5 py-0.5 rounded mt-0.5 whitespace-nowrap inline-flex items-center gap-1 ${canManage && !isAutoInc ? 'cursor-pointer hover:ring-1 hover:ring-amber-400 hover:shadow-xs transition-all' : ''} ${
                                       inc.type === 'saida_nao_comunicada' 
                                         ? 'bg-rose-100 text-rose-800 border border-rose-200' 
@@ -2659,38 +2918,37 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                                   >
                                     {canManage && !isAutoInc && <Pencil className="w-2.5 h-2.5 opacity-60" />}
                                     <span>
-                                      {inc.type === 'informacao_falsa' && '🚨 Informação Falsa (-100%)'}
-                                      {inc.type === 'saida_mais_cedo' && 'Saída Comunicada (-10%)'}
-                                      {inc.type === 'saida_nao_comunicada' && 'Saída SEM Avisar (-35%)'}
-                                      {inc.type === 'parada_limpeza_nao_realizada' && 'Limpeza Não Realizada (-20% Bônus / -50% Ranking)'}
-                                      {inc.type === 'limpeza_excessiva' && 'Limpeza > 30 min (-20%)'}
-                                      {inc.type === 'partida_demorada' && 'Partida Demorada (-20%)'}
-                                      {inc.type === 'atestado' && 'Atestado (-100%)'}
-                                      {inc.type === 'atraso_injustificado' && 'Atraso (-15%)'}
-                                      {inc.type === 'atraso_justificado' && 'Atraso (-10%)'}
-                                      {inc.type === 'falta_injustificada' && 'Falta Injustificada (-100%)'}
-                                      {inc.type === 'falta_justificada' && 'Falta Justificada (-100%)'}
-                                      {inc.type === 'meta_maquina_nao_atingida' && 'Meta Máquina (-30%)'}
-                                      {!['informacao_falsa', 'saida_mais_cedo', 'saida_nao_comunicada', 'parada_limpeza_nao_realizada', 'limpeza_excessiva', 'partida_demorada', 'atestado', 'atraso_injustificado', 'atraso_justificado', 'falta_injustificada', 'falta_justificada', 'meta_maquina_nao_atingida'].includes(inc.type) && `${inc.type.replace(/_/g, ' ')} (-${inc.penaltyRatePercent || 0}%)`}
+                                      {inc.type === 'limpeza_excessiva'
+                                        ? `${cleanSummary ? `Paradas: Limpeza ${cleanSummary} (>30m)` : getIncidentTypeLabel(inc.type, inc.date || inc.cyclePeriod || selectedCycle)} (-${getIncidentEffectivePenaltyPercent(inc, selectedCycle)}%)`
+                                        : getIncidentTypeLabel(inc.type, inc.date || inc.cyclePeriod || selectedCycle)}
                                     </span>
                                   </span>
                                   );
                                 })}
-                                {item.perf && item.perf.discountPct > 0 && (
-                                  <span className="text-[9px] text-rose-500 font-bold mt-0.5 whitespace-nowrap" title={`Perda Média: ${item.perf.averageWasteIdx.toFixed(2)}% | Descarte: ${formatWeight(item.perf.totalWaste)}`}>
-                                    Perda Linear: -{formatBRL(item.perfLossAmount)} ({item.perf.discountPct.toFixed(1)}%)
-                                  </span>
+                                {isNewRulesCycle ? (
+                                  <>
+                                    {item.ecoADiscountPct > 0 && (
+                                      <span className="text-[9px] text-rose-600 font-bold mt-0.5 whitespace-nowrap" title={`Refugo Eco A: ${item.perf?.ecoARatePct.toFixed(2)}% | Teto 10%`}>
+                                        Eco A: -{formatBRL(item.ecoALossAmount)} ({item.ecoADiscountPct.toFixed(1)}%)
+                                      </span>
+                                    )}
+                                    {item.ecoBDiscountPct > 0 && (
+                                      <span className="text-[9px] text-amber-700 font-bold mt-0.5 whitespace-nowrap" title={`Refugo Eco B (EcoBP + Borra): ${item.perf?.ecoBRatePct.toFixed(2)}% | Teto 10%`}>
+                                        Eco B: -{formatBRL(item.ecoBLossAmount)} ({item.ecoBDiscountPct.toFixed(1)}%)
+                                      </span>
+                                    )}
+                                  </>
+                                ) : (
+                                  item.perfDiscountPct > 0 && (
+                                    <span className="text-[9px] text-rose-600 font-bold mt-0.5 whitespace-nowrap" title={`Desconto Linear de Refugo (Pré-Nov/2026): ${item.perf?.averageWasteIdx.toFixed(2)}%`}>
+                                      Refugo (Pré-Nov): -{formatBRL(item.perfLossAmount)} ({item.perfDiscountPct.toFixed(1)}%)
+                                    </span>
+                                  )
                                 )}
                               </div>
                             ) : (
                               <span className="text-slate-400 font-semibold">—</span>
                             )}
-                          </td>
-                          <td className="py-3 px-4 text-right font-black text-sm text-indigo-700 whitespace-nowrap" title={`Se fechasse hoje (${cycleProgress.elapsedDays}/${cycleProgress.daysInMonth} dias): ${formatBRL(item.currentAmount)}`}>
-                            {formatBRL(item.currentAmount)}
-                            <span className="block text-[9.5px] font-semibold text-slate-400">
-                              {cycleProgress.isClosedOrLastDay ? 'Ciclo completo' : `${cycleProgress.elapsedDays}/${cycleProgress.daysInMonth}d`}
-                            </span>
                           </td>
                           <td className="py-3 px-4 text-right font-black text-sm text-slate-900 whitespace-nowrap">
                             {formatBRL(item.finalAmount)}
@@ -2752,7 +3010,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                     })
                   ) : (
                     <tr>
-                      <td colSpan={11} className="py-8 text-center text-xs text-slate-400 font-semibold">
+                      <td colSpan={10} className="py-8 text-center text-xs text-slate-400 font-semibold">
                         Nenhum colaborador encontrado com os filtros aplicados.
                       </td>
                     </tr>
@@ -2817,7 +3075,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                             {isAuto ? (
                               inc.type === 'limpeza_excessiva' ? (
                                 <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-rose-100 text-rose-800 border border-rose-200">
-                                  Limpeza &gt; 30 min (-20%)
+                                  Limpeza &gt; 30 min (-{getIncidentEffectivePenaltyPercent(inc, selectedCycle)}%)
                                 </span>
                               ) : inc.documentNumber === 'META-PROPORCIONAL' ? (
                                 <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-rose-100 text-rose-800 border border-rose-200">
@@ -2825,7 +3083,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                                 </span>
                               ) : (
                                 <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-blue-100 text-blue-800 border border-blue-200">
-                                  Perda Linear BI
+                                  {isNewRulesCycle ? 'Refugo Eco A & B' : 'Desconto Linear BI'}
                                 </span>
                               )
                             ) : (
@@ -2842,7 +3100,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                                           ? 'bg-purple-100 text-purple-800 border-purple-200'
                                           : 'bg-slate-100 text-slate-700 border-slate-200'
                               }`}>
-                                {getIncidentTypeLabel(inc.type)}
+                                {getIncidentTypeLabel(inc.type, inc.date || inc.cyclePeriod || selectedCycle)}
                               </span>
                             )}
                           </td>
@@ -2857,7 +3115,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                             )}
                           </td>
                           <td className="py-3 px-4 text-center font-bold text-rose-600">
-                            -{getIncidentEffectivePenaltyPercent(inc)}%
+                            -{getIncidentEffectivePenaltyPercent(inc, selectedCycle)}%
                           </td>
                           <td className="py-3 px-4 text-right">
                             {isAuto ? (
@@ -3013,56 +3271,103 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                       onChange={(e) => {
                         const t = e.target.value as BonusIncidentType;
                         setIncidentType(t);
-                        if (t === 'informacao_falsa' || t === 'atestado' || t === 'falta_injustificada' || t === 'falta_justificada' || t === 'advertencia_escrita' || t === 'uso_celular_reincidente' || t === 'fumar_reincidente' || t === 'nao_uso_epi_reincidente') {
+                        if (
+                          t === 'informacao_falsa' ||
+                          t === 'atestado' ||
+                          t === 'falta_injustificada' ||
+                          t === 'falta_justificada' ||
+                          t === 'advertencia_escrita' ||
+                          t === 'uso_celular_reincidente' ||
+                          t === 'fumar_reincidente' ||
+                          t === 'nao_uso_epi_reincidente'
+                        ) {
                           setCustomPenaltyPercent(100);
                           setIsJustified(false);
-                        } else if (t === 'saida_nao_comunicada') {
-                          setCustomPenaltyPercent(35);
-                          setNotifiedManager(false);
-                        } else if (t === 'meta_maquina_nao_atingida') {
-                          setCustomPenaltyPercent(30);
-                        } else if (t === 'parada_limpeza_nao_realizada' || t === 'limpeza_excessiva' || t === 'devolucao_externa' || t === 'reclamacao_interna' || t === 'materia_prima_molhada' || t === 'uso_celular' || t === 'fumar_trabalho' || t === 'nao_uso_epi' || t === 'atraso_injustificado' || t === 'partida_demorada') {
-                          setCustomPenaltyPercent(20);
-                        } else if (t === 'mau_preenchimento' || t === 'saida_mais_cedo') {
-                          setCustomPenaltyPercent(10);
+                        } else if (t === 'atraso_injustificado') {
+                          const isNewRule = isNewBonusRulesDate(incidentDate, selectedCycle);
+                          setCustomPenaltyPercent(isNewRule ? 100 : 20);
+                          if (isNewRule) setIsJustified(false);
+                        } else {
+                          const defPct = getDefaultIncidentPenaltyPercent(t, incidentDate || selectedCycle);
+                          setCustomPenaltyPercent(defPct);
                           if (t === 'saida_mais_cedo') setNotifiedManager(true);
-                        } else if (t === 'atraso_justificado') {
-                          setCustomPenaltyPercent(5);
-                        } else if (t === 'atraso_10min' || t === 'hora_extra_nao_autorizada') {
-                          setCustomPenaltyPercent(1);
+                          if (t === 'saida_nao_comunicada') setNotifiedManager(false);
                         }
                       }}
                       className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 font-semibold outline-none"
                     >
-                      <optgroup label="1. Qualidade">
-                        <option value="devolucao_externa">📦 Erro Operacional / Devolução Externa (-20%)</option>
-                        <option value="reclamacao_interna">⚠️ Reclamação Interna (-20%)</option>
-                        <option value="materia_prima_molhada">💧 Abastecimento com Matéria-Prima Molhada (-20%)</option>
-                        <option value="mau_preenchimento">📝 Mau Preenchimento de Apontamento (-10%)</option>
-                      </optgroup>
-                      <optgroup label="2. Assiduidade & Comportamento">
-                        <option value="atestado">🏥 Atestado Médico (-100%)</option>
-                        <option value="falta_injustificada">❌ Falta sem Justificativa (-100%)</option>
-                        <option value="advertencia_escrita">⚠️ Advertência por Escrito (-100%)</option>
-                        <option value="atraso_10min">⏰ Atraso (-1% a cada 10 min)</option>
-                        <option value="hora_extra_nao_autorizada">⏱️ Hora Extra Não Autorizada (-1% a cada 10 min)</option>
-                        <option value="uso_celular">📱 Uso de Celular no Trabalho (-20%)</option>
-                        <option value="uso_celular_reincidente">📱 Uso de Celular Reincidente (-100%)</option>
-                        <option value="fumar_trabalho">🚬 Fumar no Trabalho (-20%)</option>
-                        <option value="fumar_reincidente">🚬 Fumar no Trabalho Reincidente (-100%)</option>
-                        <option value="nao_uso_epi">🦺 Não Uso de EPIs (-20%)</option>
-                        <option value="nao_uso_epi_reincidente">🦺 Não Uso de EPIs Reincidente (-100%)</option>
-                        <option value="saida_mais_cedo">🚪 Saída Comunicada ao Gestor (-10%)</option>
-                        <option value="saida_nao_comunicada">🚪 Saída Não Comunicada (-35%)</option>
-                      </optgroup>
-                      <optgroup label="3. Operacional & Paradas de Máquina">
-                        <option value="parada_limpeza_nao_realizada">🛑 Parada de Limpeza Não Realizada (-50% Ranking e -20% Bônus)</option>
-                        <option value="limpeza_excessiva">⏱️ Parada de Limpeza Excedeu 30 Minutos (-20% Bônus)</option>
-                        <option value="informacao_falsa">🚨 Informação Falsa / Fraude de Apontamento (-100%)</option>
-                        <option value="partida_demorada">⏳ Partida de Máquina com Demora Excessiva (-20%)</option>
-                        <option value="meta_maquina_nao_atingida">📉 Meta de Máquina/kg-h Não Atingida (-30%)</option>
-                        <option value="outra">📝 Outra Ocorrência Personalizada...</option>
-                      </optgroup>
+                      {(() => {
+                        const isNewModalRule = isNewBonusRulesDate(incidentDate, selectedCycle);
+                        return isNewModalRule ? (
+                          <>
+                            <optgroup label="1. Qualidade (20%), Erro Operacional (10%) &amp; Apontamento (10%)">
+                              <option value="reclamacao_interna">⚠️ Qualidade: Reclamação Interna (-20% | Teto 20%)</option>
+                              <option value="materia_prima_molhada">💧 Qualidade: Matéria-Prima Molhada (-20% | Teto 20%)</option>
+                              <option value="devolucao_externa">📦 Erro Operacional: Devolução Externa (-10% | Teto 10%)</option>
+                              <option value="uso_celular">📱 Erro Operacional: Uso de Celular (-10% | Teto 10%)</option>
+                              <option value="mau_preenchimento">📝 Mau Preenchimento de Apontamento (-10% | Teto 10%)</option>
+                            </optgroup>
+                            <optgroup label="2. RH (10%), Segurança (10%) &amp; Faltas Eliminatórias (-100%)">
+                              <option value="atestado">🏥 Atestado Médico (-100% — Perda Total)</option>
+                              <option value="falta_injustificada">❌ Falta sem Justificativa (-100% — Perda Total)</option>
+                              <option value="atraso_injustificado">⏰ Atraso Não Justificado (-100% — Perda Total)</option>
+                              <option value="advertencia_escrita">⚠️ Medida Disciplinar / Advertência (-100% — Perda Total)</option>
+                              <option value="atraso_10min">⏰ RH: Atraso (-1% / 10 min | Teto 10%)</option>
+                              <option value="hora_extra_nao_autorizada">⏱️ RH: Hora Extra Não Autorizada (-1% / 10 min | Teto 10%)</option>
+                              <option value="atraso_justificado">⚠️ RH: Atraso Justificado (-5% | Teto 10%)</option>
+                              <option value="saida_mais_cedo">🚪 RH: Saída Comunicada ao Gestor (-10% | Teto 10%)</option>
+                              <option value="saida_nao_comunicada">🚪 RH: Saída Não Comunicada (-10% | Teto 10%)</option>
+                              <option value="fumar_trabalho">🚬 Segurança: Fumar no Trabalho (-10% | Teto 10%)</option>
+                              <option value="fumar_reincidente">🚬 Falta Grave: Fumar Reincidente (-100%)</option>
+                              <option value="nao_uso_epi">🦺 Segurança: Não Uso de EPIs (-10% | Teto 10%)</option>
+                              <option value="nao_uso_epi_reincidente">🦺 Falta Grave: Não Uso de EPIs Reincidente (-100%)</option>
+                              <option value="uso_celular_reincidente">📱 Medida Disciplinar: Celular Reincidente (-100%)</option>
+                            </optgroup>
+                            <optgroup label="3. Paradas de Máquina (Teto 20%) &amp; Operacional">
+                              <option value="limpeza_excessiva">⏱️ Paradas: Limpeza Excedeu 30 Min (0,5%/min até -20% Teto)</option>
+                              <option value="parada_limpeza_nao_realizada">🛑 Paradas: Limpeza Não Realizada (-20% Bônus / -50% Ranking)</option>
+                              <option value="partida_demorada">⏳ Paradas: Partida Demorada (-15% | Teto 20%)</option>
+                              <option value="informacao_falsa">🚨 Informação Falsa / Fraude (-100% — Perda Total)</option>
+                              <option value="meta_maquina_nao_atingida">📉 Meta de Máquina/kg-h Não Atingida (-30%)</option>
+                              <option value="outra">📝 Outra Ocorrência Personalizada...</option>
+                            </optgroup>
+                          </>
+                        ) : (
+                          <>
+                            <optgroup label="1. Qualidade &amp; Apontamento (Regra Pré-Nov/2026)">
+                              <option value="reclamacao_interna">⚠️ Reclamação Interna (-20%)</option>
+                              <option value="materia_prima_molhada">💧 Matéria-Prima Molhada (-20%)</option>
+                              <option value="devolucao_externa">📦 Devolução Externa (-20%)</option>
+                              <option value="uso_celular">📱 Uso de Celular (-20%)</option>
+                              <option value="mau_preenchimento">📝 Mau Preenchimento de Apontamento (-10%)</option>
+                            </optgroup>
+                            <optgroup label="2. RH, Segurança &amp; Faltas (Regra Pré-Nov/2026)">
+                              <option value="atestado">🏥 Atestado Médico (-100%)</option>
+                              <option value="falta_injustificada">❌ Falta sem Justificativa (-100%)</option>
+                              <option value="atraso_injustificado">⏰ Atraso Sem Justificativa (-20%)</option>
+                              <option value="advertencia_escrita">⚠️ Medida Disciplinar / Advertência (-100%)</option>
+                              <option value="atraso_10min">⏰ Atraso (-1% / 10 min)</option>
+                              <option value="hora_extra_nao_autorizada">⏱️ Hora Extra Não Autorizada (-1% / 10 min)</option>
+                              <option value="atraso_justificado">⚠️ Atraso Justificado (-5%)</option>
+                              <option value="saida_mais_cedo">🚪 Saída Comunicada ao Gestor (-10%)</option>
+                              <option value="saida_nao_comunicada">🚪 Saída Não Comunicada (-35%)</option>
+                              <option value="fumar_trabalho">🚬 Fumar no Trabalho (-20%)</option>
+                              <option value="fumar_reincidente">🚬 Fumar Reincidente (-100%)</option>
+                              <option value="nao_uso_epi">🦺 Não Uso de EPIs (-20%)</option>
+                              <option value="nao_uso_epi_reincidente">🦺 Não Uso de EPIs Reincidente (-100%)</option>
+                              <option value="uso_celular_reincidente">📱 Celular Reincidente (-100%)</option>
+                            </optgroup>
+                            <optgroup label="3. Paradas &amp; Operacional (Regra Pré-Nov/2026)">
+                              <option value="limpeza_excessiva">⏱️ Limpeza &gt; 30 Min (-20%)</option>
+                              <option value="parada_limpeza_nao_realizada">🛑 Parada Limpeza Não Realizada (-50%)</option>
+                              <option value="partida_demorada">⏳ Partida Demorada (-15%)</option>
+                              <option value="informacao_falsa">🚨 Informação Falsa / Fraude (-100%)</option>
+                              <option value="meta_maquina_nao_atingida">📉 Meta de Máquina Não Atingida (-30%)</option>
+                              <option value="outra">📝 Outra Ocorrência Personalizada...</option>
+                            </optgroup>
+                          </>
+                        );
+                      })()}
                     </select>
                   </div>
 
@@ -3082,10 +3387,20 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                     <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl space-y-1.5 text-xs text-amber-950">
                       <div className="font-bold flex items-center gap-1.5 text-amber-900">
                         <ShieldAlert className="w-4 h-4 text-amber-700" />
-                        Penalidade Dupla: -50% no Ranking e -20% no Bônus de Produção
+                        {isNewBonusRulesDate(incidentDate, selectedCycle)
+                          ? 'Penalidade Dupla: -50% no Ranking e -20% no Bônus de Produção'
+                          : 'Penalidade Dupla: -50% no Ranking e -50% no Bônus de Produção (pré-nov/2026)'}
                       </div>
                       <p className="text-[11px] text-amber-900 leading-snug">
-                        Se for determinada uma quantidade de limpezas obrigatórias no turno (ex.: 2 paradas) e o operador realizar menos (ex.: apenas 1 parada), aplica-se <strong>50% de desconto no Ranking de Produtividade</strong> (para anular vantagem indevida de volume) e <strong>20% de desconto direto na bonificação mensal</strong> por descumprimento do procedimento técnico de limpeza.
+                        {isNewBonusRulesDate(incidentDate, selectedCycle) ? (
+                          <>
+                            Se for determinada uma quantidade de limpezas obrigatórias no turno (ex.: 2 paradas) e o operador realizar menos (ex.: apenas 1 parada), aplica-se <strong>50% de desconto no Ranking de Produtividade</strong> (para anular vantagem indevida de volume) e <strong>20% de desconto direto na bonificação mensal</strong> (teto do critério Paradas de Máquina).
+                          </>
+                        ) : (
+                          <>
+                            Regra vigente até 31/10/2026: aplica-se <strong>50% de desconto no Ranking de Produtividade</strong> e <strong>50% na bonificação</strong>. A partir de 01/11/2026, o critério Paradas de Máquina trava no teto de 20%.
+                          </>
+                        )}
                       </p>
                     </div>
                   )}
@@ -3104,7 +3419,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                             onClick={() => {
                               setNotifiedManager(true);
                               setIncidentType('saida_mais_cedo');
-                              setCustomPenaltyPercent(10);
+                              setCustomPenaltyPercent(getDefaultIncidentPenaltyPercent('saida_mais_cedo', incidentDate || selectedCycle));
                             }}
                             className={`px-2 py-0.5 rounded text-[10px] font-bold transition-all cursor-pointer ${
                               notifiedManager ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-500 hover:text-slate-800'
@@ -3117,7 +3432,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                             onClick={() => {
                               setNotifiedManager(false);
                               setIncidentType('saida_nao_comunicada');
-                              setCustomPenaltyPercent(35);
+                              setCustomPenaltyPercent(getDefaultIncidentPenaltyPercent('saida_nao_comunicada', incidentDate || selectedCycle));
                             }}
                             className={`px-2 py-0.5 rounded text-[10px] font-bold transition-all cursor-pointer ${
                               !notifiedManager ? 'bg-rose-600 text-white shadow-xs' : 'text-slate-500 hover:text-slate-800'
@@ -3128,9 +3443,13 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                         </div>
                       </div>
                       <p className="text-[10px] text-amber-700 leading-relaxed">
-                        {notifiedManager
-                          ? 'Saída antecipada ou fora do horário comunicada com antecedência acarreta desconto leve (padrão 10%).'
-                          : 'Atenção: Saída sem aviso prévio à liderança ou sem comunicar ninguém constitui infração grave com desconto disciplinar majorado (padrão 35%).'}
+                        {isNewBonusRulesDate(incidentDate, selectedCycle)
+                          ? (notifiedManager
+                              ? 'Saída antecipada comunicada com antecedência entra no critério RH (teto máximo de 10%).'
+                              : 'Saída sem aviso prévio entra no critério RH (teto máximo de 10%; casos graves com advertência perdem 100%).')
+                          : (notifiedManager
+                              ? 'Regra pré-nov/2026: saída antecipada comunicada aplica desconto de 10%.'
+                              : 'Regra pré-nov/2026: saída sem aviso prévio aplica desconto de 35%.')}
                       </p>
                     </div>
                   )}
@@ -3140,10 +3459,10 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                     <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-950 space-y-1">
                       <div className="font-bold flex items-center gap-1.5 text-rose-800">
                         <Timer className="w-4 h-4 text-rose-600 shrink-0" />
-                        Desconto no Bônus: Parada de Limpeza Excedeu 30 Minutos (-20%)
+                        Paradas de Máquina: Limpeza &gt; 30 Min (Proporcional 0,5%/min até 20%)
                       </div>
                       <p className="text-[11px] text-rose-900 leading-snug">
-                        <strong>Regra de 30 minutos:</strong> A tolerância máxima de parada para limpeza de matriz/máquina é de 30 min por evento individual. Passou de 30 minutos, o operador perde a meta de parada do dia e sofre <strong>desconto de 20% no bônus de produção</strong>.
+                        <strong>Regra de 30 minutos (desde 01/11/2026):</strong> Até 30 min por limpeza é 100% isento. A partir de 31 min, cada minuto excedente desconta <strong>0,5% proporcionalmente</strong> no bônus (ex.: +1m = -0,5%, +2m = -1%) até travar no <strong>teto máximo de 20%</strong> (70 min ou mais).
                       </p>
                     </div>
                   )}
@@ -3157,7 +3476,13 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                   <input
                     type="date"
                     value={incidentDate}
-                    onChange={(e) => setIncidentDate(e.target.value)}
+                    onChange={(e) => {
+                      const nextDate = e.target.value;
+                      setIncidentDate(nextDate);
+                      if (!editingIncident && formMode === 'individual' && incidentType !== 'outra') {
+                        setCustomPenaltyPercent(getDefaultIncidentPenaltyPercent(incidentType, nextDate || selectedCycle));
+                      }
+                    }}
                     className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-800 font-semibold outline-none"
                   />
                 </div>
@@ -3295,22 +3620,10 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                                       ? 'bg-purple-100 text-purple-800 border-purple-200'
                                       : 'bg-slate-100 text-slate-700 border-slate-200'
                           }`}>
-                            {inc.type === 'informacao_falsa' && '🚨 Informação Falsa'}
-                            {inc.type === 'saida_mais_cedo' && 'Saída Comunicada'}
-                            {inc.type === 'saida_nao_comunicada' && 'Saída SEM Avisar'}
-                            {inc.type === 'parada_limpeza_nao_realizada' && 'Limpeza Não Realizada'}
-                            {inc.type === 'limpeza_excessiva' && 'Limpeza > 30 min'}
-                            {inc.type === 'partida_demorada' && 'Partida Demorada'}
-                            {inc.type === 'atestado' && 'Atestado'}
-                            {inc.type === 'atraso_injustificado' && 'Atraso Injustificado'}
-                            {inc.type === 'atraso_justificado' && 'Atraso Justificado'}
-                            {inc.type === 'falta_injustificada' && 'Falta Injustificada'}
-                            {inc.type === 'falta_justificada' && 'Falta Justificada'}
-                            {inc.type === 'meta_maquina_nao_atingida' && 'Meta Máquina'}
-                            {!['informacao_falsa', 'saida_mais_cedo', 'saida_nao_comunicada', 'parada_limpeza_nao_realizada', 'limpeza_excessiva', 'partida_demorada', 'atestado', 'atraso_injustificado', 'atraso_justificado', 'falta_injustificada', 'falta_justificada', 'meta_maquina_nao_atingida'].includes(inc.type) && inc.type.replace(/_/g, ' ')}
+                            {getIncidentTypeLabel(inc.type, inc.date || inc.cyclePeriod || selectedCycle).replace(/\s*\([^)]*\)\s*$/g, '').trim()}
                           </span>
                           <span className="font-black text-rose-600 bg-rose-50 px-2 py-0.5 rounded-full text-[10px]">
-                            -{inc.penaltyRatePercent ?? 100}% Desconto
+                            -{getIncidentEffectivePenaltyPercent(inc, selectedCycle)}% Desconto
                           </span>
                         </div>
                         {inc.description && (
@@ -3469,29 +3782,53 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                 </div>
 
                 <div className="bg-amber-50/70 border border-amber-200 rounded-2xl p-4 space-y-1">
-                  <div className="text-[10px] font-black uppercase tracking-wider text-amber-700">Valor Atual / Valor Final</div>
-                  <div className="flex items-baseline justify-between gap-2">
-                    <div>
-                      <span className="text-[9.5px] font-bold text-indigo-700 uppercase block">Atual ({cycleProgress.elapsedDays}/{cycleProgress.daysInMonth}d)</span>
-                      <div className="text-lg font-black text-indigo-700">{formatBRL(currentItem.currentAmount)}</div>
-                    </div>
-                    <div className="text-right">
-                      <span className="text-[9.5px] font-bold text-slate-500 uppercase block">Valor Final</span>
-                      <div className="text-xl font-black text-slate-900">{formatBRL(currentItem.finalAmount)}</div>
-                    </div>
-                  </div>
+                  <div className="text-[10px] font-black uppercase tracking-wider text-amber-700">Valor Final</div>
+                  <div className="text-xl font-black text-slate-900">{formatBRL(currentItem.finalAmount)}</div>
                   <div className="text-[11px] font-bold text-amber-800">
                     Base {formatBRL(currentItem.baseAmount)} • Desc. -{currentItem.totalDeductionPercent.toFixed(1)}%
                   </div>
                 </div>
               </div>
 
-              {/* Financial Breakdown */}
-              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2 text-xs">
-                <div className="font-black text-slate-800 uppercase tracking-wider text-[11px]">Composição dos Descontos do Ciclo</div>
+              {/* Financial Breakdown: Matriz 8 Critérios (desde 01/11/2026) ou Regra Histórica (< 01/11/2026) */}
+              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3 text-xs">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <div className="font-black text-slate-800 uppercase tracking-wider text-[11px]">
+                    {isNewRulesCycle
+                      ? 'Composição dos Descontos — 8 Critérios (Total = 100% · Vigência 01/11/2026+)'
+                      : 'Composição dos Descontos — Regra Pré-Novembro/2026'}
+                  </div>
+                  {currentItem.hasDisqualifier && (
+                    <span className="px-2.5 py-0.5 rounded-full bg-rose-100 border border-rose-300 text-rose-800 text-[10px] font-black uppercase">
+                      Eliminatório (-100% do Bônus)
+                    </span>
+                  )}
+                </div>
+
+                {isNewRulesCycle && (currentItem.criteriaBreakdown || []).length > 0 && (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {(currentItem.criteriaBreakdown || []).map((cb: any) => (
+                      <div key={cb.key} className="bg-white border border-slate-200 rounded-xl p-2 flex flex-col justify-between">
+                        <div className="flex items-center justify-between gap-1 text-[10px]">
+                          <span className="font-bold text-slate-700">{cb.label}</span>
+                          <span className="font-black text-slate-400">Máx {cb.maxWeightPercent}%</span>
+                        </div>
+                        <div className="mt-1 flex items-baseline justify-between">
+                          <span className={`font-black text-xs ${cb.appliedPercent > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
+                            {cb.appliedPercent > 0 ? `-${cb.appliedPercent.toFixed(1)}%` : '0%'}
+                          </span>
+                          <span className="text-[10px] font-semibold text-slate-500">
+                            {cb.appliedPercent > 0 ? `-${formatBRL(cb.lossAmount)}` : 'R$ 0,00'}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <div className="bg-white border border-slate-200 rounded-xl p-2.5 flex items-center justify-between">
-                    <span className="font-semibold text-slate-600">Desconto Proporcional Meta:</span>
+                    <span className="font-semibold text-slate-600">Desconto Meta Diária:</span>
                     <span className={`font-black ${currentItem.goalDiscountPct > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
                       {currentItem.goalDiscountPct > 0
                         ? `-${formatBRL(currentItem.goalLossAmount)} (-${currentItem.goalDiscountPct.toFixed(1)}%)`
@@ -3499,20 +3836,34 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                     </span>
                   </div>
                   <div className="bg-white border border-slate-200 rounded-xl p-2.5 flex items-center justify-between">
-                    <span className="font-semibold text-slate-600">Desconto Linear Perdas (&gt;{effectiveWasteLimit.toFixed(1).replace('.', ',')}%):</span>
+                    <span className="font-semibold text-slate-600">
+                      {isNewRulesCycle
+                        ? `Eco A / Eco B (>${effectiveWasteLimit.toFixed(1).replace('.', ',')}%):`
+                        : `Refugo Linear (>${effectiveWasteLimit.toFixed(1).replace('.', ',')}%):`}
+                    </span>
                     <span className={`font-black ${currentItem.perfDiscountPct > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
                       {currentItem.perfDiscountPct > 0
-                        ? `-${formatBRL(currentItem.perfLossAmount)} (-${currentItem.perfDiscountPct.toFixed(1)}%)`
+                        ? (isNewRulesCycle
+                            ? `-${formatBRL(currentItem.perfLossAmount)} (A: -${currentItem.ecoADiscountPct.toFixed(1)}% | B: -${currentItem.ecoBDiscountPct.toFixed(1)}%)`
+                            : `-${formatBRL(currentItem.perfLossAmount)} (-${currentItem.perfDiscountPct.toFixed(1)}%)`)
                         : 'R$ 0,00 (0%)'}
                     </span>
                   </div>
                   <div className="bg-white border border-slate-200 rounded-xl p-2.5 flex items-center justify-between">
                     <span className="font-semibold text-slate-600">Ocorrências / Paradas Limpeza:</span>
                     <span className="font-black text-slate-800">
-                      {currentItem.personalIncidents.length} ocorrência(s)
+                      {currentItem.personalIncidents.length + (currentItem.machineGoalItems?.length || 0)} ocorrência(s)
                     </span>
                   </div>
                 </div>
+
+                {(currentItem.machineGoalItems || []).length > 0 && (
+                  <div className="bg-rose-50 border border-rose-200 rounded-xl p-2.5 text-[11px] text-rose-800 font-bold flex flex-wrap gap-2">
+                    {(currentItem.machineGoalItems || []).map((mg: { label: string; pct: number }, i: number) => (
+                      <span key={i}>• {mg.label} (-{mg.pct}%)</span>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* Daily Table */}

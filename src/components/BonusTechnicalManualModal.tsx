@@ -36,8 +36,8 @@ const SECTIONS: { id: ManualSectionId; number: string; title: string; subtitle: 
   {
     id: 'bases',
     number: '01',
-    title: 'Bases de Bônus e Regra Geral',
-    subtitle: 'Valores por cargo e limites do ciclo',
+    title: 'Bases e Matriz 100% (8 Critérios)',
+    subtitle: 'Valores por cargo e tetos por critério',
     icon: <DollarSign className="w-4 h-4" />,
   },
   {
@@ -64,15 +64,15 @@ const SECTIONS: { id: ManualSectionId; number: string; title: string; subtitle: 
   {
     id: 'perdas_decimos',
     number: '05',
-    title: 'Perdas, Isenções e Décimos',
-    subtitle: 'Eco A, Eco BP, Eco BM e desconto linear',
+    title: 'Refugo Eco A (10%) e Eco B (10%)',
+    subtitle: 'Isenção 8%, faixa até 10% e trava no teto',
     icon: <Scale className="w-4 h-4" />,
   },
   {
     id: 'ocorrencias_fechamento',
     number: '06',
-    title: 'Ocorrências e Fechamento Final',
-    subtitle: 'Tabela de abatimentos e exemplo ponta a ponta',
+    title: 'Critérios, Ocorrências e Fechamento',
+    subtitle: 'Tetos, eliminatórios (-100%) e simulação',
     icon: <AlertTriangle className="w-4 h-4" />,
   },
 ];
@@ -476,7 +476,7 @@ export const BonusTechnicalManualModal: React.FC<BonusTechnicalManualModalProps>
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(7.8);
       doc.setTextColor(COL_CYAN[0], COL_CYAN[1], COL_CYAN[2]);
-      doc.text(sanitizePdf('NORMAS, METAS E BASES OFICIAIS DE CÁLCULO'), rightTextX, 27.6, { align: 'right' });
+      doc.text(sanitizePdf('NORMAS, METAS E BASES · VIGÊNCIA: A PARTIR DE 01/11/2026'), rightTextX, 27.6, { align: 'right' });
 
       if (loadedLogo) {
         try {
@@ -669,9 +669,9 @@ export const BonusTechnicalManualModal: React.FC<BonusTechnicalManualModalProps>
     // CAPÍTULO 01 — BASES DE BÔNUS E REGRA GERAL
     // =========================================================
     addChapterHeader(
-      'Capítulo 01 · Princípios e Valores Base',
+      'Capítulo 01 · Princípios, Valores Base e Matriz 100%',
       'Como funciona a Gestão do Bônus de Produção',
-      'O Bônus de Produção premia mensalmente os colaboradores ativos vinculados aos setores fabris conforme assiduidade, cumprimento das metas proporcionais da máquina e controle de perdas (refugo). Todos os descontos são transparentes, calculados automaticamente com base nos apontamentos reais e limitados a 100% (o saldo nunca fica negativo).'
+      'O Bônus de Produção premia mensalmente os colaboradores ativos vinculados aos setores fabris segundo uma matriz oficial de 8 critérios que somam exatamente 100% (vigência oficial: a partir de 01/11/2026 — Ciclo Novembro/2026 em diante), combinada com a meta proporcional de entrega. Todos os descontos respeitam o teto máximo de cada critério e o limite global de 100%, preservando as regras históricas nos ciclos anteriores a novembro/2026.'
     );
 
     addSubHeading('Valores Base Mensais por Cargo (100% da Meta)');
@@ -679,13 +679,13 @@ export const BonusTechnicalManualModal: React.FC<BonusTechnicalManualModalProps>
       startY: y,
       head: [['Grupo / Função no Sistema', 'Valor Base (100%)', 'Como é avaliado no ciclo']],
       body: [
-        ['Operadores', formatBRL(opBase), 'Apontamentos diretos no nome + meta proporcional + perdas + ocorrências'],
-        ['Auxiliares', formatBRL(auxBase), 'Vínculo automático pela Máquina e Turno do Quadro Geral de Pessoal + ocorrências'],
+        ['Operadores', formatBRL(opBase), 'Apontamentos diretos no nome + meta proporcional + 8 critérios com teto'],
+        ['Auxiliares', formatBRL(auxBase), 'Vínculo automático pela Máquina e Turno do Quadro Geral de Pessoal + 8 critérios'],
       ],
       theme: 'grid',
       headStyles: { fillColor: COL_PETROL, textColor: [255, 255, 255], fontSize: 8.2, fontStyle: 'bold' },
       alternateRowStyles: { fillColor: [247, 250, 251] },
-      styles: { fontSize: 8.1, cellPadding: 2.8, lineColor: [214, 226, 231], lineWidth: 0.2 },
+      styles: { fontSize: 8.1, cellPadding: 2.6, lineColor: [214, 226, 231], lineWidth: 0.2 },
       columnStyles: {
         0: { fontStyle: 'bold', cellWidth: 42 },
         1: { halign: 'right', fontStyle: 'bold', cellWidth: 32 },
@@ -696,11 +696,57 @@ export const BonusTechnicalManualModal: React.FC<BonusTechnicalManualModalProps>
     // @ts-ignore
     y = (doc as any).lastAutoTable.finalY + 5;
 
-    addCalloutBox('Os 3 Pilares e Fórmula de Fechamento do Bônus', [
-      '1. Meta Proporcional (Volume): Compara a produção realizada do mês contra a meta ajustada pelas paradas. Se atingir 100% ou mais, não há desconto de meta.',
-      `2. Índice de Perdas (Refugo): Limite de isenção de ${wasteLimitStr}% na perda média do ciclo. Acima disso, desconta-se R$ 5,00 por cada 0,10% excedente.`,
-      '3. Ocorrências e Disciplina: Faltas, atestados, saídas antecipadas, atrasos e limpezas acima de 30 min (Cast) aplicam descontos percentuais específicos.',
-      'Fórmula de Fechamento: Desconto Total (%) = mín(100%, % Meta Não Batida + % Perdas Excedentes + % Ocorrências)',
+    addSubHeading('Matriz Oficial dos 8 Critérios de Avaliação (Peso Total = 100%)');
+    autoTable(doc, {
+      startY: y,
+      head: [['Critério de Avaliação', 'Regra de Apuração e Travamento no Teto', 'Peso Máx.']],
+      body: [
+        ['1. RH', 'Atendimento aos processos administrativos, saídas e atrasos justificados.', '10%'],
+        ['2. Refugo Eco A', `Isento até ${wasteLimitStr}%. Entre ${wasteLimitStr}% e 10,0%: 0,5% por décimo; em >= 10% trava no teto.`, '10%'],
+        ['3. Refugo Eco B', `Eco BP + Borra (Eco BM isento). Isento até ${wasteLimitStr}%; 8% a 10% proporcional; em >= 10% trava.`, '10%'],
+        ['4. Paradas de Máquina', 'Limpeza até 30 min = isenta; acima de 30 min desconta 0,5% por min excedente até o teto.', '20%'],
+        ['5. Segurança', 'Infrações de segurança, fumar em área proibida e não uso de EPIs (1ª até o teto; grave = 100%).', '10%'],
+        ['6. Qualidade', 'Não conformidades técnicas, reclamações internas, matéria-prima molhada e retrabalho.', '20%'],
+        ['7. Erro Operacional', 'Devoluções externas, desperdício, uso de celular (1ª vez) ou falhas na operação.', '10%'],
+        ['8. Mau Preenchimento', 'Erros, omissões ou rasuras no apontamento diário de produção.', '10%'],
+        ['TOTAL DA MATRIZ DE DESCONTOS', 'Soma máxima dos 8 critérios avaliados (cada critério trava ao atingir seu teto)', '100%'],
+      ],
+      theme: 'grid',
+      headStyles: { fillColor: COL_PETROL, textColor: [255, 255, 255], fontSize: 8.0, fontStyle: 'bold' },
+      alternateRowStyles: { fillColor: [247, 250, 251] },
+      styles: { fontSize: 7.7, cellPadding: 2.2, lineColor: [214, 226, 231], lineWidth: 0.2 },
+      columnStyles: {
+        0: { fontStyle: 'bold', cellWidth: 42 },
+        2: { halign: 'center', fontStyle: 'bold', cellWidth: 20 },
+      },
+      didParseCell: (data) => {
+        if (data.section === 'body' && data.row.index === 8) {
+          data.cell.styles.fillColor = [236, 252, 203];
+          data.cell.styles.textColor = [6, 78, 59];
+          data.cell.styles.fontStyle = 'bold';
+        }
+      },
+      margin: commonTableMargin,
+      willDrawPage: () => ensureNormativeBackground(),
+    });
+    // @ts-ignore
+    y = (doc as any).lastAutoTable.finalY + 5;
+
+    addCalloutBox(
+      'ATENÇÃO — REGRA ELIMINATÓRIA (-100% DO BÔNUS)',
+      [
+        'Faltas, atestados, atrasos não justificados, bem como faltas graves de segurança ou medidas disciplinares perdem 100% do bônus no ciclo (a Cesta Básica de R$ 236,00 permanece preservada).',
+      ],
+      [254, 242, 242],
+      [252, 165, 165],
+      [153, 27, 27]
+    );
+
+    addCalloutBox('Fórmula de Fechamento do Bônus no Sistema', [
+      '• Vigência Oficial (01/11/2026+): A matriz de 8 critérios (100%) e as regras atualizadas de ocorrências e refugo aplicam-se a partir de 01/11/2026 (Ciclo Novembro/2026 em diante).',
+      '• Teto por Critério: Quando um critério atinge seu peso máximo (ex.: Eco A bateu 10%, Eco B bateu 10% ou Paradas bateu 20%), novos descontos daquele critério travam no teto.',
+      '• Meta Proporcional: Compara a produção realizada do mês contra a meta ajustada pelas paradas.',
+      'Fórmula: Desconto Total (%) = mín(100%, Soma dos 8 Critérios com Teto + % Meta Não Batida) [ou 100% se Eliminatório]',
       'Valor Final a Receber = Valor Base - (Valor Base × Desconto Total %)',
     ]);
 
@@ -724,7 +770,7 @@ export const BonusTechnicalManualModal: React.FC<BonusTechnicalManualModalProps>
       3
     );
     addParagraph(
-      '• Regra especial da Limpeza (30 min): Cada parada individual de limpeza (matriz, verificação dos rolos, troca das facas e limpeza do setor) abate até 30 minutos da jornada. Se uma única limpeza passar de 30 min, o tempo excedente não abate da meta e gera ocorrência automática de -20% no bônus.',
+      '• Regra especial da Limpeza (30 min · Critério Paradas até 20%): Cada parada individual de limpeza abate até 30 minutos da jornada. Passou de 30 min, o tempo excedente não abate da meta e desconta 0,5% por minuto excedente até travar no teto máximo de 20% (31m = -0,5%, 50m = -10%, >= 70m = -20%).',
       8.2,
       [51, 65, 85],
       3
@@ -835,31 +881,30 @@ export const BonusTechnicalManualModal: React.FC<BonusTechnicalManualModalProps>
     drawDivider();
 
     // =========================================================
-    // CAPÍTULO 05 — PERDAS, ISENÇÕES E DÉCIMOS
+    // CAPÍTULO 05 — REFUGO ECO A (10%) E ECO B (10%)
     // =========================================================
     addChapterHeader(
-      'Capítulo 05 · Controle de Refugo e Regra dos Décimos',
-      'O que conta como Perda e como funciona o Desconto Linear',
-      'O índice de perdas mede quanto de material foi descartado em relação ao volume total processado no mês. A empresa separa rigorosamente o que é perda de processo/operação daquilo que é perda de manutenção ou tolerância normal.'
+      'Capítulo 05 · Controle de Refugo (Eco A 10% e Eco B 10%)',
+      'Isenção até 8%, Desconto de 8% a 10% e Trava no Teto',
+      'Vigência oficial: a partir de 01/11/2026 (Ciclo Novembro/2026 em diante). Os refugos são avaliados em dois critérios independentes da matriz de 100%: Refugo Eco A (peso máximo 10%) e Refugo Eco B (peso máximo 10%, somando Eco BP marcado e Borra Total). O Eco BM de manutenção segue 100% isento.'
     );
 
-    addSubHeading('Classificação das Perdas na Extrusão');
+    addSubHeading('Classificação dos Critérios de Refugo na Extrusão');
     autoTable(doc, {
       startY: y,
-      head: [['Tipo de Material / Refugo', 'Entra na conta do Operador?', 'Regra Aplicada']],
+      head: [['Critério / Refugo', 'Peso Máximo', 'Regra Aplicada']],
       body: [
-        ['Eco A (Apara / Reprocesso)', 'Parcialmente (acima de 8%)', 'Até 8,0% da produção do turno é 100% isento. Só entra o peso que ultrapassar 8,0%.'],
-        ['Eco BM (Manutenção)', 'NÃO (100% Isento)', 'Perda de manutenção nunca desconta do bônus nem entra no índice do operador.'],
-        ['Eco BP (Produção)', 'Sim (quando marcado)', 'Contabilizado apenas quando marcado para desconto de bônus no apontamento.'],
-        ['Borra Total', 'Sim (100%)', 'Todo o peso lançado em Borra Total entra na soma de perda do turno.'],
+        ['Critério 2: Eco A (Apara / Reprocesso)', 'Teto 10%', `Isento até ${wasteLimitStr}%. De ${wasteLimitStr}% a 10,0% desconta proporcionalmente (0,5%/décimo); bateu >= 10,0% trava em 10%.`],
+        ['Critério 3: Eco B (Eco BP + Borra Total)', 'Teto 10%', `Eco BP marcado + Borra Total. Mesma regra: isento até ${wasteLimitStr}%; proporcional até 10,0%; bateu >= 10,0% trava em 10%.`],
+        ['Eco BM (Manutenção)', '100% Isento', 'Perda mecânica ou elétrica nunca desconta do bônus nem entra no índice do Eco B.'],
       ],
       theme: 'grid',
       headStyles: { fillColor: COL_PETROL, textColor: [255, 255, 255], fontSize: 7.9, fontStyle: 'bold' },
       alternateRowStyles: { fillColor: [247, 250, 251] },
       styles: { fontSize: 7.8, cellPadding: 2.5, lineColor: [214, 226, 231], lineWidth: 0.2 },
       columnStyles: {
-        0: { fontStyle: 'bold', cellWidth: 44 },
-        1: { fontStyle: 'bold', cellWidth: 42 },
+        0: { fontStyle: 'bold', cellWidth: 48 },
+        1: { fontStyle: 'bold', cellWidth: 28, halign: 'center' },
       },
       margin: commonTableMargin,
       willDrawPage: () => ensureNormativeBackground(),
@@ -867,50 +912,49 @@ export const BonusTechnicalManualModal: React.FC<BonusTechnicalManualModalProps>
     // @ts-ignore
     y = (doc as any).lastAutoTable.finalY + 5;
 
-    addCalloutBox(`Regra Linear por Décimo Excedente (Limite Oficial: ${wasteLimitStr}%) — Exemplo 8,60%`, [
-      '• Índice de Perda Média (%) = Perdas Avaliadas ÷ (Produção Líquida + Perdas Avaliadas) × 100',
+    addCalloutBox(`Regra Proporcional de ${wasteLimitStr}% a 10,0% e Trava no Teto de 10%`, [
+      '• Índice no Critério (%) = Perdas do Critério ÷ (Produção Líquida + Perdas do Critério) × 100',
       `• Se Índice <= ${wasteLimitStr}%: Desconto é 0% (R$ 0,00) — totalmente isento dentro da meta.`,
-      `• Se Índice > ${wasteLimitStr}%: Para cada 0,10% (1 décimo) que ultrapassar ${wasteLimitStr}%, desconta-se R$ 5,00 (referência de bônus de ${formatBRL(opBase)}).`,
-      'Exemplo Passo a Passo — Índice de Perda de 8,60% no mês:',
-      '1) Produção Líquida: 150.000 kg | Perdas Avaliadas (Borra + EcoBP + Exc. EcoA): 14.115 kg',
-      '2) Índice de Perda = 14.115 ÷ (150.000 + 14.115) = 8,60%',
-      `3) Excesso sobre ${wasteLimitStr}% = 8,60% - ${wasteLimitStr}% = 0,60% (6 décimos excedentes)`,
-      `4) Desconto Linear = 6 × R$ 5,00 = - R$ 30,00 (10,0% sobre ${formatBRL(opBase)})`,
+      `• Se Índice entre ${wasteLimitStr}% e 10,0%: Cada 0,10% (1 décimo) acima de ${wasteLimitStr}% desconta 0,50% do bônus (R$ 1,50/décimo em ${formatBRL(opBase)} ou R$ 1,25/décimo em ${formatBRL(auxBase)}).`,
+      `• Se Índice >= 10,0%: Bateu 10,0% no critério, TRAVA no teto máximo de 10% (- R$ 30,00 em ${formatBRL(opBase)} / - R$ 25,00 em ${formatBRL(auxBase)}).`,
+      'Exemplo 1 (Faixa 8,60%): Excesso = 0,60% (6 décimos) -> 6 × 0,50% = -3,0% (- R$ 9,00 em R$ 300,00).',
+      'Exemplo 2 (Acima do Teto — 12,00%): Embora ultrapasse 10,0%, o desconto para no teto de 10,0% (- R$ 30,00 em R$ 300,00).',
     ]);
 
     drawDivider();
 
     // =========================================================
-    // CAPÍTULO 06 — OCORRÊNCIAS E EXEMPLO PONTA A PONTA
+    // CAPÍTULO 06 — CRITÉRIOS, OCORRÊNCIAS E EXEMPLO PONTA A PONTA
     // =========================================================
     addChapterHeader(
-      'Capítulo 06 · Ocorrências e Exemplo Ponta a Ponta',
-      'Tabela de Ocorrências e Simulação Completa de Fechamento',
-      'Além do resultado produtivo e das perdas, registros disciplinares, atestados e paradas de limpeza excessiva (Cast > 30 min) impactam o fechamento individual do colaborador no ciclo.'
+      'Capítulo 06 · Critérios, Ocorrências e Exemplo Ponta a Ponta',
+      'Tabela Oficial de Abatimentos e Simulação Completa',
+      'Vigência oficial: a partir de 01/11/2026 (Ciclo Novembro/2026 em diante). Cada ocorrência é classificada dentro do seu critério da matriz de 100% (respeitando o teto de cada categoria), enquanto infrações eliminatórias zeram 100% do bônus no ciclo.'
     );
 
-    addSubHeading('Abatimentos por Tipo de Ocorrência');
+    addSubHeading('Abatimentos por Critério e Tipo de Ocorrência');
     autoTable(doc, {
       startY: y,
-      head: [['Tipo de Ocorrência', 'Desconto Padrão', 'Observação / Origem']],
+      head: [['Tipo de Ocorrência', 'Desconto Padrão', 'Critério na Matriz / Regra']],
       body: [
-        ['Atestado Médico / Falta Injustificada / Falta Justificada', '-100%', 'Zera integralmente o bônus do mês de referência'],
-        ['Informação Falsa / Fraude de Apontamento', '-100%', 'Perda integral imediata do bônus no ciclo'],
-        ['Saída sem Avisar o Gestor', '-35%', 'Saída antecipada sem comunicação formal'],
-        ['Limpeza Acima de 30 min (Extrusão Cast)', '-20%', 'Gerado automaticamente quando parada de limpeza > 30 min'],
-        ['Limpeza Obrigatória Não Realizada', '-20%', 'Também aplica -50% de pontuação no ranking operacional'],
-        ['Atraso Injustificado', '-20%', 'Lançamento manual no módulo de ocorrências'],
-        ['Partida Demorada (> 45 min)', '-15%', 'Quando registrada ocorrência de partida demorada'],
-        ['Saída Mais Cedo (Comunicada)', '-10%', 'Quando comunicada previamente ao gestor direto'],
-        ['Atraso Justificado', '-5%', 'Atraso com justificativa aceita'],
+        ['Atestado / Falta / Atraso Não Justificado', '-100%', 'Eliminatório (Regra Geral): zera integralmente o bônus do mês'],
+        ['Medida Disciplinar / Adv. / Falta Grave / Fraude', '-100%', 'Eliminatório (Regra Geral): perda integral imediata do bônus'],
+        ['Limpeza Acima de 30 min (Extrusão Cast)', '-0,5%/min (máx -20%)', 'Paradas de Máquina (Teto 20%): 31m=-0,5%, 50m=-10%, >=70m=-20%'],
+        ['Limpeza Obrigatória Não Realizada', '-20%', 'Paradas de Máquina (Teto 20%) + -50% de pontuação no ranking'],
+        ['Reclamação Interna / Matéria-Prima Molhada', '-20%', 'Qualidade (Teto 20%): não conformidade técnica ou retrabalho'],
+        ['Devolução Externa / Uso de Celular (1ª vez)', '-10%', 'Erro Operacional (Teto 10%): reincidência grave zera 100%'],
+        ['Não Uso de EPIs / Fumar em Área Proibida (1ª vez)', '-10%', 'Segurança (Teto 10%): falta grave ou reincidência zera 100%'],
+        ['Mau Preenchimento de Apontamento', '-10%', 'Mau Preenchimento (Teto 10%): erros, omissões ou rasuras'],
+        ['Saída Antecipada / Pendência de Ponto (RH)', '-10%', 'RH (Teto 10%): ocorrências administrativas travam até 10%'],
+        ['Atraso Justificado', '-5%', 'RH (Teto 10%): ocorrência administrativa com justificativa aceita'],
       ],
       theme: 'grid',
       headStyles: { fillColor: COL_PETROL, textColor: [255, 255, 255], fontSize: 7.9, fontStyle: 'bold' },
       alternateRowStyles: { fillColor: [247, 250, 251] },
-      styles: { fontSize: 7.8, cellPadding: 2.3, lineColor: [214, 226, 231], lineWidth: 0.2 },
+      styles: { fontSize: 7.7, cellPadding: 2.2, lineColor: [214, 226, 231], lineWidth: 0.2 },
       columnStyles: {
-        0: { fontStyle: 'bold', cellWidth: 76 },
-        1: { halign: 'right', fontStyle: 'bold', cellWidth: 24 },
+        0: { fontStyle: 'bold', cellWidth: 68 },
+        1: { halign: 'right', fontStyle: 'bold', cellWidth: 28 },
       },
       margin: commonTableMargin,
       willDrawPage: () => ensureNormativeBackground(),
@@ -919,12 +963,12 @@ export const BonusTechnicalManualModal: React.FC<BonusTechnicalManualModalProps>
     y = (doc as any).lastAutoTable.finalY + 5;
 
     addCalloutBox(`Exemplo Completo de Ponta a Ponta — Operador (Base ${formatBRL(opBase)})`, [
-      `Base Estipulada: ${formatBRL(opBase)}`,
-      '1) Meta Proporcional do Ciclo: Meta Ajustada = 200.000 kg | Produzido = 190.000 kg (Faltaram 10.000 kg) -> Desconto = 10.000 ÷ 200.000 = 5,0% (- R$ 15,00)',
-      '2) Perda Média do Mês: 8,40% -> Excesso = 0,40% = 4 décimos × R$ 5,00 = R$ 20,00 -> Desconto = 6,7% (- R$ 20,00)',
-      '3) Ocorrência no Mês: 1 saída mais cedo comunicada -> Desconto = 10,0% (- R$ 30,00)',
-      'Desconto Total Acumulado: 5,0% + 6,7% + 10,0% = 21,7% (- R$ 65,00)',
-      `Valor Final a Receber = ${formatBRL(opBase)} - R$ 65,00 = ${formatBRL(opBase - 65)}`,
+      `Base Estipulada: ${formatBRL(opBase)} (+ R$ 236,00 Cesta Básica intocável)`,
+      '1) Meta Proporcional do Ciclo: Meta Ajustada = 200.000 kg | Produzido = 190.000 kg (Faltaram 10.000 kg) -> Desconto = 5,0% (- R$ 15,00)',
+      '2) Critério Refugo Eco A (Teto 10%): 8,40% -> Excesso = 0,40% = 4 décimos × 0,50% = 2,0% (- R$ 6,00)',
+      '3) Critério RH (Teto 10%): 1 saída comunicada -> Desconto = 10,0% (- R$ 30,00)',
+      'Desconto Total Acumulado: 5,0% + 2,0% + 10,0% = 17,0% (- R$ 51,00)',
+      `Valor Final a Receber = ${formatBRL(opBase)} - R$ 51,00 = ${formatBRL(opBase - 51)} (Total no VR: ${formatBRL(opBase - 51 + 236)})`,
     ]);
 
     addParagraph('Onde auditar no sistema: Na aba Extrato de Colaboradores, clique no botão Extrato ou PDF de qualquer colaborador para conferir dia a dia todas as contas descritas neste manual.', 8, [71, 85, 105]);
@@ -975,18 +1019,18 @@ export const BonusTechnicalManualModal: React.FC<BonusTechnicalManualModalProps>
         return (
           <section className={sectionGap}>
             <div className="border-l-4 border-[#9DBB28] pl-3.5">
-              <p className={kickerCls}>Capítulo 01 · Princípios e Valores Base</p>
+              <p className={kickerCls}>Capítulo 01 · Princípios, Valores Base e Matriz 100%</p>
               <h3 className={h3Cls}>Como funciona a Gestão do Bônus de Produção</h3>
               <p className={introCls}>
-                O Bônus de Produção premia mensalmente os colaboradores ativos vinculados aos setores fabris conforme{' '}
-                <strong>assiduidade</strong>, <strong>cumprimento das metas proporcionais da máquina</strong> e{' '}
-                <strong>controle de perdas (refugo)</strong>. Todos os descontos são transparentes, calculados
-                automaticamente com base nos apontamentos reais e limitados a 100% (o saldo nunca fica negativo).
+                O Bônus de Produção premia mensalmente os colaboradores ativos vinculados aos setores fabris segundo uma{' '}
+                <strong>matriz oficial de 8 critérios que somam exatamente 100%</strong>{' '}
+                (<strong>vigência oficial: a partir de 01/11/2026 — Ciclo Novembro/2026 em diante</strong>), combinada com a{' '}
+                <strong>meta proporcional de entrega</strong>. Todos os descontos respeitam o teto máximo de cada critério e o limite global de 100%, mantendo os ciclos anteriores a novembro no modelo histórico anterior.
               </p>
             </div>
 
             <div className="border border-[#5299B0]/35 rounded-xl overflow-hidden bg-white/95">
-              <div className="px-4 py-2.5 bg-[#065266] text-white border-b-2 border-[#9DBB28]">
+              <div className="px-4 py-2 bg-[#065266] text-white border-b-2 border-[#9DBB28]">
                 <h4 className="text-xs sm:text-sm font-bold">
                   Valores Base Mensais por Cargo (100% da Meta)
                 </h4>
@@ -1007,7 +1051,7 @@ export const BonusTechnicalManualModal: React.FC<BonusTechnicalManualModalProps>
                         {formatBRL(opBase)}
                       </td>
                       <td className={`${cellPad} text-xs text-slate-600`}>
-                        Apontamentos diretos no nome + meta proporcional + perdas + ocorrências
+                        Apontamentos diretos no nome + meta proporcional + 8 critérios com teto
                       </td>
                     </tr>
                     <tr className="bg-[#065266]/[0.03]">
@@ -1016,7 +1060,7 @@ export const BonusTechnicalManualModal: React.FC<BonusTechnicalManualModalProps>
                         {formatBRL(auxBase)}
                       </td>
                       <td className={`${cellPad} text-xs text-slate-600`}>
-                        Vínculo automático pela Máquina e Turno do Quadro Geral de Pessoal + ocorrências
+                        Vínculo automático pela Máquina e Turno do Quadro Geral de Pessoal + 8 critérios
                       </td>
                     </tr>
                   </tbody>
@@ -1024,34 +1068,85 @@ export const BonusTechnicalManualModal: React.FC<BonusTechnicalManualModalProps>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-              <div className="p-3.5 rounded-xl border border-[#5299B0]/30 bg-[#065266]/[0.03] space-y-1">
-                <div className="text-xs font-bold text-[#065266]">1. Meta Proporcional (Volume)</div>
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  Compara a produção realizada do mês contra a meta ajustada pelas paradas. Se atingir 100% ou mais, não há desconto de meta.
-                </p>
+            <div className="border border-[#5299B0]/35 rounded-xl overflow-hidden bg-white/95">
+              <div className="px-4 py-2 bg-[#065266] text-white border-b-2 border-[#9DBB28]">
+                <h4 className="text-xs sm:text-sm font-bold">
+                  Matriz Oficial dos 8 Critérios de Avaliação (Peso Total = 100%)
+                </h4>
               </div>
-              <div className="p-3.5 rounded-xl border border-[#5299B0]/30 bg-[#065266]/[0.03] space-y-1">
-                <div className="text-xs font-bold text-[#065266]">2. Índice de Perdas (Refugo)</div>
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  Limite de isenção de <strong>{wasteLimitStr}%</strong> na perda média do ciclo. Acima disso, desconta-se R$ 5,00 por cada 0,10% excedente.
-                </p>
-              </div>
-              <div className="p-3.5 rounded-xl border border-[#5299B0]/30 bg-[#065266]/[0.03] space-y-1">
-                <div className="text-xs font-bold text-[#065266]">3. Ocorrências e Disciplina</div>
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  Faltas, atestados, saídas antecipadas, atrasos e limpezas acima de 30 min (Cast) aplicam descontos percentuais específicos.
-                </p>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[#065266]/5 border-b border-[#5299B0]/25 text-[#065266]">
+                    <tr>
+                      <th className={`${cellPad} font-bold`}>Critério</th>
+                      <th className={`${cellPad} font-bold`}>Regra e Travamento no Teto</th>
+                      <th className={`${cellPad} font-bold text-center w-20`}>Peso</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-slate-700">
+                    <tr>
+                      <td className={`${cellPad} font-bold text-slate-900`}>1. RH</td>
+                      <td className={cellPad}>Atendimento aos processos administrativos, saídas e atrasos justificados.</td>
+                      <td className={`${cellPad} text-center font-mono font-bold text-[#065266]`}>10%</td>
+                    </tr>
+                    <tr className="bg-[#065266]/[0.03]">
+                      <td className={`${cellPad} font-bold text-slate-900`}>2. Refugo Eco A</td>
+                      <td className={cellPad}>Isento até {wasteLimitStr}%. Entre {wasteLimitStr}% e 10,0%: 0,5%/décimo; em ≥ 10% trava no teto.</td>
+                      <td className={`${cellPad} text-center font-mono font-bold text-[#065266]`}>10%</td>
+                    </tr>
+                    <tr>
+                      <td className={`${cellPad} font-bold text-slate-900`}>3. Refugo Eco B</td>
+                      <td className={cellPad}>Eco BP + Borra (Eco BM isento). Isento até {wasteLimitStr}%; 8% a 10% proporcional; em ≥ 10% trava.</td>
+                      <td className={`${cellPad} text-center font-mono font-bold text-[#065266]`}>10%</td>
+                    </tr>
+                    <tr className="bg-[#065266]/[0.03]">
+                      <td className={`${cellPad} font-bold text-slate-900`}>4. Paradas de Máquina</td>
+                      <td className={cellPad}>Limpeza até 30 min = isenta; acima de 30 min desconta 0,5%/min excedente até o teto.</td>
+                      <td className={`${cellPad} text-center font-mono font-bold text-amber-800`}>20%</td>
+                    </tr>
+                    <tr>
+                      <td className={`${cellPad} font-bold text-slate-900`}>5. Segurança</td>
+                      <td className={cellPad}>Infrações de segurança, fumar em área proibida e não uso de EPIs (1ª até o teto; grave = 100%).</td>
+                      <td className={`${cellPad} text-center font-mono font-bold text-[#065266]`}>10%</td>
+                    </tr>
+                    <tr className="bg-[#065266]/[0.03]">
+                      <td className={`${cellPad} font-bold text-slate-900`}>6. Qualidade</td>
+                      <td className={cellPad}>Não conformidades técnicas, reclamações internas, matéria-prima molhada e retrabalho.</td>
+                      <td className={`${cellPad} text-center font-mono font-bold text-amber-800`}>20%</td>
+                    </tr>
+                    <tr>
+                      <td className={`${cellPad} font-bold text-slate-900`}>7. Erro Operacional</td>
+                      <td className={cellPad}>Devoluções externas, desperdício, uso de celular (1ª vez) ou falhas na operação.</td>
+                      <td className={`${cellPad} text-center font-mono font-bold text-[#065266]`}>10%</td>
+                    </tr>
+                    <tr className="bg-[#065266]/[0.03]">
+                      <td className={`${cellPad} font-bold text-slate-900`}>8. Mau Preenchimento</td>
+                      <td className={cellPad}>Erros, omissões ou rasuras no apontamento diário de produção.</td>
+                      <td className={`${cellPad} text-center font-mono font-bold text-[#065266]`}>10%</td>
+                    </tr>
+                    <tr className="bg-[#C7D86D]/35 font-extrabold text-[#065266]">
+                      <td className={cellPad} colSpan={2}>TOTAL OFICIAL DA MATRIZ DE DESCONTOS</td>
+                      <td className={`${cellPad} text-center font-mono`}>100%</td>
+                    </tr>
+                  </tbody>
+                </table>
               </div>
             </div>
 
-            <div className="p-4 rounded-xl border border-[#5299B0]/35 border-l-4 border-l-[#9DBB28] bg-[#065266]/[0.03] text-xs text-slate-700 leading-relaxed">
-              <strong className="text-[#065266]">Fórmula de Fechamento do Bônus:</strong>{' '}
+            <div className="p-3.5 rounded-xl border-2 border-rose-300 bg-rose-50 text-xs text-rose-950 font-semibold leading-relaxed">
+              <strong className="text-rose-800">ATENÇÃO (REGRA ELIMINATÓRIA -100%):</strong> Faltas, atestados, atrasos não justificados, bem como faltas graves de segurança ou medidas disciplinares perdem <strong>100% do bônus</strong> no ciclo (a Cesta Básica de R$ 236,00 permanece preservada).
+            </div>
+
+            <div className="p-3.5 rounded-xl border border-[#5299B0]/35 border-l-4 border-l-[#9DBB28] bg-[#065266]/[0.03] text-xs text-slate-700 leading-relaxed">
+              <strong className="text-[#065266]">Fórmula de Fechamento do Bônus (Vigência: 01/11/2026+):</strong>{' '}
               <span className="font-mono bg-white border border-[#5299B0]/30 px-2 py-0.5 rounded text-slate-900">
-                Desconto Total (%) = mín(100%, % Meta Não Batida + % Perdas Excedentes + % Ocorrências)
+                Desconto Total (%) = mín(100%, Soma dos 8 Critérios com Teto + % Meta Não Batida) [ou 100% se Eliminatório]
               </span>
-              <div className="mt-2 font-mono text-[#065266] font-semibold">
+              <div className="mt-1.5 font-mono text-[#065266] font-semibold">
                 Valor Final a Receber = Valor Base − (Valor Base × Desconto Total %)
+              </div>
+              <div className="mt-1 text-[11px] text-slate-600">
+                * Aplicável para o mês de novembro a partir de <strong>01/11/2026</strong> (ciclos anteriores a novembro preservam a apuração histórica pré-novembro).
               </div>
             </div>
           </section>
@@ -1090,7 +1185,7 @@ export const BonusTechnicalManualModal: React.FC<BonusTechnicalManualModalProps>
                   <strong>Paradas que abatem 100% da meta:</strong> Manutenção, queda de energia, aquecimento de água, outros — descontam integralmente os minutos das 12h.
                 </li>
                 <li>
-                  <strong>Regra especial da Limpeza (30 min):</strong> Cada parada individual de limpeza (matriz, verificação dos rolos, troca das facas e limpeza do setor) abate <strong>até 30 minutos</strong> da jornada. Se uma única limpeza passar de 30 min, o tempo excedente <strong>não abate da meta</strong> e gera ocorrência automática de <strong>-20% no bônus</strong>.
+                  <strong>Regra especial da Limpeza (30 min · Critério Paradas até 20%):</strong> Cada parada individual de limpeza abate <strong>até 30 minutos</strong> da jornada. Se passar de 30 min, o tempo excedente <strong>não abate da meta</strong> e desconta <strong>0,5% por minuto excedente</strong> até travar no teto máximo de <strong>20%</strong> (31m = -0,5%, 50m = -10%, ≥ 70m = -20%).
                 </li>
               </ul>
               <div className="p-3 rounded-lg bg-[#065266]/[0.03] border border-[#5299B0]/30 border-l-4 border-l-[#9DBB28] text-xs text-slate-700 space-y-0.5">
@@ -1342,45 +1437,40 @@ export const BonusTechnicalManualModal: React.FC<BonusTechnicalManualModalProps>
         return (
           <section className={sectionGap}>
             <div className="border-l-4 border-[#9DBB28] pl-3.5">
-              <p className={kickerCls}>Capítulo 05 · Controle de Refugo e Regra dos Décimos</p>
-              <h3 className={h3Cls}>O que conta como Perda e como funciona o Desconto Linear</h3>
+              <p className={kickerCls}>Capítulo 05 · Controle de Refugo (Eco A 10% e Eco B 10%)</p>
+              <h3 className={h3Cls}>Isenção até 8%, Desconto de 8% a 10% e Trava no Teto</h3>
               <p className={introCls}>
-                O índice de perdas mede quanto de material foi descartado em relação ao volume total processado no mês. A empresa separa rigorosamente o que é perda de processo/operação daquilo que é perda de manutenção ou tolerância normal.
+                <strong>Vigência oficial: a partir de 01/11/2026 (Ciclo Novembro/2026 em diante).</strong> Os refugos são avaliados em <strong>dois critérios independentes</strong> da matriz de 100%: <strong>Refugo Eco A (peso máximo 10%)</strong> e <strong>Refugo Eco B (peso máximo 10%, somando Eco BP marcado e Borra Total)</strong>. O Eco BM de manutenção segue 100% isento.
               </p>
             </div>
 
             <div className="border border-[#5299B0]/35 rounded-xl overflow-hidden bg-white/95">
               <div className="px-4 py-2.5 bg-[#065266] text-white border-b-2 border-[#9DBB28]">
-                <h4 className="text-xs sm:text-sm font-bold">Classificação das Perdas na Extrusão</h4>
+                <h4 className="text-xs sm:text-sm font-bold">Classificação dos Critérios de Refugo na Extrusão</h4>
               </div>
               <table className="w-full text-left text-xs">
                 <thead className="bg-[#065266]/5 border-b border-[#5299B0]/25 text-[#065266]">
                   <tr>
-                    <th className={`${cellPad} font-bold`}>Tipo de Material / Refugo</th>
-                    <th className={`${cellPad} font-bold`}>Entra na conta do Operador?</th>
+                    <th className={`${cellPad} font-bold`}>Critério / Refugo</th>
+                    <th className={`${cellPad} font-bold text-center`}>Peso Máximo</th>
                     <th className={`${cellPad} font-bold`}>Regra Aplicada</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-slate-700">
                   <tr>
-                    <td className={`${cellPad} font-semibold text-slate-900`}>Eco A (Apara / Reprocesso)</td>
-                    <td className={`${cellPad} font-semibold text-amber-700`}>Parcialmente (acima de 8%)</td>
-                    <td className={cellPad}>Até <strong>8,0%</strong> da produção do turno é 100% isento. Só entra o peso que ultrapassar 8,0%.</td>
+                    <td className={`${cellPad} font-semibold text-slate-900`}>Critério 2: Eco A (Apara / Reprocesso)</td>
+                    <td className={`${cellPad} text-center font-bold text-amber-700`}>Teto 10%</td>
+                    <td className={cellPad}>Isento até <strong>{wasteLimitStr}%</strong>. De {wasteLimitStr}% a 10,0% desconta proporcionalmente (0,5%/décimo); bateu ≥ 10,0% trava em 10%.</td>
                   </tr>
                   <tr className="bg-[#065266]/[0.03]">
-                    <td className={`${cellPad} font-semibold text-slate-900`}>Eco BM (Manutenção)</td>
-                    <td className={`${cellPad} font-semibold text-[#065266]`}>NÃO (100% Isento)</td>
-                    <td className={cellPad}>Perda de manutenção nunca desconta do bônus nem entra no índice do operador.</td>
+                    <td className={`${cellPad} font-semibold text-slate-900`}>Critério 3: Eco B (Eco BP + Borra Total)</td>
+                    <td className={`${cellPad} text-center font-bold text-rose-700`}>Teto 10%</td>
+                    <td className={cellPad}>Eco BP marcado + Borra Total. Mesma regra: isento até {wasteLimitStr}%; proporcional até 10,0%; bateu ≥ 10,0% trava em 10%.</td>
                   </tr>
                   <tr>
-                    <td className={`${cellPad} font-semibold text-slate-900`}>Eco BP (Produção)</td>
-                    <td className={`${cellPad} font-semibold text-rose-700`}>Sim (quando marcado)</td>
-                    <td className={cellPad}>Contabilizado apenas quando marcado para desconto de bônus no apontamento.</td>
-                  </tr>
-                  <tr className="bg-[#065266]/[0.03]">
-                    <td className={`${cellPad} font-semibold text-slate-900`}>Borra Total</td>
-                    <td className={`${cellPad} font-semibold text-rose-700`}>Sim (100%)</td>
-                    <td className={cellPad}>Todo o peso lançado em Borra Total entra na soma de perda do turno.</td>
+                    <td className={`${cellPad} font-semibold text-slate-900`}>Eco BM (Manutenção)</td>
+                    <td className={`${cellPad} text-center font-bold text-[#065266]`}>100% Isento</td>
+                    <td className={cellPad}>Perda mecânica ou elétrica nunca desconta do bônus nem entra no índice do Eco B.</td>
                   </tr>
                 </tbody>
               </table>
@@ -1388,31 +1478,31 @@ export const BonusTechnicalManualModal: React.FC<BonusTechnicalManualModalProps>
 
             <div className={`border border-[#5299B0]/35 rounded-xl bg-white/95 ${cardPad}`}>
               <h4 className="text-sm font-bold text-[#065266]">
-                Regra Linear por Décimo Excedente (Limite Oficial: {wasteLimitStr}%)
+                Regra Proporcional de {wasteLimitStr}% a 10,0% e Trava no Teto de 10%
               </h4>
               <div className="text-xs text-slate-700 space-y-2 leading-relaxed">
                 <div>
-                  • <strong>Índice de Perda Média (%)</strong> ={' '}
+                  • <strong>Índice no Critério (%)</strong> ={' '}
                   <span className="font-mono bg-slate-100 px-1.5 py-0.5 rounded text-slate-900">
-                    Perdas Avaliadas ÷ (Produção Líquida + Perdas Avaliadas) × 100
+                    Perdas do Critério ÷ (Produção Líquida + Perdas do Critério) × 100
                   </span>
                 </div>
                 <div>
                   • <strong>Se Índice ≤ {wasteLimitStr}%:</strong> Desconto é <strong>0% (R$ 0,00)</strong> — totalmente isento dentro da meta.
                 </div>
                 <div>
-                  • <strong>Se Índice &gt; {wasteLimitStr}%:</strong> Para cada <strong>0,10% (1 décimo)</strong> que ultrapassar {wasteLimitStr}%, desconta-se <strong>R$ 5,00</strong> (referência de bônus de {formatBRL(opBase)}).
+                  • <strong>Se Índice entre {wasteLimitStr}% e 10,0%:</strong> Cada <strong>0,10% (1 décimo)</strong> acima de {wasteLimitStr}% desconta <strong>0,50% do bônus</strong> (R$ 1,50/décimo em {formatBRL(opBase)} ou R$ 1,25/décimo em {formatBRL(auxBase)}).
+                </div>
+                <div>
+                  • <strong>Se Índice ≥ 10,0%:</strong> Bateu 10,0% no critério, <strong>TRAVA no teto máximo de 10%</strong> (- R$ 30,00 em {formatBRL(opBase)} / - R$ 25,00 em {formatBRL(auxBase)}).
                 </div>
               </div>
 
               <div className="p-3.5 rounded-lg bg-[#065266]/[0.03] border border-[#5299B0]/30 border-l-4 border-l-[#9DBB28] text-xs text-slate-800 space-y-1.5">
-                <div className="font-bold text-[#065266]">Exemplo Passo a Passo — Índice de Perda de 8,60% no mês:</div>
+                <div className="font-bold text-[#065266]">Exemplos Passo a Passo — Eco A e Eco B:</div>
                 <div className="font-mono tabular-nums space-y-1">
-                  <div>1) Produção Líquida: 150.000 kg | Perdas Avaliadas (Borra + EcoBP + Exc. EcoA): 14.115 kg</div>
-                  <div>2) Índice de Perda = 14.115 ÷ (150.000 + 14.115) = <strong>8,60%</strong></div>
-                  <div>3) Excesso sobre {wasteLimitStr}% = 8,60% − {wasteLimitStr}% = <strong>0,60%</strong></div>
-                  <div>4) Quantidade de décimos excedentes = 0,60 ÷ 0,10 = <strong>6 décimos</strong></div>
-                  <div>5) Desconto Linear = 6 × R$ 5,00 = <strong className="text-rose-700">- R$ 30,00 (10,0% sobre {formatBRL(opBase)})</strong></div>
+                  <div>• <strong>Faixa 8,60%:</strong> Excesso = 8,60% − {wasteLimitStr}% = 0,60% (6 décimos) → 6 × 0,50% = <strong className="text-amber-700">-3,0% (- R$ 9,00 em {formatBRL(opBase)})</strong></div>
+                  <div>• <strong>Acima do Teto (12,00%):</strong> Embora ultrapasse 10,0%, o desconto para no teto de <strong className="text-rose-700">-10,0% (- R$ 30,00 em {formatBRL(opBase)})</strong></div>
                 </div>
               </div>
             </div>
@@ -1423,70 +1513,75 @@ export const BonusTechnicalManualModal: React.FC<BonusTechnicalManualModalProps>
         return (
           <section className={sectionGap}>
             <div className="border-l-4 border-[#9DBB28] pl-3.5">
-              <p className={kickerCls}>Capítulo 06 · Ocorrências e Exemplo Ponta a Ponta</p>
-              <h3 className={h3Cls}>Tabela de Ocorrências e Simulação Completa de Fechamento</h3>
+              <p className={kickerCls}>Capítulo 06 · Critérios, Ocorrências e Exemplo Ponta a Ponta</p>
+              <h3 className={h3Cls}>Tabela Oficial de Abatimentos e Simulação Completa</h3>
               <p className={introCls}>
-                Além do resultado produtivo e das perdas, registros disciplinares, atestados e paradas de limpeza excessiva (Cast &gt; 30 min) impactam o fechamento individual do colaborador no ciclo.
+                <strong>Vigência oficial: a partir de 01/11/2026 (Ciclo Novembro/2026 em diante).</strong> Cada ocorrência é classificada dentro do seu critério da matriz de 100% (respeitando o teto de cada categoria), enquanto infrações eliminatórias zeram 100% do bônus no ciclo.
               </p>
             </div>
 
             <div className="border border-[#5299B0]/35 rounded-xl overflow-hidden bg-white/95">
               <div className="px-4 py-2 bg-[#065266] text-white border-b-2 border-[#9DBB28]">
-                <h4 className="text-xs sm:text-sm font-bold">Abatimentos por Tipo de Ocorrência</h4>
+                <h4 className="text-xs sm:text-sm font-bold">Abatimentos por Critério e Tipo de Ocorrência</h4>
               </div>
               <table className="w-full text-left text-xs">
                 <thead className="bg-[#065266]/5 border-b border-[#5299B0]/25 text-[#065266]">
                   <tr>
                     <th className={`${cellPad} font-bold`}>Tipo de Ocorrência</th>
                     <th className={`${cellPad} font-bold text-right`}>Desconto Padrão</th>
-                    <th className={`${cellPad} font-bold`}>Observação / Origem</th>
+                    <th className={`${cellPad} font-bold`}>Critério na Matriz / Regra</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-slate-700">
                   <tr>
-                    <td className={`${cellPad} font-semibold text-slate-900`}>Atestado Médico / Falta Injustificada / Falta Justificada</td>
+                    <td className={`${cellPad} font-semibold text-slate-900`}>Atestado / Falta / Atraso Não Justificado</td>
                     <td className={`${cellPad} text-right font-mono font-bold tabular-nums text-rose-700`}>-100%</td>
-                    <td className={cellPad}>Zera integralmente o bônus do mês de referência</td>
+                    <td className={cellPad}>Eliminatório (Regra Geral): zera integralmente o bônus do mês</td>
                   </tr>
                   <tr className="bg-[#065266]/[0.03]">
-                    <td className={`${cellPad} font-semibold text-slate-900`}>Informação Falsa / Fraude de Apontamento</td>
+                    <td className={`${cellPad} font-semibold text-slate-900`}>Medida Disciplinar / Adv. / Falta Grave / Fraude</td>
                     <td className={`${cellPad} text-right font-mono font-bold tabular-nums text-rose-700`}>-100%</td>
-                    <td className={cellPad}>Perda integral imediata do bônus no ciclo</td>
+                    <td className={cellPad}>Eliminatório (Regra Geral): perda integral imediata do bônus</td>
                   </tr>
                   <tr>
-                    <td className={`${cellPad} font-semibold text-slate-900`}>Saída sem Avisar o Gestor</td>
-                    <td className={`${cellPad} text-right font-mono font-bold tabular-nums text-rose-700`}>-35%</td>
-                    <td className={cellPad}>Saída antecipada sem comunicação formal</td>
-                  </tr>
-                  <tr className="bg-[#065266]/[0.03]">
                     <td className={`${cellPad} font-semibold text-slate-900`}>Limpeza Acima de 30 min (Extrusão Cast)</td>
-                    <td className={`${cellPad} text-right font-mono font-bold tabular-nums text-amber-700`}>-20%</td>
-                    <td className={cellPad}>Gerado automaticamente quando parada de limpeza &gt; 30 min</td>
+                    <td className={`${cellPad} text-right font-mono font-bold tabular-nums text-amber-700`}>-0,5%/min (máx -20%)</td>
+                    <td className={cellPad}>Paradas de Máquina (Teto 20%): 31m=-0,5%, 50m=-10%, ≥70m=-20%</td>
                   </tr>
-                  <tr>
+                  <tr className="bg-[#065266]/[0.03]">
                     <td className={`${cellPad} font-semibold text-slate-900`}>Limpeza Obrigatória Não Realizada</td>
                     <td className={`${cellPad} text-right font-mono font-bold tabular-nums text-amber-700`}>-20%</td>
-                    <td className={cellPad}>Também aplica -50% de pontuação no ranking operacional</td>
-                  </tr>
-                  <tr className="bg-[#065266]/[0.03]">
-                    <td className={`${cellPad} font-semibold text-slate-900`}>Atraso Injustificado</td>
-                    <td className={`${cellPad} text-right font-mono font-bold tabular-nums text-amber-700`}>-20%</td>
-                    <td className={cellPad}>Lançamento manual no módulo de ocorrências</td>
+                    <td className={cellPad}>Paradas de Máquina (Teto 20%) + -50% de pontuação no ranking</td>
                   </tr>
                   <tr>
-                    <td className={`${cellPad} font-semibold text-slate-900`}>Partida Demorada (&gt; 45 min)</td>
-                    <td className={`${cellPad} text-right font-mono font-bold tabular-nums text-amber-700`}>-15%</td>
-                    <td className={cellPad}>Quando registrada ocorrência de partida demorada</td>
+                    <td className={`${cellPad} font-semibold text-slate-900`}>Reclamação Interna / Matéria-Prima Molhada</td>
+                    <td className={`${cellPad} text-right font-mono font-bold tabular-nums text-rose-700`}>-20%</td>
+                    <td className={cellPad}>Qualidade (Teto 20%): não conformidade técnica ou retrabalho</td>
                   </tr>
                   <tr className="bg-[#065266]/[0.03]">
-                    <td className={`${cellPad} font-semibold text-slate-900`}>Saída Mais Cedo (Comunicada)</td>
+                    <td className={`${cellPad} font-semibold text-slate-900`}>Devolução Externa / Uso de Celular (1ª vez)</td>
+                    <td className={`${cellPad} text-right font-mono font-bold tabular-nums text-amber-700`}>-10%</td>
+                    <td className={cellPad}>Erro Operacional (Teto 10%): reincidência grave zera 100%</td>
+                  </tr>
+                  <tr>
+                    <td className={`${cellPad} font-semibold text-slate-900`}>Não Uso de EPIs / Fumar em Área Proibida (1ª vez)</td>
+                    <td className={`${cellPad} text-right font-mono font-bold tabular-nums text-amber-700`}>-10%</td>
+                    <td className={cellPad}>Segurança (Teto 10%): falta grave ou reincidência zera 100%</td>
+                  </tr>
+                  <tr className="bg-[#065266]/[0.03]">
+                    <td className={`${cellPad} font-semibold text-slate-900`}>Mau Preenchimento de Apontamento</td>
                     <td className={`${cellPad} text-right font-mono font-bold tabular-nums text-slate-700`}>-10%</td>
-                    <td className={cellPad}>Quando comunicada previamente ao gestor direto</td>
+                    <td className={cellPad}>Mau Preenchimento (Teto 10%): erros, omissões ou rasuras</td>
                   </tr>
                   <tr>
+                    <td className={`${cellPad} font-semibold text-slate-900`}>Saída Antecipada / Pendência de Ponto (RH)</td>
+                    <td className={`${cellPad} text-right font-mono font-bold tabular-nums text-slate-700`}>-10%</td>
+                    <td className={cellPad}>RH (Teto 10%): ocorrências administrativas travam até 10%</td>
+                  </tr>
+                  <tr className="bg-[#065266]/[0.03]">
                     <td className={`${cellPad} font-semibold text-slate-900`}>Atraso Justificado</td>
                     <td className={`${cellPad} text-right font-mono font-bold tabular-nums text-slate-700`}>-5%</td>
-                    <td className={cellPad}>Atraso com justificativa aceita</td>
+                    <td className={cellPad}>RH (Teto 10%): ocorrência administrativa com justificativa aceita</td>
                   </tr>
                 </tbody>
               </table>
@@ -1498,26 +1593,26 @@ export const BonusTechnicalManualModal: React.FC<BonusTechnicalManualModalProps>
               </h4>
               <div className="space-y-1.5 text-xs text-slate-700 font-mono tabular-nums bg-white p-3.5 rounded-lg border border-[#5299B0]/25">
                 <div>
-                  <strong>Base Estipulada:</strong> {formatBRL(opBase)}
+                  <strong>Base Estipulada:</strong> {formatBRL(opBase)} (+ R$ 236,00 Cesta Básica intocável)
                 </div>
                 <div>
                   <strong>1) Meta Proporcional do Ciclo:</strong> Meta Ajustada = 200.000 kg | Produzido = 190.000 kg (Faltaram 10.000 kg) →{' '}
-                  <span className="text-rose-700 font-bold">Desconto = 10.000 ÷ 200.000 = 5,0% (- R$ 15,00)</span>
+                  <span className="text-rose-700 font-bold">Desconto = 5,0% (- R$ 15,00)</span>
                 </div>
                 <div>
-                  <strong>2) Perda Média do Mês:</strong> 8,40% → Excesso = 0,40% = 4 décimos × R$ 5,00 = R$ 20,00 →{' '}
-                  <span className="text-rose-700 font-bold">Desconto = 6,7% (- R$ 20,00)</span>
+                  <strong>2) Critério Refugo Eco A (Teto 10%):</strong> 8,40% → Excesso = 0,40% = 4 décimos × 0,50% →{' '}
+                  <span className="text-rose-700 font-bold">Desconto = 2,0% (- R$ 6,00)</span>
                 </div>
                 <div>
-                  <strong>3) Ocorrência no Mês:</strong> 1 saída mais cedo comunicada →{' '}
+                  <strong>3) Critério RH (Teto 10%):</strong> 1 saída comunicada →{' '}
                   <span className="text-rose-700 font-bold">Desconto = 10,0% (- R$ 30,00)</span>
                 </div>
                 <div className="pt-1.5 border-t border-slate-200">
-                  <strong>Desconto Total Acumulado:</strong> 5,0% + 6,7% + 10,0% ={' '}
-                  <span className="text-rose-700 font-bold">21,7% (- R$ 65,00)</span>
+                  <strong>Desconto Total Acumulado:</strong> 5,0% + 2,0% + 10,0% ={' '}
+                  <span className="text-rose-700 font-bold">17,0% (- R$ 51,00)</span>
                 </div>
                 <div className="text-sm pt-0.5 text-[#065266] font-bold">
-                  Valor Final a Receber = {formatBRL(opBase)} − R$ 65,00 = {formatBRL(opBase - 65)}
+                  Valor Final a Receber = {formatBRL(opBase)} − R$ 51,00 = {formatBRL(opBase - 51)} (Total no VR: {formatBRL(opBase - 51 + 236)})
                 </div>
               </div>
             </div>
@@ -1567,7 +1662,7 @@ export const BonusTechnicalManualModal: React.FC<BonusTechnicalManualModalProps>
                       MANUAL TÉCNICO — BÔNUS DE PRODUÇÃO
                     </div>
                     <div className="text-[9.5px] text-[#5299B0]">
-                      NORMAS, METAS E BASES OFICIAIS DE CÁLCULO
+                      NORMAS, METAS E BASES OFICIAIS · VIGÊNCIA: A PARTIR DE 01/11/2026
                     </div>
                   </div>
                   <img
@@ -1631,7 +1726,7 @@ export const BonusTechnicalManualModal: React.FC<BonusTechnicalManualModalProps>
                   Manual Técnico de Gestão de Bônus de Produção
                 </h2>
                 <p className="text-xs text-[#C7D86D]/90 truncate">
-                  Regras oficiais, bases de cálculo, metas proporcionais, regra dos auxiliares e exemplos numéricos
+                  Regras oficiais, matriz de 8 critérios (100% · vigência: a partir de 01/11/2026), metas proporcionais e exemplos numéricos
                 </p>
               </div>
             </div>

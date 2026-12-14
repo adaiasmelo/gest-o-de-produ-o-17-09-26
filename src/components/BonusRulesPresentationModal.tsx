@@ -53,7 +53,7 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
       category: 'Programa de Excelência',
       badgeColor: 'bg-amber-100 text-amber-800 border-amber-300',
       title: 'Gestão de Bônus de Produção',
-      subtitle: 'Manual Completo de Regras, Metas Operacionais e Critérios de Bonificação',
+      subtitle: 'Manual Completo de Regras, Metas Operacionais e Critérios · Vigência: a partir de 01/11/2026 (Ciclo Nov/2026+)',
       content: (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch w-full py-1">
           {/* Coluna Esquerda: Visão Geral e Indicadores */}
@@ -61,7 +61,7 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
             <div className="space-y-3">
               <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-amber-50 border border-amber-300 text-amber-800 text-xs font-black uppercase tracking-wider">
                 <Sparkles className="w-4 h-4 text-amber-600" />
-                Transparência & Mérito Operacional
+                Transparência & Mérito · Vigência: 01/11/2026+
               </div>
               <h3 className="text-2xl xl:text-4xl font-black text-slate-900 tracking-tight leading-snug">
                 Reconhecer quem entrega <span className="text-amber-600 underline decoration-amber-400">performance real</span> com disciplina e qualidade.
@@ -73,25 +73,25 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
 
             <div className="grid grid-cols-3 gap-3 pt-3">
               <div className="p-4 xl:p-5 rounded-2xl bg-slate-50 border border-slate-200 shadow-2xs text-center">
-                <div className="text-3xl xl:text-4xl font-black text-amber-600">R$ 300+</div>
-                <div className="text-xs sm:text-sm text-slate-700 mt-1 font-bold">Base de Bônus Operacional</div>
+                <div className="text-3xl xl:text-4xl font-black text-amber-600">R$ 250 / 300</div>
+                <div className="text-xs sm:text-sm text-slate-700 mt-1 font-bold">Auxiliar / Operador (+Cesta)</div>
               </div>
               <div className="p-4 xl:p-5 rounded-2xl bg-slate-50 border border-slate-200 shadow-2xs text-center">
-                <div className="text-3xl xl:text-4xl font-black text-emerald-600">12 Horas</div>
-                <div className="text-xs sm:text-sm text-slate-700 mt-1 font-bold">Turnos Diurno e Noturno</div>
+                <div className="text-3xl xl:text-4xl font-black text-emerald-600">8 Critérios</div>
+                <div className="text-xs sm:text-sm text-slate-700 mt-1 font-bold">Matriz com Teto Fixo</div>
               </div>
               <div className="p-4 xl:p-5 rounded-2xl bg-slate-50 border border-slate-200 shadow-2xs text-center">
                 <div className="text-3xl xl:text-4xl font-black text-blue-600">100%</div>
-                <div className="text-xs sm:text-sm text-slate-700 mt-1 font-bold">Avaliação Auditável</div>
+                <div className="text-xs sm:text-sm text-slate-700 mt-1 font-bold">Soma Oficial dos Pesos</div>
               </div>
             </div>
           </div>
 
-          {/* Coluna Direita: 4 Pilares espalhados */}
+          {/* Coluna Direita: 4 Pilares + Matriz 100% */}
           <div className="lg:col-span-5 bg-white p-6 xl:p-8 rounded-3xl border border-slate-200 shadow-xs flex flex-col justify-between space-y-3">
             <div className="text-sm font-black text-slate-500 uppercase tracking-wider flex items-center gap-2">
               <Award className="w-5 h-5 text-amber-600" />
-              Os 4 Pilares da Bonificação
+              Os 4 Pilares &amp; Matriz de 100%
             </div>
 
             <div className="flex items-start gap-3.5 p-3.5 xl:p-4 rounded-2xl bg-slate-50 border border-slate-200">
@@ -99,8 +99,8 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
                 1
               </div>
               <div>
-                <div className="text-sm xl:text-base font-bold text-slate-900">Meta Proporcional &amp; Produção</div>
-                <div className="text-xs xl:text-sm text-slate-600 mt-0.5">Meta ajustada às horas úteis (kg/h e m²) com desconto proporcional ao déficit.</div>
+                <div className="text-sm xl:text-base font-bold text-slate-900">Matriz 100% com Tetos por Critério</div>
+                <div className="text-xs xl:text-sm text-slate-600 mt-0.5">8 critérios somando 100%: bateu o teto de um critério, os descontos nele travam no limite.</div>
               </div>
             </div>
 
@@ -109,8 +109,8 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
                 2
               </div>
               <div>
-                <div className="text-sm xl:text-base font-bold text-slate-900">Controle Rígido de Refugo</div>
-                <div className="text-xs xl:text-sm text-slate-600 mt-0.5">Tolerância de perdas de 8% (Eco A, Eco BP, Borra).</div>
+                <div className="text-sm xl:text-base font-bold text-slate-900">Refugo Eco A (10%) &amp; Eco B (10%)</div>
+                <div className="text-xs xl:text-sm text-slate-600 mt-0.5">Isentos até 8%. Entre 8% e 10% descontam proporcionalmente; em 10% param no teto.</div>
               </div>
             </div>
 
@@ -119,8 +119,8 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
                 3
               </div>
               <div>
-                <div className="text-sm xl:text-base font-bold text-slate-900">Agilidade em Limpeza de Matriz</div>
-                <div className="text-xs xl:text-sm text-slate-600 mt-0.5">Até 30 minutos por parada individual de limpeza.</div>
+                <div className="text-sm xl:text-base font-bold text-slate-900">Paradas de Máquina (Teto 20%)</div>
+                <div className="text-xs xl:text-sm text-slate-600 mt-0.5">Limpeza até 30 min é isenta; passou de 30 min desconta 0,5%/min até o máximo de 20%.</div>
               </div>
             </div>
 
@@ -129,8 +129,8 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
                 4
               </div>
               <div>
-                <div className="text-sm xl:text-base font-bold text-slate-900">Disciplina & Honestidade</div>
-                <div className="text-xs xl:text-sm text-slate-600 mt-0.5">Pontualidade, assiduidade e tolerância zero a fraudes.</div>
+                <div className="text-sm xl:text-base font-bold text-slate-900">Segurança, Qualidade, RH &amp; Apontamento</div>
+                <div className="text-xs xl:text-sm text-slate-600 mt-0.5">Faltas, atestados, atrasos não justificados e faltas graves zeram 100% do bônus.</div>
               </div>
             </div>
           </div>
@@ -144,7 +144,7 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
       category: 'Benefícios & VR Alimentação',
       badgeColor: 'bg-emerald-100 text-emerald-800 border-emerald-300',
       title: 'Comparativo de Metas por Função & Cesta Básica',
-      subtitle: 'Evolução dos Valores de Bonificação e Saldo Total Creditado no Cartão VR Alimentação',
+      subtitle: 'Evolução dos Valores de Bonificação e Saldo Total Creditado no Cartão VR Alimentação (Vigência: 01/11/2026+)',
       content: (
         <div className="space-y-4 w-full py-1">
           {/* Banner explicativo: Cesta Básica de R$ 236,00 + Nova Meta = Cartão VR */}
@@ -263,9 +263,88 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
       )
     },
 
-    // SLIDE 3: CONDIÇÃO DA MÁQUINA & QUILO-HORA (EXTRUSÃO)
+    // SLIDE 3: MATRIZ OFICIAL DOS 8 CRITÉRIOS E PESOS (TOTAL = 100%)
     {
       id: 3,
+      category: 'Matriz Oficial (Peso = 100%)',
+      badgeColor: 'bg-emerald-100 text-emerald-900 border-emerald-300',
+      title: 'Matriz dos 8 Critérios de Avaliação & Tetos (100%)',
+      subtitle: 'Distribuição Oficial dos Pesos Máximos de Desconto + Assiduidade · Vigência: a partir de 01/11/2026 (Ciclo Nov/2026+)',
+      content: (
+        <div className="space-y-3.5 w-full py-1">
+          <div className="overflow-hidden rounded-2xl bg-white border border-slate-200 shadow-2xs">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs xl:text-sm">
+                <thead>
+                  <tr className="bg-emerald-900 text-white font-black uppercase tracking-wider text-[11px] xl:text-xs">
+                    <th className="py-2.5 px-4">Critério de Avaliação</th>
+                    <th className="py-2.5 px-4">Regra Aplicada e Limite de Desconto</th>
+                    <th className="py-2.5 px-4 text-center w-28">Peso Máx.</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs xl:text-sm">
+                  <tr className="hover:bg-slate-50">
+                    <td className="py-2 px-4 font-black text-slate-900">1. RH</td>
+                    <td className="py-2 px-4 text-slate-700">Atendimento aos processos administrativos, saídas e atrasos justificados (teto fixo no critério).</td>
+                    <td className="py-2 px-4 text-center font-black text-emerald-800 bg-emerald-50/70">10%</td>
+                  </tr>
+                  <tr className="hover:bg-slate-50">
+                    <td className="py-2 px-4 font-black text-slate-900">2. Refugo Eco A</td>
+                    <td className="py-2 px-4 text-slate-700">Isento até 8,0%. Entre 8,0% e 10,0%: desconto proporcional (0,5%/décimo); em ≥ 10% para no teto.</td>
+                    <td className="py-2 px-4 text-center font-black text-emerald-800 bg-emerald-50/70">10%</td>
+                  </tr>
+                  <tr className="hover:bg-slate-50">
+                    <td className="py-2 px-4 font-black text-slate-900">3. Refugo Eco B</td>
+                    <td className="py-2 px-4 text-slate-700">Eco BP + Borra (Eco BM isento). Isento até 8,0%; proporcional de 8,0% a 10,0%; em ≥ 10% para no teto.</td>
+                    <td className="py-2 px-4 text-center font-black text-emerald-800 bg-emerald-50/70">10%</td>
+                  </tr>
+                  <tr className="hover:bg-slate-50">
+                    <td className="py-2 px-4 font-black text-slate-900">4. Paradas de Máquina</td>
+                    <td className="py-2 px-4 text-slate-700">Limpeza até 30 min = isenta; acima de 30 min desconta 0,5% por minuto excedente até o teto máximo.</td>
+                    <td className="py-2 px-4 text-center font-black text-amber-900 bg-amber-50/80">20%</td>
+                  </tr>
+                  <tr className="hover:bg-slate-50">
+                    <td className="py-2 px-4 font-black text-slate-900">5. Segurança</td>
+                    <td className="py-2 px-4 text-slate-700">Infrações de segurança e não uso obrigatório de EPIs (1ª ocorrência até o teto; grave = 100%).</td>
+                    <td className="py-2 px-4 text-center font-black text-emerald-800 bg-emerald-50/70">10%</td>
+                  </tr>
+                  <tr className="hover:bg-slate-50">
+                    <td className="py-2 px-4 font-black text-slate-900">6. Qualidade</td>
+                    <td className="py-2 px-4 text-slate-700">Não conformidades técnicas, reclamações internas, matéria-prima molhada e retrabalho.</td>
+                    <td className="py-2 px-4 text-center font-black text-amber-900 bg-amber-50/80">20%</td>
+                  </tr>
+                  <tr className="hover:bg-slate-50">
+                    <td className="py-2 px-4 font-black text-slate-900">7. Erro Operacional</td>
+                    <td className="py-2 px-4 text-slate-700">Devoluções externas, desperdício, uso de celular (1ª vez) ou falhas na operação.</td>
+                    <td className="py-2 px-4 text-center font-black text-emerald-800 bg-emerald-50/70">10%</td>
+                  </tr>
+                  <tr className="hover:bg-slate-50">
+                    <td className="py-2 px-4 font-black text-slate-900">8. Mau Preenchimento</td>
+                    <td className="py-2 px-4 text-slate-700">Erros, omissões ou rasuras no apontamento diário de produção.</td>
+                    <td className="py-2 px-4 text-center font-black text-emerald-800 bg-emerald-50/70">10%</td>
+                  </tr>
+                  <tr className="bg-lime-100/90 border-t-2 border-emerald-700 font-black text-slate-900">
+                    <td className="py-2.5 px-4 text-sm uppercase" colSpan={2}>Total Oficial da Matriz de Descontos (Soma dos 8 Critérios)</td>
+                    <td className="py-2.5 px-4 text-center text-base text-emerald-950">100%</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="p-3.5 xl:p-4 rounded-2xl bg-rose-50 border-2 border-rose-300 flex items-center gap-3 shadow-2xs">
+            <AlertTriangle className="w-6 h-6 text-rose-600 shrink-0" />
+            <p className="text-xs sm:text-sm xl:text-base text-rose-950 font-bold leading-snug">
+              ATENÇÃO: Faltas, atestados, atrasos não justificados, bem como faltas graves de segurança ou medidas disciplinares perdem 100% do bônus. Regra vigente a partir de 01/11/2026 (Ciclo Novembro/2026 em diante).
+            </p>
+          </div>
+        </div>
+      )
+    },
+
+    // SLIDE 4: CONDIÇÃO DA MÁQUINA & QUILO-HORA (EXTRUSÃO)
+    {
+      id: 4,
       category: 'Extrusão (Cast 1 e Cast 2)',
       badgeColor: 'bg-blue-100 text-blue-800 border-blue-300',
       title: 'A Meta Baseada nas Condições Reais do Turno',
@@ -342,9 +421,9 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
       )
     },
 
-    // SLIDE 4: META PROPORCIONAL DIÁRIA & O QUE FALTA NO DIA
+    // SLIDE 5: META PROPORCIONAL DIÁRIA & O QUE FALTA NO DIA
     {
-      id: 4,
+      id: 5,
       category: 'Meta Proporcional Diária',
       badgeColor: 'bg-cyan-100 text-cyan-800 border-cyan-300',
       title: 'Meta Ajustada Diária & O Que Falta no Dia',
@@ -448,9 +527,9 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
       )
     },
 
-    // SLIDE 5: DESCONTO PROPORCIONAL POR META NÃO BATIDA
+    // SLIDE 6: DESCONTO PROPORCIONAL POR META NÃO BATIDA
     {
-      id: 5,
+      id: 6,
       category: 'Regra de Déficit de Produção',
       badgeColor: 'bg-amber-100 text-amber-800 border-amber-300',
       title: 'Desconto Proporcional Quando a Meta Não é Batida',
@@ -587,19 +666,19 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
           </div>
 
           <div className="p-3 rounded-xl bg-slate-100 border border-slate-200 text-xs text-slate-700 text-center font-medium">
-            * O desconto por meta não batida soma-se ao desconto de perdas (&gt; 8%) e às ocorrências do mês, limitado a 100% do valor base do bônus.
+            * O desconto por meta não batida soma-se aos 8 critérios da matriz (RH 10%, Eco A 10%, Eco B 10%, Paradas 20%, Segurança 10%, Qualidade 20%, Erro Op. 10%, Mau Preenchimento 10%), limitado a 100%.
           </div>
         </div>
       )
     },
 
-    // SLIDE 6: REGRA DOS AUXILIARES & FÓRMULA FINAL DE FECHAMENTO
+    // SLIDE 7: REGRA DOS AUXILIARES & FÓRMULA FINAL DE FECHAMENTO
     {
-      id: 6,
+      id: 7,
       category: 'Equipe de Apoio & Fechamento',
       badgeColor: 'bg-teal-100 text-teal-800 border-teal-300',
       title: 'Auxiliares (Base R$ 250) & Fórmula Completa do Mês',
-      subtitle: 'Vínculo Automático por Máquina e Turno + Soma dos 3 Pilares (% Meta + % Perdas + % Ocorrências)',
+      subtitle: 'Vínculo Automático por Máquina e Turno + Soma dos 8 Critérios com Teto (100%) e Meta',
       content: (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch w-full py-1">
           {/* Coluna Esquerda: Auxiliares */}
@@ -640,10 +719,10 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
 
               <div className="p-3.5 rounded-2xl bg-slate-900 text-white font-mono text-xs xl:text-sm space-y-1">
                 <div className="text-amber-300 font-bold">
-                  Desconto Total (%) = mín(100%, % Meta + % Perdas + % Ocorrências)
+                  Desc. Total (%) = mín(100%, Soma dos 8 Critérios + % Meta)
                 </div>
                 <div className="text-emerald-400 font-bold">
-                  Valor Final = Valor Base - (Valor Base × Desconto Total %)
+                  Valor Final = Base - (Base × Desc. Total %) [0 se Eliminatório]
                 </div>
               </div>
             </div>
@@ -655,20 +734,20 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
                 <span className="font-bold text-rose-700">- 5,0% (- R$ 15,00)</span>
               </div>
               <div className="flex justify-between text-slate-700">
-                <span>2) Perda Média: 8,40% (4 décimos &gt; 8% × R$ 5,00):</span>
-                <span className="font-bold text-rose-700">- 6,7% (- R$ 20,00)</span>
+                <span>2) Refugo Eco A: 8,40% (4 décimos &gt; 8% × 0,5% | Teto 10%):</span>
+                <span className="font-bold text-rose-700">- 2,0% (- R$ 6,00)</span>
               </div>
               <div className="flex justify-between text-slate-700">
-                <span>3) Ocorrência: 1 saída mais cedo comunicada:</span>
+                <span>3) Critério RH: 1 saída comunicada (Teto 10%):</span>
                 <span className="font-bold text-rose-700">- 10,0% (- R$ 30,00)</span>
               </div>
               <div className="flex justify-between font-black text-slate-900 border-t border-slate-300 pt-2">
-                <span>Desconto Total (5,0% + 6,7% + 10,0% = 21,7%):</span>
-                <span className="text-rose-700">- R$ 65,00</span>
+                <span>Desconto Total (5,0% + 2,0% + 10,0% = 17,0%):</span>
+                <span className="text-rose-700">- R$ 51,00</span>
               </div>
               <div className="flex justify-between font-black text-emerald-800 text-sm xl:text-base bg-emerald-50 p-2 rounded-xl border border-emerald-200">
                 <span>Bônus Líquido (+ R$ 236 Cesta):</span>
-                <span>R$ 235,00 (VR: R$ 471,00)</span>
+                <span>R$ 249,00 (VR: R$ 485,00)</span>
               </div>
             </div>
           </div>
@@ -676,72 +755,75 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
       )
     },
 
-    // SLIDE 7: TOLERÂNCIA DE PERDAS NA EXTRUSÃO
+    // SLIDE 8: REFUGO ECO A (10%) & REFUGO ECO B (10%)
     {
-      id: 7,
-      category: 'Regra de Refugo',
+      id: 8,
+      category: 'Critérios 2 e 3 · Refugo (Teto 10% Cada)',
       badgeColor: 'bg-emerald-100 text-emerald-800 border-emerald-300',
-      title: 'Tolerância de Perdas de Produção',
-      subtitle: 'Como o Limite de Refugo é Calculado para Proteger a Meta Líquida',
+      title: 'Refugo Eco A (10%) & Refugo Eco B (10%)',
+      subtitle: 'Isenção Total até 8,0% • Desconto Proporcional de 8,0% a 10,0% • Teto Travado em 10% (Vigência: 01/11/2026+)',
       content: (
         <div className="space-y-4 w-full py-1">
           <p className="text-slate-700 text-sm xl:text-base leading-relaxed">
-            Nenhuma máquina produz 100% de material líquido contínuo. É natural e previsto que existam aparas e purgas. Por isso, existe uma <strong>tolerância percentual de perda estabelecida em 8,0%</strong> sobre o volume total programado do turno.
+            Na nova matriz de 100%, o controle de perdas foi dividido em <strong>dois critérios independentes</strong>: <strong>Refugo Eco A (peso máx. 10%)</strong> e <strong>Refugo Eco B (peso máx. 10%)</strong>. Ambos possuem isenção até <strong>8,0%</strong> e janela proporcional entre <strong>8,0% e 10,0%</strong>.
           </p>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="p-5 xl:p-6 rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-2.5">
-              <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-800 flex items-center justify-center font-bold text-sm">
-                1
+            <div className="p-5 xl:p-6 rounded-2xl bg-white border-2 border-emerald-300 shadow-2xs space-y-2.5">
+              <div className="flex items-center justify-between">
+                <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-800 flex items-center justify-center font-black text-sm">
+                  A
+                </div>
+                <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-black">TETO: 10%</span>
               </div>
               <div className="text-base xl:text-lg font-bold text-slate-900">
-                Eco A (Isento até 8%)
+                Critério 2: Refugo Eco A
               </div>
               <p className="text-sm text-slate-600 leading-relaxed font-medium">
-                O Eco A <strong>só gera perda se ultrapassar 8% da produção do dia</strong>. Se for até 8%, é 100% isento e não causa desconto percentual de bônus!
+                <strong>Isento até 8,0%</strong> da produção. Entre 8,0% e 10,0%, desconta proporcionalmente <strong>0,5% do bônus por décimo</strong>. Bateu 10,0% ou mais, <strong>trava no teto de 10%</strong>.
               </p>
             </div>
 
-            <div className="p-5 xl:p-6 rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-2.5">
-              <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center font-bold text-sm">
-                2
+            <div className="p-5 xl:p-6 rounded-2xl bg-white border-2 border-amber-300 shadow-2xs space-y-2.5">
+              <div className="flex items-center justify-between">
+                <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center font-black text-sm">
+                  B
+                </div>
+                <span className="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 text-xs font-black">TETO: 10%</span>
               </div>
-              <div className="text-base xl:text-lg font-bold text-slate-900">Eco BP (Produção)</div>
+              <div className="text-base xl:text-lg font-bold text-slate-900">
+                Critério 3: Refugo Eco B
+              </div>
               <p className="text-sm text-slate-600 leading-relaxed font-medium">
-                Eco B gerado por intervenção operacional ou ajuste. Conta diretamente na tolerância de perdas do turno.
+                Soma <strong>Eco BP (marcado) + Borra Total</strong>. Segue a mesma regra: <strong>isento até 8,0%</strong>; proporcional de 8,0% a 10,0%; bateu 10,0% ou mais, <strong>trava em 10%</strong>.
               </p>
             </div>
 
-            <div className="p-5 xl:p-6 rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-2.5">
-              <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center font-bold text-sm">
-                3
+            <div className="p-5 xl:p-6 rounded-2xl bg-slate-50 border border-slate-200 shadow-2xs space-y-2.5">
+              <div className="flex items-center justify-between">
+                <div className="w-9 h-9 rounded-xl bg-slate-200 text-slate-800 flex items-center justify-center font-black text-sm">
+                  M
+                </div>
+                <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-black">ISENTO</span>
               </div>
-              <div className="text-base xl:text-lg font-bold text-slate-900">Borra Total</div>
+              <div className="text-base xl:text-lg font-bold text-slate-900">
+                Eco BM (Manutenção)
+              </div>
               <p className="text-sm text-slate-600 leading-relaxed font-medium">
-                Material de purga e início de operação. Contabilizado no cômputo geral de perda técnica do turno.
+                Refugo decorrente de falha mecânica ou elétrica <strong>continua 100% isento</strong> — nunca entra no índice do Eco B nem desconta do bônus.
               </p>
             </div>
           </div>
 
-          {/* Regra Oficial ECOA */}
+          {/* Regra Oficial do Teto 10% */}
           <div className="p-5 xl:p-6 rounded-2xl bg-emerald-50 border border-emerald-300 flex items-start gap-4 shadow-2xs">
             <Sparkles className="w-7 h-7 text-emerald-700 shrink-0 mt-0.5" />
             <div>
               <div className="text-sm xl:text-base font-black text-emerald-950 uppercase tracking-wide">
-                Regra Especial do ECOA: Isenção Total até 8% da Produção do Dia
+                Trava Máxima em 10%: Bateu 10% de Desconto no Critério, Para os Descontos!
               </div>
               <div className="text-sm xl:text-base text-emerald-900 mt-1 leading-relaxed font-medium">
-                O refugo de <strong>ECOA somente terá perda de porcentagem de bônus se ultrapassar 8% da produção total do dia</strong>. Se o ECOA do dia for igual ou inferior a 8%, <strong>não haverá perda nenhuma e não gerará nenhum desconto percentual no bônus</strong>!
-              </div>
-            </div>
-          </div>
-
-          <div className="p-4 xl:p-5 rounded-2xl bg-slate-50 border border-slate-200 flex items-start gap-3.5 shadow-2xs">
-            <Scale className="w-6 h-6 text-slate-600 shrink-0 mt-0.5" />
-            <div>
-              <div className="text-sm xl:text-base font-black text-slate-900">Regra de Abatimento Geral por Refugo</div>
-              <div className="text-xs sm:text-sm text-slate-700 mt-1 leading-relaxed font-medium">
-                Se as perdas avaliadas (EcoA acima de 8% + Eco BP + Borra) ficarem <strong>dentro do limite de tolerância (8,0%)</strong>, a pontuação integral é mantida. Se <strong>ultrapassarem o limite</strong>, a produção líquida é comprometida e ocorre desconto na bonificação proporcional ao excesso de refugo.
+                Cada décimo (0,10%) entre <strong>8,00% e 10,00%</strong> desconta <strong>0,50% do bônus</strong> (R$ 1,50 por décimo na base R$ 300; R$ 1,25 na base R$ 250). Mesmo que o refugo no mês passe de 10,00% (ex.: 12%, 15% ou perda total), o desconto <strong>trava exatamente no teto de 10%</strong> em cada critério (-R$ 30,00 em R$ 300).
               </div>
             </div>
           </div>
@@ -749,13 +831,13 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
       )
     },
 
-    // SLIDE 8: DESCONTO LINEAR POR DÉCIMO EXCEDENTE (ACIMA DE 8,0%)
+    // SLIDE 9: TABELA PROPORCIONAL DE 8% A 10% (TETO MÁXIMO 10%)
     {
-      id: 8,
-      category: 'Regra dos Décimos Excedentes (Refugo)',
+      id: 9,
+      category: 'Faixa 8% → 10% (Eco A e Eco B)',
       badgeColor: 'bg-rose-100 text-rose-800 border-rose-300',
-      title: 'Desconto Linear por Décimo Excedente (Acima de 8,0%)',
-      subtitle: 'Pilar 2 (Perdas) • Isenção Total até 8,00% • Desconto de R$ 5,00 por Cada 0,10% (Décimo) Excedente',
+      title: 'Tabela Proporcional de Refugo: 8,0% até Teto de 10%',
+      subtitle: 'Isenção até 8,00% • 0,50% de Desconto por Décimo até 10,00% • Teto de 10% (Vigência: a partir de 01/11/2026)',
       content: (
         <div className="space-y-3.5 xl:space-y-4 w-full py-1">
           {/* Banner de Destaque das 3 Regras Mestras */}
@@ -763,36 +845,36 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
             <div className="lg:col-span-8 p-4 xl:p-5 rounded-2xl bg-gradient-to-r from-emerald-50 via-amber-50 to-rose-50 border border-slate-200 shadow-2xs space-y-2.5">
               <div className="flex items-center gap-2 text-xs xl:text-sm font-black uppercase tracking-wider text-slate-800">
                 <Calculator className="w-4 h-4 text-amber-600" />
-                <span>Como Funciona a Matemática dos Décimos no Fechamento Mensal</span>
+                <span>Escala Proporcional Dentro da Janela de 8,00% a 10,00%</span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs xl:text-sm">
                 <div className="p-3 rounded-xl bg-emerald-100/70 border border-emerald-300 text-emerald-950 space-y-1">
                   <div className="font-black text-emerald-800 flex items-center gap-1.5">
                     <CheckCircle2 className="w-4 h-4 shrink-0" />
-                    <span>Até 8,00% = ISENÇÃO TOTAL</span>
+                    <span>Até 8,00% = 0%</span>
                   </div>
                   <p className="text-[11px] xl:text-xs leading-relaxed text-emerald-900 font-medium">
-                    0% de desconto. O operador recebe 100% do bônus (<strong>R$ 300,00</strong>) + Cesta (<strong>R$ 236,00</strong>) = <strong>R$ 536,00</strong> no cartão.
+                    Dentro da tolerância oficial: <strong>0% de desconto</strong> no critério (R$ 0,00 abatido).
                   </p>
                 </div>
 
                 <div className="p-3 rounded-xl bg-amber-100/70 border border-amber-300 text-amber-950 space-y-1">
                   <div className="font-black text-amber-900 flex items-center gap-1.5">
                     <Scale className="w-4 h-4 shrink-0" />
-                    <span>R$ 5,00 por cada 0,10%</span>
+                    <span>De 8,0% a 10,0%</span>
                   </div>
                   <p className="text-[11px] xl:text-xs leading-relaxed text-amber-950 font-medium">
-                    Passou de 8,00%? Cada <strong>décimo percentual (0,10%)</strong> que ultrapassar desconta exatamente <strong>R$ 5,00</strong> do bônus.
+                    <strong>0,50% no bônus por cada 0,10%</strong> acima de 8% (<strong>R$ 1,50/décimo</strong> em R$ 300; R$ 1,25 em R$ 250).
                   </p>
                 </div>
 
-                <div className="p-3 rounded-xl bg-blue-100/70 border border-blue-300 text-blue-950 space-y-1">
-                  <div className="font-black text-blue-900 flex items-center gap-1.5">
-                    <ShoppingBasket className="w-4 h-4 shrink-0" />
-                    <span>Cesta de R$ 236 Intocável</span>
+                <div className="p-3 rounded-xl bg-rose-100/70 border border-rose-300 text-rose-950 space-y-1">
+                  <div className="font-black text-rose-900 flex items-center gap-1.5">
+                    <ShieldAlert className="w-4 h-4 shrink-0" />
+                    <span>Bateu 10,0% ➔ TRAVA</span>
                   </div>
-                  <p className="text-[11px] xl:text-xs leading-relaxed text-blue-950 font-medium">
-                    A cesta básica é fixa. Mesmo que o operador atinja 14% de perda (desconto de R$ 300), <strong>a cesta básica de R$ 236,00 é garantida</strong>.
+                  <p className="text-[11px] xl:text-xs leading-relaxed text-rose-950 font-medium">
+                    Atingiu 10,0% (ou qualquer valor acima): <strong>trava no teto de 10%</strong> (-R$ 30 em R$ 300).
                   </p>
                 </div>
               </div>
@@ -801,152 +883,107 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
             {/* Fórmula Prática */}
             <div className="lg:col-span-4 p-4 xl:p-5 rounded-2xl bg-slate-900 text-white shadow-2xs flex flex-col justify-between space-y-2">
               <div className="flex items-center justify-between text-xs font-mono font-bold text-amber-400">
-                <span>FÓRMULA MATEMÁTICA</span>
-                <span>PASSO A PASSO</span>
+                <span>FÓRMULA DO CRITÉRIO</span>
+                <span>TETO = 10%</span>
               </div>
               <div className="space-y-1 font-mono text-[11px] xl:text-xs bg-slate-800/80 p-2.5 rounded-xl border border-slate-700">
-                <div className="text-slate-300">1. Excesso = Perda Real - 8,00%</div>
+                <div className="text-slate-300">1. Excesso = mín(2%, Perda% - 8%)</div>
                 <div className="text-slate-300">2. Décimos = Excesso ÷ 0,10%</div>
-                <div className="text-amber-300 font-bold">3. Desconto = Décimos × R$ 5,00</div>
-                <div className="text-emerald-400 font-bold">4. Bônus = R$ 300 - Desconto</div>
+                <div className="text-amber-300 font-bold">3. % Desc = mín(10%, Décimos × 0,5%)</div>
+                <div className="text-emerald-400 font-bold">4. Abate = Base × % Desc (máx R$ 30)</div>
               </div>
               <div className="text-[10px] text-slate-400">
-                * Desconto máximo limitado a R$ 300,00 (atingido exatamente em 14,00% de perda).
+                * Aplicado separadamente para Eco A (teto 10%) e Eco B (teto 10%).
               </div>
             </div>
           </div>
 
-          {/* Tabela de Simulação com os Exemplos do Supervisor */}
+          {/* Tabela de Simulação 8% -> 10%+ */}
           <div className="overflow-hidden rounded-2xl bg-white border border-slate-200 shadow-2xs">
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs xl:text-sm">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 font-black uppercase tracking-wider text-slate-700 text-[10px] xl:text-xs">
-                    <th className="py-2.5 px-3">Média de Perda</th>
-                    <th className="py-2.5 px-3">Excesso Acima de 8%</th>
-                    <th className="py-2.5 px-3 text-center">Décimos Excedentes</th>
-                    <th className="py-2.5 px-3 text-right">Desconto no Bônus</th>
-                    <th className="py-2.5 px-3 text-right bg-blue-50/50 text-blue-900">Bônus Produção</th>
-                    <th className="py-2.5 px-3 text-center text-slate-500">Cesta Básica</th>
-                    <th className="py-2.5 px-3 text-right bg-emerald-50 text-emerald-900 font-black">Total no Cartão VR</th>
-                    <th className="py-2.5 px-3 text-center">Situação / Mérito</th>
+                    <th className="py-2.5 px-3">Índice no Critério (Eco A ou B)</th>
+                    <th className="py-2.5 px-3">Excesso na Faixa (8→10%)</th>
+                    <th className="py-2.5 px-3 text-center">Décimos</th>
+                    <th className="py-2.5 px-3 text-center">% Desconto</th>
+                    <th className="py-2.5 px-3 text-right">Abate Op. (R$ 300)</th>
+                    <th className="py-2.5 px-3 text-right">Abate Aux. (R$ 250)</th>
+                    <th className="py-2.5 px-3 text-right bg-emerald-50 text-emerald-900 font-black">Op. (+Cesta R$ 236)</th>
+                    <th className="py-2.5 px-3 text-center">Regra / Limite</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-[11px] xl:text-xs font-medium">
-                  {/* Linha 1: <= 8.00% */}
-                  <tr className="bg-emerald-50/40 hover:bg-emerald-50/70 transition-colors">
+                  <tr className="bg-emerald-50/40">
                     <td className="py-2 px-3 font-black text-emerald-800">≤ 8,00% (Meta)</td>
-                    <td className="py-2 px-3 text-emerald-700 font-bold">0,00% (Dentro da tolerância)</td>
-                    <td className="py-2 px-3 text-center font-bold text-emerald-700">0 décimo</td>
-                    <td className="py-2 px-3 text-right font-black text-emerald-700">R$ 0,00 (0%)</td>
-                    <td className="py-2 px-3 text-right font-black text-blue-800 bg-blue-50/30">R$ 300,00</td>
-                    <td className="py-2 px-3 text-center text-slate-600">+ R$ 236,00</td>
-                    <td className="py-2 px-3 text-right font-black text-emerald-800 bg-emerald-100/50 text-sm">R$ 536,00</td>
-                    <td className="py-2 px-3 text-center">
-                      <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-black uppercase">
-                        100% Isento (Meta Plena)
-                      </span>
-                    </td>
+                    <td className="py-2 px-3 text-emerald-700 font-bold">0,00% (Isento)</td>
+                    <td className="py-2 px-3 text-center font-bold text-emerald-700">0</td>
+                    <td className="py-2 px-3 text-center font-black text-emerald-700">0,0%</td>
+                    <td className="py-2 px-3 text-right font-bold text-emerald-700">R$ 0,00</td>
+                    <td className="py-2 px-3 text-right font-bold text-emerald-700">R$ 0,00</td>
+                    <td className="py-2 px-3 text-right font-black text-emerald-800 bg-emerald-100/50">R$ 300,00 (VR: R$ 536)</td>
+                    <td className="py-2 px-3 text-center"><span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-black">100% Isento</span></td>
                   </tr>
-
-                  {/* Linha 2: 8.05% */}
-                  <tr className="hover:bg-slate-50 transition-colors">
-                    <td className="py-2 px-3 font-bold text-slate-800">8,05%</td>
-                    <td className="py-2 px-3 text-slate-600">+ 0,05%</td>
-                    <td className="py-2 px-3 text-center text-slate-600 font-semibold">0,5 décimo</td>
-                    <td className="py-2 px-3 text-right font-bold text-amber-700">- R$ 2,50 (-0,8%)</td>
-                    <td className="py-2 px-3 text-right font-bold text-slate-800 bg-blue-50/20">R$ 297,50</td>
-                    <td className="py-2 px-3 text-center text-slate-600">+ R$ 236,00</td>
-                    <td className="py-2 px-3 text-right font-black text-slate-900 bg-emerald-50/30">R$ 533,50</td>
-                    <td className="py-2 px-3 text-center text-[10px] text-slate-500 font-semibold">Oscilação Mínima</td>
-                  </tr>
-
-                  {/* Linha 3: 8.10% */}
-                  <tr className="hover:bg-slate-50 transition-colors">
+                  <tr className="hover:bg-slate-50">
                     <td className="py-2 px-3 font-bold text-slate-800">8,10%</td>
                     <td className="py-2 px-3 text-slate-600">+ 0,10%</td>
-                    <td className="py-2 px-3 text-center font-bold text-slate-800">1 décimo</td>
-                    <td className="py-2 px-3 text-right font-bold text-amber-700">- R$ 5,00 (-1,7%)</td>
-                    <td className="py-2 px-3 text-right font-bold text-slate-800 bg-blue-50/20">R$ 295,00</td>
-                    <td className="py-2 px-3 text-center text-slate-600">+ R$ 236,00</td>
-                    <td className="py-2 px-3 text-right font-black text-slate-900 bg-emerald-50/30">R$ 531,00</td>
-                    <td className="py-2 px-3 text-center text-[10px] text-amber-700 font-bold">1º Décimo Excedente</td>
+                    <td className="py-2 px-3 text-center font-bold">1 décimo</td>
+                    <td className="py-2 px-3 text-center font-black text-amber-700">- 0,5%</td>
+                    <td className="py-2 px-3 text-right font-bold text-amber-700">- R$ 1,50</td>
+                    <td className="py-2 px-3 text-right font-bold text-amber-700">- R$ 1,25</td>
+                    <td className="py-2 px-3 text-right font-black text-slate-900 bg-emerald-50/30">R$ 298,50 (VR: R$ 534,50)</td>
+                    <td className="py-2 px-3 text-center text-[10px] text-amber-700 font-bold">Início da Faixa</td>
                   </tr>
-
-                  {/* Linha 4: 8.20% */}
-                  <tr className="hover:bg-slate-50 transition-colors">
-                    <td className="py-2 px-3 font-bold text-slate-800">8,20%</td>
-                    <td className="py-2 px-3 text-slate-600">+ 0,20%</td>
-                    <td className="py-2 px-3 text-center font-bold text-slate-800">2 décimos</td>
-                    <td className="py-2 px-3 text-right font-bold text-amber-700">- R$ 10,00 (-3,3%)</td>
-                    <td className="py-2 px-3 text-right font-bold text-slate-800 bg-blue-50/20">R$ 290,00</td>
-                    <td className="py-2 px-3 text-center text-slate-600">+ R$ 236,00</td>
-                    <td className="py-2 px-3 text-right font-black text-slate-900 bg-emerald-50/30">R$ 526,00</td>
-                    <td className="py-2 px-3 text-center text-[10px] text-slate-500 font-semibold">Desconto Muito Leve</td>
-                  </tr>
-
-                  {/* Linha 5: 8.50% */}
-                  <tr className="hover:bg-slate-50 transition-colors">
+                  <tr className="hover:bg-slate-50">
                     <td className="py-2 px-3 font-bold text-slate-800">8,50%</td>
                     <td className="py-2 px-3 text-slate-600">+ 0,50%</td>
-                    <td className="py-2 px-3 text-center font-bold text-slate-800">5 décimos</td>
-                    <td className="py-2 px-3 text-right font-bold text-amber-700">- R$ 25,00 (-8,3%)</td>
-                    <td className="py-2 px-3 text-right font-bold text-slate-800 bg-blue-50/20">R$ 275,00</td>
-                    <td className="py-2 px-3 text-center text-slate-600">+ R$ 236,00</td>
-                    <td className="py-2 px-3 text-right font-black text-slate-900 bg-emerald-50/30">R$ 511,00</td>
-                    <td className="py-2 px-3 text-center text-[10px] text-amber-700 font-bold">Desconto Leve</td>
+                    <td className="py-2 px-3 text-center font-bold">5 décimos</td>
+                    <td className="py-2 px-3 text-center font-black text-amber-700">- 2,5%</td>
+                    <td className="py-2 px-3 text-right font-bold text-amber-700">- R$ 7,50</td>
+                    <td className="py-2 px-3 text-right font-bold text-amber-700">- R$ 6,25</td>
+                    <td className="py-2 px-3 text-right font-black text-slate-900 bg-emerald-50/30">R$ 292,50 (VR: R$ 528,50)</td>
+                    <td className="py-2 px-3 text-center text-[10px] text-slate-600 font-semibold">Proporcional</td>
                   </tr>
-
-                  {/* Linha 6: 9.00% */}
-                  <tr className="hover:bg-slate-50 transition-colors">
+                  <tr className="hover:bg-slate-50">
                     <td className="py-2 px-3 font-bold text-slate-800">9,00%</td>
                     <td className="py-2 px-3 text-slate-600">+ 1,00%</td>
-                    <td className="py-2 px-3 text-center font-bold text-slate-800">10 décimos</td>
-                    <td className="py-2 px-3 text-right font-bold text-rose-600">- R$ 50,00 (-16,7%)</td>
-                    <td className="py-2 px-3 text-right font-bold text-slate-800 bg-blue-50/20">R$ 250,00</td>
-                    <td className="py-2 px-3 text-center text-slate-600">+ R$ 236,00</td>
-                    <td className="py-2 px-3 text-right font-black text-slate-900 bg-emerald-50/30">R$ 486,00</td>
-                    <td className="py-2 px-3 text-center text-[10px] text-slate-600 font-semibold">+1% Acima da Tolerância</td>
+                    <td className="py-2 px-3 text-center font-bold">10 décimos</td>
+                    <td className="py-2 px-3 text-center font-black text-rose-600">- 5,0%</td>
+                    <td className="py-2 px-3 text-right font-bold text-rose-600">- R$ 15,00</td>
+                    <td className="py-2 px-3 text-right font-bold text-rose-600">- R$ 12,50</td>
+                    <td className="py-2 px-3 text-right font-black text-slate-900 bg-emerald-50/30">R$ 285,00 (VR: R$ 521,00)</td>
+                    <td className="py-2 px-3 text-center text-[10px] text-slate-600 font-semibold">Meio da Faixa</td>
                   </tr>
-
-                  {/* Linha 7: 10.00% */}
-                  <tr className="hover:bg-slate-50 transition-colors">
-                    <td className="py-2 px-3 font-bold text-slate-800">10,00%</td>
-                    <td className="py-2 px-3 text-slate-600">+ 2,00%</td>
-                    <td className="py-2 px-3 text-center font-bold text-slate-800">20 décimos</td>
-                    <td className="py-2 px-3 text-right font-bold text-rose-600">- R$ 100,00 (-33,3%)</td>
-                    <td className="py-2 px-3 text-right font-bold text-slate-800 bg-blue-50/20">R$ 200,00</td>
-                    <td className="py-2 px-3 text-center text-slate-600">+ R$ 236,00</td>
-                    <td className="py-2 px-3 text-right font-black text-slate-900 bg-emerald-50/30">R$ 436,00</td>
-                    <td className="py-2 px-3 text-center text-[10px] text-slate-600 font-semibold">+2% Acima da Tolerância</td>
+                  <tr className="hover:bg-slate-50">
+                    <td className="py-2 px-3 font-bold text-slate-800">9,50%</td>
+                    <td className="py-2 px-3 text-slate-600">+ 1,50%</td>
+                    <td className="py-2 px-3 text-center font-bold">15 décimos</td>
+                    <td className="py-2 px-3 text-center font-black text-rose-600">- 7,5%</td>
+                    <td className="py-2 px-3 text-right font-bold text-rose-600">- R$ 22,50</td>
+                    <td className="py-2 px-3 text-right font-bold text-rose-600">- R$ 18,75</td>
+                    <td className="py-2 px-3 text-right font-black text-slate-900 bg-emerald-50/30">R$ 277,50 (VR: R$ 513,50)</td>
+                    <td className="py-2 px-3 text-center text-[10px] text-rose-600 font-bold">Proporcional</td>
                   </tr>
-
-                  {/* Linha 8: 12.00% */}
-                  <tr className="hover:bg-slate-50 transition-colors">
-                    <td className="py-2 px-3 font-bold text-slate-800">12,00%</td>
-                    <td className="py-2 px-3 text-slate-600">+ 4,00%</td>
-                    <td className="py-2 px-3 text-center font-bold text-slate-800">40 décimos</td>
-                    <td className="py-2 px-3 text-right font-bold text-rose-700">- R$ 200,00 (-66,7%)</td>
-                    <td className="py-2 px-3 text-right font-bold text-slate-800 bg-blue-50/20">R$ 100,00</td>
-                    <td className="py-2 px-3 text-center text-slate-600">+ R$ 236,00</td>
-                    <td className="py-2 px-3 text-right font-black text-slate-900 bg-emerald-50/30">R$ 336,00</td>
-                    <td className="py-2 px-3 text-center text-[10px] text-rose-600 font-bold">+4% Acima da Tolerância</td>
+                  <tr className="bg-amber-50/50">
+                    <td className="py-2 px-3 font-black text-rose-800">10,00%</td>
+                    <td className="py-2 px-3 font-bold text-rose-700">+ 2,00%</td>
+                    <td className="py-2 px-3 text-center font-bold text-rose-700">20 décimos</td>
+                    <td className="py-2 px-3 text-center font-black text-rose-700">- 10,0%</td>
+                    <td className="py-2 px-3 text-right font-black text-rose-700">- R$ 30,00</td>
+                    <td className="py-2 px-3 text-right font-black text-rose-700">- R$ 25,00</td>
+                    <td className="py-2 px-3 text-right font-black text-slate-900 bg-emerald-50/40">R$ 270,00 (VR: R$ 506,00)</td>
+                    <td className="py-2 px-3 text-center"><span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10px] font-black">Bateu Teto 10%</span></td>
                   </tr>
-
-                  {/* Linha 9: 14.00%+ */}
-                  <tr className="bg-rose-50/40 hover:bg-rose-50/70 transition-colors">
-                    <td className="py-2 px-3 font-black text-rose-800">≥ 14,00% (Teto)</td>
-                    <td className="py-2 px-3 text-rose-700 font-bold">+ 6,00% ou mais</td>
-                    <td className="py-2 px-3 text-center font-bold text-rose-700">60 décimos</td>
-                    <td className="py-2 px-3 text-right font-black text-rose-700">- R$ 300,00 (-100%)</td>
-                    <td className="py-2 px-3 text-right font-black text-slate-400 bg-blue-50/20">R$ 0,00</td>
-                    <td className="py-2 px-3 text-center text-emerald-700 font-bold">+ R$ 236,00</td>
-                    <td className="py-2 px-3 text-right font-black text-slate-900 bg-emerald-100/50 text-sm">R$ 236,00</td>
-                    <td className="py-2 px-3 text-center">
-                      <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10px] font-black uppercase">
-                        Desconto Máx. Bônus (Garante a Cesta)
-                      </span>
-                    </td>
+                  <tr className="bg-rose-50/50">
+                    <td className="py-2 px-3 font-black text-rose-800">&gt; 10,00% (12%, 15%...)</td>
+                    <td className="py-2 px-3 font-bold text-rose-700">Travado em 2,00%</td>
+                    <td className="py-2 px-3 text-center font-bold text-rose-700">20 (Trava)</td>
+                    <td className="py-2 px-3 text-center font-black text-rose-700">- 10,0%</td>
+                    <td className="py-2 px-3 text-right font-black text-rose-700">- R$ 30,00</td>
+                    <td className="py-2 px-3 text-right font-black text-rose-700">- R$ 25,00</td>
+                    <td className="py-2 px-3 text-right font-black text-slate-900 bg-emerald-100/40">R$ 270,00 (VR: R$ 506,00)</td>
+                    <td className="py-2 px-3 text-center"><span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10px] font-black">TETO MÁX. (PARA EM 10%)</span></td>
                   </tr>
                 </tbody>
               </table>
@@ -956,9 +993,9 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
       )
     },
 
-    // SLIDE 9: ISENÇÃO DO ECOBM (MANUTENÇÃO)
+    // SLIDE 10: ISENÇÃO DO ECOBM (MANUTENÇÃO)
     {
-      id: 9,
+      id: 10,
       category: 'Regra de Ouro da Extrusão',
       badgeColor: 'bg-emerald-100 text-emerald-800 border-emerald-300',
       title: 'Isenção de ECOBM (Manutenção)',
@@ -1020,13 +1057,13 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
       )
     },
 
-    // SLIDE 10: PARADAS DE MÁQUINA E LIMPEZA OBRIGATÓRIA
+    // SLIDE 11: PARADAS DE MÁQUINA E LIMPEZA OBRIGATÓRIA (TETO 20%)
     {
-      id: 10,
-      category: 'Paradas na Extrusão',
+      id: 11,
+      category: 'Critério 4 · Paradas de Máquina (Teto 20%)',
       badgeColor: 'bg-amber-100 text-amber-800 border-amber-300',
-      title: 'Paradas de Máquina & Limpeza Obrigatória',
-      subtitle: 'Regra dos 30 Minutos (Desconto se Ultrapassar) e Limpeza a Menos (-50% no Ranking e -20% no Bônus)',
+      title: 'Paradas de Máquina & Limpeza (Teto Máximo de 20%)',
+      subtitle: 'Até 30 min = Isento • Passou de 30 min = 0,5% por Minuto Excedente até Travar em 20% (Vigência: 01/11/2026+)',
       content: (
         <div className="space-y-4 xl:space-y-5 w-full flex-1 flex flex-col justify-between">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 xl:gap-6">
@@ -1039,25 +1076,25 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
                 Na Extrusão, <strong>todas as paradas operacionais ou externas</strong> (manutenção, queda de energia, aquecimento de água, raio, processo ou outros) <strong>descontam 100% do tempo produtivo (12h)</strong> para ajustar a meta do operador.
               </p>
               <p className="text-sm xl:text-base text-slate-700 leading-relaxed font-medium">
-                A <strong>única parada que penaliza a meta e desconta do bônus</strong> é a <span className="text-slate-900 font-bold underline decoration-amber-400">limpeza da matriz, cabeçote, roscas ou rolos</span> quando <strong>passar de 30 minutos</strong>.
+                A <strong>única parada que gera desconto no critério Paradas de Máquina</strong> é a <span className="text-slate-900 font-bold underline decoration-amber-400">limpeza da matriz, cabeçote, roscas ou rolos</span> quando <strong>passar de 30 minutos</strong>.
               </p>
             </div>
 
             <div className="p-5 xl:p-6 rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-3">
               <div className="flex items-center gap-2.5 text-rose-700 font-black text-sm xl:text-base uppercase">
                 <AlertOctagon className="w-5 h-5 text-rose-600 shrink-0" />
-                30 Minutos por Limpeza (Desconto no Bônus se Passar)
+                Escala Proporcional &gt; 30 min (Teto de 20%)
               </div>
               <p className="text-sm xl:text-base text-slate-700 leading-relaxed font-medium">
-                <strong>ATENÇÃO:</strong> Até 30 minutos por cada limpeza individual abate normalmente da meta. O limite <span className="text-rose-700 font-bold">NÃO é a soma acumulada</span> — é por parada!
+                <strong>ATENÇÃO:</strong> Até 30 minutos por limpeza individual abate normalmente da meta. Passou de 30 min? Desconta <strong>0,5% por minuto excedente</strong> até bater o teto de <strong>20%</strong>:
               </p>
-              <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-300 text-xs xl:text-sm text-rose-950 font-bold leading-relaxed space-y-1">
+              <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-300 text-xs xl:text-sm text-rose-950 font-bold leading-relaxed space-y-1.5">
                 <div className="flex items-center gap-2 text-rose-700 font-black uppercase text-xs">
                   <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-                  Passou de 30 Minutos ➔ Desconto Direto no Bônus
+                  31m = -0,5% • 32m = -1,0% • 50m = -10% • ≥ 70m = -20% (TRAVA)
                 </div>
                 <p className="text-xs text-rose-900 font-medium">
-                  O tempo excedente acima de 30 min na limpeza <strong>não abate a meta de produção</strong> e gera <strong>desconto direto na bonificação (-20%)</strong>.
+                  Chegou em <strong>20%</strong> (70 min ou mais), <strong>para o desconto</strong> do critério Paradas de Máquina mesmo que o tempo ultrapasse 70 minutos.
                 </p>
               </div>
             </div>
@@ -1068,7 +1105,7 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <div className="flex items-center gap-2.5 text-rose-900 font-black text-sm xl:text-base uppercase tracking-wide">
                 <ShieldAlert className="w-5 h-5 text-rose-600 shrink-0" />
-                Limpeza Obrigatória Não Realizada ➔ -50% no Ranking e -20% no Bônus de Produção
+                Limpeza Obrigatória Não Realizada ➔ -50% no Ranking e -20% (Teto) no Bônus
               </div>
               <span className="px-3 py-1 rounded-full bg-rose-600 text-white text-xs font-black uppercase tracking-wider shrink-0">
                 Regra de Disciplina e Justiça
@@ -1096,9 +1133,9 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
       )
     },
 
-    // SLIDE 11: CORTE DE FITA (METAS EM M² E ABATIMENTO DE PERDAS)
+    // SLIDE 12: CORTE DE FITA (METAS EM M² E ABATIMENTO DE PERDAS)
     {
-      id: 11,
+      id: 12,
       category: 'Setor de Corte de Fita',
       badgeColor: 'bg-purple-100 text-purple-800 border-purple-300',
       title: 'Regras do Setor de Corte de Fita (Rebobinadeiras)',
@@ -1160,32 +1197,32 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
       )
     },
 
-    // SLIDE 12: CRITÉRIOS DE FECHAMENTO MENSAL - QUALIDADE & APONTAMENTOS
+    // SLIDE 13: QUALIDADE (20%), ERRO OPERACIONAL (10%) & MAU PREENCHIMENTO (10%)
     {
-      id: 12,
-      category: '2. Qualidade',
+      id: 13,
+      category: 'Critérios 6, 7 e 8 · Qualidade, Erro & Apontamento',
       badgeColor: 'bg-indigo-100 text-indigo-800 border-indigo-300',
-      title: 'Critérios de Qualidade & Apontamentos',
-      subtitle: 'Regras de Fechamento Mensal: Impacto de Devoluções, Reclamações e Registros',
+      title: 'Qualidade (20%), Erro Operacional (10%) & Apontamento (10%)',
+      subtitle: 'Regras da Matriz 100% (Vigência: 01/11/2026+): Impacto de Não Conformidades, Devoluções e Registros Diários',
       content: (
         <div className="space-y-4 xl:space-y-5 w-full flex-1 flex flex-col justify-between">
           <p className="text-slate-700 text-sm xl:text-base leading-relaxed font-medium">
-            A bonificação recompensa a produção feita com excelência técnica. Falhas de produto e omissões nos apontamentos geram descontos diretos na meta mensal conforme a tabela oficial de fechamento:
+            Cada critério possui um <strong>teto máximo fixo</strong> dentro da matriz de 100%: <strong>Qualidade (até 20%)</strong>, <strong>Erro Operacional (até 10%)</strong> e <strong>Mau Preenchimento (até 10%)</strong>:
           </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 xl:gap-4">
             <div className="p-4 xl:p-5 rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-2.5">
-              <div className="w-9 h-9 rounded-lg bg-indigo-100 text-indigo-800 flex items-center justify-center font-bold text-sm">
-                <AlertTriangle className="w-5 h-5 text-indigo-700" />
+              <div className="w-9 h-9 rounded-lg bg-amber-100 text-amber-800 flex items-center justify-center font-bold text-sm">
+                <AlertTriangle className="w-5 h-5 text-amber-700" />
               </div>
               <div className="text-sm xl:text-base font-bold text-slate-900 leading-tight">
                 Erro Operacional (Devolução)
               </div>
-              <div className="p-2.5 rounded-xl bg-indigo-50 border border-indigo-200 text-xs xl:text-sm text-indigo-950 font-black">
-                ➔ Perde até 20% da meta
+              <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs xl:text-sm text-amber-950 font-black">
+                ➔ Teto 10%: perde até 10%
               </div>
               <p className="text-xs xl:text-sm text-slate-600 leading-relaxed font-medium">
-                Lote devolvido decorrente de falha operacional (espessura fora de tolerância, cônico ou contaminação).
+                Devoluções externas, desperdício ou falhas na operação (ex.: espessura ou bobinamento fora do padrão).
               </p>
             </div>
 
@@ -1194,13 +1231,13 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
                 <AlertOctagon className="w-5 h-5 text-indigo-700" />
               </div>
               <div className="text-sm xl:text-base font-bold text-slate-900 leading-tight">
-                Reclamação Interna
+                Qualidade: Reclamação Interna
               </div>
               <div className="p-2.5 rounded-xl bg-indigo-50 border border-indigo-200 text-xs xl:text-sm text-indigo-950 font-black">
-                ➔ Perde até 20% da meta
+                ➔ Teto 20%: perde até 20%
               </div>
               <p className="text-xs xl:text-sm text-slate-600 leading-relaxed font-medium">
-                Não conformidade detectada pela expedição ou retrabalho gerado para o setor posterior.
+                Não conformidade técnica detectada pela expedição, controle de qualidade ou retrabalho gerado.
               </p>
             </div>
 
@@ -1209,13 +1246,13 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
                 <Droplets className="w-5 h-5 text-cyan-700" />
               </div>
               <div className="text-sm xl:text-base font-bold text-slate-900 leading-tight">
-                Matéria-Prima Molhada
+                Qualidade: Matéria-Prima Molhada
               </div>
               <div className="p-2.5 rounded-xl bg-cyan-50 border border-cyan-200 text-xs xl:text-sm text-cyan-950 font-black">
-                ➔ Perde 20% da meta
+                ➔ Teto 20%: perde 20%
               </div>
               <p className="text-xs xl:text-sm text-slate-600 leading-relaxed font-medium">
-                Abastecimento com matéria-prima molhada decorrente de falta de atenção do auxiliar.
+                Abastecimento com matéria-prima molhada decorrente de falta de atenção no processo produtivo.
               </p>
             </div>
 
@@ -1227,187 +1264,176 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
                 Mau Preenchimento
               </div>
               <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs xl:text-sm text-amber-950 font-black">
-                ➔ Perde 10% da meta
+                ➔ Teto 10%: perde 10%
               </div>
               <p className="text-xs xl:text-sm text-slate-600 leading-relaxed font-medium">
-                Omissão de paradas, rasuras ou dados incorretos no lançamento de produção.
+                Erros, omissões de paradas ou rasuras no apontamento diário de produção.
               </p>
             </div>
           </div>
 
           <div className="p-3.5 xl:p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs xl:text-sm text-slate-700 flex items-center gap-2.5 font-medium">
             <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
-            <span>Todos os dados devem ser conferidos diariamente pelo líder de turno antes do fechamento mensal.</span>
+            <span>Todos os apontamentos são conferidos diariamente pelo líder de turno, respeitando o teto máximo de cada critério.</span>
           </div>
         </div>
       )
     },
 
-    // SLIDE 13: CRITÉRIOS DE FECHAMENTO MENSAL - ASSIDUIDADE & PONTUALIDADE
-    {
-      id: 13,
-      category: '3. Assiduidade & Horários',
-      badgeColor: 'bg-rose-100 text-rose-800 border-rose-300',
-      title: 'Assiduidade, Faltas, Advertências e Horários',
-      subtitle: 'Regras de Fechamento Mensal: Presença e Cumprimento Rígido da Jornada',
-      content: (
-        <div className="space-y-4 xl:space-y-5 w-full flex-1 flex flex-col justify-between">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 xl:gap-4">
-            <div className="p-5 xl:p-6 rounded-2xl bg-rose-50 border-2 border-rose-300 space-y-2 shadow-2xs">
-              <div className="flex items-center gap-2 text-rose-900 font-bold text-sm xl:text-base">
-                <UserX className="w-5 h-5 text-rose-600 shrink-0" />
-                1 Atestado Médico
-              </div>
-              <div className="text-xl xl:text-2xl font-black text-rose-700">PERDE A META</div>
-              <p className="text-xs xl:text-sm text-rose-950/80 leading-relaxed font-medium">
-                100% de desconto na bonificação do mês de referência.
-              </p>
-            </div>
-
-            <div className="p-5 xl:p-6 rounded-2xl bg-rose-50 border-2 border-rose-300 space-y-2 shadow-2xs">
-              <div className="flex items-center gap-2 text-rose-900 font-bold text-sm xl:text-base">
-                <UserX className="w-5 h-5 text-rose-600 shrink-0" />
-                1 Falta sem Justificativa
-              </div>
-              <div className="text-xl xl:text-2xl font-black text-rose-700">PERDE A META</div>
-              <p className="text-xs xl:text-sm text-rose-950/80 leading-relaxed font-medium">
-                100% de desconto na bonificação do mês de referência.
-              </p>
-            </div>
-
-            <div className="p-5 xl:p-6 rounded-2xl bg-rose-50 border-2 border-rose-300 space-y-2 shadow-2xs">
-              <div className="flex items-center gap-2 text-rose-900 font-bold text-sm xl:text-base">
-                <AlertOctagon className="w-5 h-5 text-rose-600 shrink-0" />
-                1 Advertência por Escrito
-              </div>
-              <div className="text-xl xl:text-2xl font-black text-rose-700">PERDE A META</div>
-              <p className="text-xs xl:text-sm text-rose-950/80 leading-relaxed font-medium">
-                100% de desconto na bonificação do mês de referência.
-              </p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 xl:gap-5">
-            <div className="p-5 xl:p-6 rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-2.5">
-              <div className="flex items-center gap-2 text-amber-800 font-bold text-sm xl:text-base">
-                <Clock className="w-5 h-5 text-amber-600 shrink-0" />
-                Atrasos Injustificados
-              </div>
-              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 font-bold text-xs xl:text-sm text-amber-950">
-                A cada 10 minutos de atraso ➔ perde 1% da meta
-              </div>
-              <p className="text-xs xl:text-sm text-slate-600 font-medium leading-relaxed">
-                Exemplo: 30 minutos de atraso acumulados = 3% de perda percentual no bônus do mês.
-              </p>
-            </div>
-
-            <div className="p-5 xl:p-6 rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-2.5">
-              <div className="flex items-center gap-2 text-amber-800 font-bold text-sm xl:text-base">
-                <Clock className="w-5 h-5 text-amber-600 shrink-0" />
-                Horas Extras Não Autorizadas
-              </div>
-              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 font-bold text-xs xl:text-sm text-amber-950">
-                A cada 10 minutos de HE não autorizada ➔ perde 1% da meta
-              </div>
-              <p className="text-xs xl:text-sm text-slate-600 font-medium leading-relaxed">
-                A permanência em posto além da escala sem prévia validação formal da liderança acarreta desconto proporcional.
-              </p>
-            </div>
-          </div>
-
-          {/* Saídas Fora do Horário (Comunicada vs Sem Avisar) */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 xl:gap-5">
-            <div className="p-4 xl:p-5 rounded-2xl bg-amber-50 border border-amber-300 shadow-2xs space-y-2">
-              <div className="flex items-center gap-2 text-amber-900 font-bold text-sm xl:text-base">
-                <LogOut className="w-5 h-5 text-amber-700 shrink-0" />
-                Saída Fora do Horário Comunicada (Com Aviso)
-              </div>
-              <div className="p-2.5 rounded-xl bg-white/90 border border-amber-200 font-black text-xs xl:text-sm text-amber-950">
-                ➔ Desconto de 10% a 15% na bonificação do mês
-              </div>
-              <p className="text-xs xl:text-sm text-amber-950/80 font-medium leading-relaxed">
-                Saída antecipada ou fora da escala devidamente informada e autorizada previamente pela liderança imediata.
-              </p>
-            </div>
-
-            <div className="p-4 xl:p-5 rounded-2xl bg-rose-50 border border-rose-300 shadow-2xs space-y-2">
-              <div className="flex items-center gap-2 text-rose-900 font-bold text-sm xl:text-base">
-                <AlertOctagon className="w-5 h-5 text-rose-600 shrink-0" />
-                Saída Fora do Horário Sem Avisar (Abandono)
-              </div>
-              <div className="p-2.5 rounded-xl bg-white/90 border border-rose-200 font-black text-xs xl:text-sm text-rose-900">
-                ➔ Desconto Severo de 35% a 50% na bonificação do mês
-              </div>
-              <p className="text-xs xl:text-sm text-rose-950/80 font-medium leading-relaxed">
-                Deixar o posto ou ausentar-se da fábrica sem prévia comunicação formal. Configura abandono e falta grave contra a equipe.
-              </p>
-            </div>
-          </div>
-        </div>
-      )
-    },
-
-    // SLIDE 14: CRITÉRIOS DE FECHAMENTO MENSAL - COMPORTAMENTO & SEGURANÇA
+    // SLIDE 14: CRITÈRIO RH (10%) & ELIMINATÓRIOS (-100%)
     {
       id: 14,
-      category: '4. Comportamento & Segurança',
+      category: 'Critério 1 (RH 10%) & Regra Eliminatória',
+      badgeColor: 'bg-rose-100 text-rose-800 border-rose-300',
+      title: 'RH (Teto 10%) & Infrações Eliminatórias (-100%)',
+      subtitle: 'Faltas, Atestados, Atrasos Não Justificados e Medidas Disciplinares Zeram 100% (Vigência: 01/11/2026+)',
+      content: (
+        <div className="space-y-4 xl:space-y-5 w-full flex-1 flex flex-col justify-between">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 xl:gap-4">
+            <div className="p-4 xl:p-5 rounded-2xl bg-rose-50 border-2 border-rose-300 space-y-1.5 shadow-2xs">
+              <div className="flex items-center gap-2 text-rose-900 font-bold text-sm">
+                <UserX className="w-5 h-5 text-rose-600 shrink-0" />
+                Atestado Médico
+              </div>
+              <div className="text-xl font-black text-rose-700">PERDE 100%</div>
+              <p className="text-xs text-rose-950/80 leading-relaxed font-medium">
+                Desqualificação total do bônus no mês de referência.
+              </p>
+            </div>
+
+            <div className="p-4 xl:p-5 rounded-2xl bg-rose-50 border-2 border-rose-300 space-y-1.5 shadow-2xs">
+              <div className="flex items-center gap-2 text-rose-900 font-bold text-sm">
+                <UserX className="w-5 h-5 text-rose-600 shrink-0" />
+                Falta (Just. ou Injust.)
+              </div>
+              <div className="text-xl font-black text-rose-700">PERDE 100%</div>
+              <p className="text-xs text-rose-950/80 leading-relaxed font-medium">
+                Qualquer falta no mês zera 100% do bônus.
+              </p>
+            </div>
+
+            <div className="p-4 xl:p-5 rounded-2xl bg-rose-50 border-2 border-rose-300 space-y-1.5 shadow-2xs">
+              <div className="flex items-center gap-2 text-rose-900 font-bold text-sm">
+                <Clock className="w-5 h-5 text-rose-600 shrink-0" />
+                Atraso Não Justificado
+              </div>
+              <div className="text-xl font-black text-rose-700">PERDE 100%</div>
+              <p className="text-xs text-rose-950/80 leading-relaxed font-medium">
+                Conforme comunicado oficial, atraso não justificado perde 100%.
+              </p>
+            </div>
+
+            <div className="p-4 xl:p-5 rounded-2xl bg-rose-50 border-2 border-rose-300 space-y-1.5 shadow-2xs">
+              <div className="flex items-center gap-2 text-rose-900 font-bold text-sm">
+                <AlertOctagon className="w-5 h-5 text-rose-600 shrink-0" />
+                Medida Disciplinar / Adv.
+              </div>
+              <div className="text-xl font-black text-rose-700">PERDE 100%</div>
+              <p className="text-xs text-rose-950/80 leading-relaxed font-medium">
+                Advertência ou falta grave de segurança zera 100% do bônus.
+              </p>
+            </div>
+          </div>
+
+          {/* Critério RH: Teto Máximo de 10% */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 xl:gap-5">
+            <div className="p-5 xl:p-6 rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-2.5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-amber-800 font-bold text-sm xl:text-base">
+                  <Clock className="w-5 h-5 text-amber-600 shrink-0" />
+                  RH: Atraso Justificado &amp; HE Não Autorizada
+                </div>
+                <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-black">TETO RH: 10%</span>
+              </div>
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 font-bold text-xs xl:text-sm text-amber-950">
+                1% a cada 10 min (HE / Atraso) ou -5% (Atraso Justificado) — máx. 10%
+              </div>
+              <p className="text-xs xl:text-sm text-slate-600 font-medium leading-relaxed">
+                Ocorrências administrativas de RH somam até o limite máximo de <strong>10% do bônus</strong> no critério RH.
+              </p>
+            </div>
+
+            <div className="p-5 xl:p-6 rounded-2xl bg-amber-50 border border-amber-300 shadow-2xs space-y-2.5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-amber-900 font-bold text-sm xl:text-base">
+                  <LogOut className="w-5 h-5 text-amber-700 shrink-0" />
+                  RH: Saída Fora do Horário (Critério RH)
+                </div>
+                <span className="px-2.5 py-0.5 rounded-full bg-amber-200 text-amber-950 text-[11px] font-black">TETO RH: 10%</span>
+              </div>
+              <div className="p-3 rounded-xl bg-white/90 border border-amber-200 font-black text-xs xl:text-sm text-amber-950">
+                ➔ Desconto de até 10% no critério RH (limitado ao teto de 10%)
+              </div>
+              <p className="text-xs xl:text-sm text-amber-950/80 font-medium leading-relaxed">
+                Saídas antecipadas ou irregularidades de ponto/documentação de RH travam no teto de 10% do critério (abandono grave com medida disciplinar zera 100%).
+              </p>
+            </div>
+          </div>
+        </div>
+      )
+    },
+
+    // SLIDE 15: SEGURANÇA (10%) & ERRO OPERACIONAL CELULAR (10%)
+    {
+      id: 15,
+      category: 'Critérios 5 e 7 · Segurança & Conduta (10%)',
       badgeColor: 'bg-amber-100 text-amber-800 border-amber-300',
-      title: 'Comportamento no Trabalho & Normas de Segurança',
-      subtitle: 'Uso de Celular, Tabagismo em Área Proibida e Cumprimento Obrigatório de EPIs',
+      title: 'Segurança (Teto 10%) & Normas Operacionais',
+      subtitle: 'Uso de EPIs, Tabagismo e Uso de Celular — Teto de 10% na 1ª Ocorrência e 100% em Falta Grave (Vigência: 01/11/2026+)',
       content: (
         <div className="space-y-4 xl:space-y-5 w-full flex-1 flex flex-col justify-between">
           <p className="text-slate-700 text-sm xl:text-base leading-relaxed font-medium">
-            A integridade física e a disciplina na linha de produção são inegociáveis. Infrações às normas de conduta acarretam perda de 20% na primeira ocorrência e perda total (100%) em caso de reincidência:
+            A integridade física e a disciplina na linha de produção são inegociáveis. Na matriz de 100%, a primeira infração aplica o <strong>teto de 10%</strong> do respectivo critério, enquanto <strong>faltas graves de segurança ou reincidências aplicam 100%</strong>:
           </p>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 xl:gap-5">
             <div className="p-5 xl:p-6 rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-3">
-              <div className="flex items-center gap-2 text-rose-700 font-black text-sm xl:text-base uppercase">
-                <Smartphone className="w-5 h-5 text-rose-600 shrink-0" />
-                Uso de Celular no Trabalho
+              <div className="flex items-center gap-2 text-amber-800 font-black text-sm xl:text-base uppercase">
+                <Smartphone className="w-5 h-5 text-amber-600 shrink-0" />
+                Uso de Celular (Erro Op.)
               </div>
               <div className="space-y-2 text-xs xl:text-sm">
                 <div className="p-2.5 xl:p-3 rounded-xl bg-amber-50 border border-amber-200 font-bold text-amber-950">
-                  1ª Ocorrência: ➔ Perde 20% da meta
+                  1ª Ocorrência: ➔ Perde 10% (Teto Erro Op.)
                 </div>
                 <div className="p-2.5 xl:p-3 rounded-xl bg-rose-50 border border-rose-300 font-black text-rose-900">
-                  Reincidente: ➔ Perde 100% da meta
+                  Reincidente / Grave: ➔ Perde 100%
                 </div>
               </div>
               <p className="text-xs xl:text-sm text-slate-600 leading-relaxed font-medium">
-                Proibido uso de smartphone ou fones durante a operação das máquinas (risco de prensamento e quebra de atenção).
+                Proibido uso de smartphone ou fones durante a operação das máquinas (risco de prensamento e falha operacional).
               </p>
             </div>
 
             <div className="p-5 xl:p-6 rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-3">
               <div className="flex items-center gap-2 text-rose-700 font-black text-sm xl:text-base uppercase">
                 <Ban className="w-5 h-5 text-rose-600 shrink-0" />
-                Fumar no Período de Trabalho
+                Fumar em Área Proibida (Segurança)
               </div>
               <div className="space-y-2 text-xs xl:text-sm">
                 <div className="p-2.5 xl:p-3 rounded-xl bg-amber-50 border border-amber-200 font-bold text-amber-950">
-                  1ª Ocorrência: ➔ Perde 20% da meta
+                  1ª Ocorrência: ➔ Perde 10% (Teto Seg.)
                 </div>
                 <div className="p-2.5 xl:p-3 rounded-xl bg-rose-50 border border-rose-300 font-black text-rose-900">
-                  Reincidente: ➔ Perde 100% da meta
+                  Falta Grave / Reinc.: ➔ Perde 100%
                 </div>
               </div>
               <p className="text-xs xl:text-sm text-slate-600 leading-relaxed font-medium">
-                Tabagismo fora das áreas e horários expressamente permitidos. Infração sanitária e de segurança industrial contra incêndio.
+                Tabagismo fora das áreas e horários expressamente permitidos. Infração sanitária e risco de incêndio.
               </p>
             </div>
 
             <div className="p-5 xl:p-6 rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-3">
               <div className="flex items-center gap-2 text-rose-700 font-black text-sm xl:text-base uppercase">
                 <HardHat className="w-5 h-5 text-rose-600 shrink-0" />
-                Não Uso de EPIs Obrigatórios
+                Não Uso de EPIs (Segurança)
               </div>
               <div className="space-y-2 text-xs xl:text-sm">
                 <div className="p-2.5 xl:p-3 rounded-xl bg-amber-50 border border-amber-200 font-bold text-amber-950">
-                  1ª Ocorrência: ➔ Perde 20% da meta
+                  1ª Ocorrência: ➔ Perde 10% (Teto Seg.)
                 </div>
                 <div className="p-2.5 xl:p-3 rounded-xl bg-rose-50 border border-rose-300 font-black text-rose-900">
-                  Reincidente: ➔ Perde 100% da meta
+                  Falta Grave / Reinc.: ➔ Perde 100%
                 </div>
               </div>
               <p className="text-xs xl:text-sm text-slate-600 leading-relaxed font-medium">
@@ -1421,15 +1447,15 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
               <CheckCircle2 className="w-5 h-5 text-amber-700 shrink-0" />
               A segurança e a vida de cada colaborador estão sempre em 1º lugar.
             </span>
-            <span className="font-bold text-amber-800 uppercase tracking-wide text-xs">Tolerância Zero a Desvios Graves</span>
+            <span className="font-bold text-amber-800 uppercase tracking-wide text-xs">Teto 10% (1ª Ocorrência) • 100% (Falta Grave)</span>
           </div>
         </div>
       )
     },
 
-    // SLIDE 15: TOLERÂNCIA ZERO - INFORMAÇÃO FALSA (-100%)
+    // SLIDE 16: TOLERÂNCIA ZERO - INFORMAÇÃO FALSA (-100%)
     {
-      id: 15,
+      id: 16,
       category: 'Ética & Fraude',
       badgeColor: 'bg-rose-100 text-rose-800 border-rose-300',
       title: 'Tolerância Zero: Informação Falsa / Fraude',
@@ -1487,9 +1513,9 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
       )
     },
 
-    // SLIDE 16: CONCLUSÃO & DIRETRIZES FINAIS
+    // SLIDE 17: CONCLUSÃO & DIRETRIZES FINAIS
     {
-      id: 16,
+      id: 17,
       category: 'Compromisso com o Sucesso',
       badgeColor: 'bg-emerald-100 text-emerald-800 border-emerald-300',
       title: 'Conclusão: As 5 Chaves do Operador Nota 10',
@@ -1512,9 +1538,9 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
               <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center font-black text-sm">
                 2
               </div>
-              <div className="text-sm xl:text-base font-bold text-slate-900">Refugo Baixo</div>
+              <div className="text-sm xl:text-base font-bold text-slate-900">Refugo Eco A &amp; B</div>
               <div className="text-xs xl:text-sm text-slate-600 leading-relaxed font-medium">
-                Operar com atenção para manter Eco A (≤8%), Eco BP e Borra abaixo do teto de tolerância.
+                Manter Eco A e Eco B até 8%; acima de 8% até 10% o desconto é proporcional (teto 10% cada).
               </div>
             </div>
 

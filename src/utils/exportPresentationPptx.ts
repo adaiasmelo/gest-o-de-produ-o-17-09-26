@@ -92,7 +92,7 @@ export const exportBonusRulesPptx = async () => {
   // ==========================================
   {
     const slide = pptx.addSlide();
-    addSlideHeader(slide, 'Programa de Excelência', 'Gestão de Bônus de Produção', 'Manual Completo de Regras, Metas Operacionais e Critérios de Bonificação');
+    addSlideHeader(slide, 'Programa de Excelência', 'Gestão de Bônus de Produção', 'Manual Completo de Regras, Metas Operacionais e Critérios • Vigência: a partir de 01/11/2026 (Ciclo Nov/2026+)');
 
     // Left card
     slide.addShape(pptx.ShapeType.roundRect, {
@@ -108,9 +108,9 @@ export const exportBonusRulesPptx = async () => {
 
     // 3 Metric Pills
     const metrics = [
-      { label: 'Base de Bônus', val: 'R$ 300+', color: AMBER },
-      { label: 'Turno de Trabalho', val: '12 Horas', color: EMERALD },
-      { label: 'Avaliação', val: '100% Auditável', color: BLUE }
+      { label: 'Auxiliar / Operador (+Cesta)', val: 'R$ 250 / 300', color: AMBER },
+      { label: 'Matriz com Teto Fixo', val: '8 Critérios', color: EMERALD },
+      { label: 'Soma Oficial dos Pesos', val: '100%', color: BLUE }
     ];
     metrics.forEach((m, i) => {
       slide.addShape(pptx.ShapeType.roundRect, {
@@ -119,11 +119,11 @@ export const exportBonusRulesPptx = async () => {
       });
       slide.addText(m.val, {
         x: 0.95 + i * 2.13, y: 5.05, w: 2.05, h: 0.85,
-        fontSize: 22, bold: true, color: m.color, align: 'center'
+        fontSize: 20, bold: true, color: m.color, align: 'center'
       });
       slide.addText(m.label, {
         x: 0.95 + i * 2.13, y: 5.95, w: 2.05, h: 0.75,
-        fontSize: 14, bold: true, color: TEXT_DARK, align: 'center'
+        fontSize: 13, bold: true, color: TEXT_DARK, align: 'center'
       });
     });
 
@@ -132,15 +132,15 @@ export const exportBonusRulesPptx = async () => {
       x: 7.85, y: 1.82, w: 4.83, h: 5.24, rectRadius: 0.2,
       fill: { color: CARD_BG }, line: { color: BORDER_COLOR, width: 1.2 }
     });
-    slide.addText('OS 4 PILARES DA BONIFICAÇÃO', {
+    slide.addText('OS 4 PILARES & MATRIZ DE 100%', {
       x: 8.15, y: 2.05, w: 4.25, h: 0.45, fontSize: 16, bold: true, color: AMBER
     });
 
     const pillars = [
-      { n: '1', t: 'Meta Proporcional & Produção', d: 'Meta ajustada às horas úteis (kg/h e m²) com desconto proporcional ao déficit.' },
-      { n: '2', t: 'Controle Rígido de Refugo', d: 'Tolerância de perdas de 8% (Eco A, Eco BP, Borra).' },
-      { n: '3', t: 'Agilidade em Limpeza de Matriz', d: 'Até 30 minutos por parada individual.' },
-      { n: '4', t: 'Disciplina & Honestidade', d: 'Pontualidade e tolerância zero a fraudes.' }
+      { n: '1', t: 'Matriz 100% com Tetos', d: '8 critérios somando 100%: bateu o teto do critério, o desconto nele trava.' },
+      { n: '2', t: 'Refugo Eco A (10%) & Eco B (10%)', d: 'Isentos até 8%. Entre 8% e 10% proporcional; em 10% para no teto.' },
+      { n: '3', t: 'Paradas de Máquina (Teto 20%)', d: 'Limpeza até 30 min isenta; acima de 30 min: 0,5%/min até o máximo de 20%.' },
+      { n: '4', t: 'Segurança, Qualidade, RH & Apont.', d: 'Faltas, atestados, atrasos não justificados e faltas graves zeram 100%.' }
     ];
     pillars.forEach((p, i) => {
       slide.addShape(pptx.ShapeType.roundRect, {
@@ -148,10 +148,10 @@ export const exportBonusRulesPptx = async () => {
         fill: { color: 'F8FAFC' }, line: { color: BORDER_COLOR, width: 1 }
       });
       slide.addText(`${p.n}. ${p.t}`, {
-        x: 8.35, y: 2.66 + i * 1.08, w: 3.9, h: 0.42, fontSize: 16, bold: true, color: TEXT_DARK
+        x: 8.35, y: 2.66 + i * 1.08, w: 3.9, h: 0.42, fontSize: 14.5, bold: true, color: TEXT_DARK
       });
       slide.addText(p.d, {
-        x: 8.35, y: 3.08 + i * 1.08, w: 3.9, h: 0.44, fontSize: 14, color: TEXT_MUTED
+        x: 8.35, y: 3.06 + i * 1.08, w: 3.9, h: 0.46, fontSize: 12.5, color: TEXT_MUTED
       });
     });
   }
@@ -161,7 +161,7 @@ export const exportBonusRulesPptx = async () => {
   // ==========================================
   {
     const slide = pptx.addSlide();
-    addSlideHeader(slide, 'Benefícios & VR Alimentação', 'Comparativo de Metas por Função & Cesta Básica', 'Evolução dos Valores de Bonificação e Saldo Total Depositado no Cartão VR Alimentação');
+    addSlideHeader(slide, 'Benefícios & VR Alimentação', 'Comparativo de Metas por Função & Cesta Básica', 'Evolução dos Valores de Bonificação e Saldo Total Depositado no Cartão VR Alimentação (Vigência: 01/11/2026+)');
 
     // Top Explanatory Banner (Tamanho 14)
     slide.addShape(pptx.ShapeType.roundRect, {
@@ -242,6 +242,83 @@ export const exportBonusRulesPptx = async () => {
     slide.addText('OPERADORES I (EXTRUSÃO E CORTE DE FITA)', { x: 7.05, y: 5.52, w: 5.4, h: 0.38, fontSize: 16, bold: true, color: '1E3A8A' });
     slide.addText('Nova Meta: R$ 300,00 + Cesta Básica: R$ 236,00\n➔ VALOR NO CARTÃO VR ALIMENTAÇÃO: R$ 536,00', {
       x: 7.05, y: 5.95, w: 5.4, h: 0.95, fontSize: 14, bold: true, color: TEXT_DARK
+    });
+  }
+
+  // ==========================================
+  // SLIDE 3: MATRIZ DOS 8 CRITÉRIOS E PESOS (100%)
+  // ==========================================
+  {
+    const slide = pptx.addSlide();
+    addSlideHeader(slide, 'Matriz Oficial (Peso = 100%)', 'Matriz dos 8 Critérios de Avaliação & Tetos (100%)', 'Distribuição Oficial dos Pesos Máximos + Assiduidade · Vigência: a partir de 01/11/2026 (Ciclo Nov/2026+)');
+
+    const matrixHeader = [
+      { text: 'Critério de Avaliação', options: { bold: true, fill: { color: '065F46' }, color: 'FFFFFF', align: 'left' } },
+      { text: 'Regra Aplicada e Limite de Desconto', options: { bold: true, fill: { color: '065F46' }, color: 'FFFFFF', align: 'left' } },
+      { text: 'Peso Máx.', options: { bold: true, fill: { color: '065F46' }, color: 'FFFFFF', align: 'center' } }
+    ];
+    const matrixRows = [
+      matrixHeader,
+      [
+        { text: '1. RH', options: { bold: true } },
+        { text: 'Atendimento aos processos administrativos, saídas e atrasos justificados (teto fixo no critério).' },
+        { text: '10%', options: { bold: true, color: '065F46', fill: { color: 'ECFDF5' }, align: 'center' } }
+      ],
+      [
+        { text: '2. Refugo Eco A', options: { bold: true } },
+        { text: 'Isento até 8,0%. Entre 8,0% e 10,0%: proporcional (0,5%/décimo); em ≥ 10% para no teto.' },
+        { text: '10%', options: { bold: true, color: '065F46', fill: { color: 'ECFDF5' }, align: 'center' } }
+      ],
+      [
+        { text: '3. Refugo Eco B', options: { bold: true } },
+        { text: 'Eco BP + Borra (Eco BM isento). Isento até 8,0%; proporcional de 8% a 10%; em ≥ 10% trava.' },
+        { text: '10%', options: { bold: true, color: '065F46', fill: { color: 'ECFDF5' }, align: 'center' } }
+      ],
+      [
+        { text: '4. Paradas de Máquina', options: { bold: true } },
+        { text: 'Limpeza até 30 min = isenta; acima de 30 min desconta 0,5% por min excedente até o teto máximo.' },
+        { text: '20%', options: { bold: true, color: '92400E', fill: { color: 'FEF3C7' }, align: 'center' } }
+      ],
+      [
+        { text: '5. Segurança', options: { bold: true } },
+        { text: 'Infrações de segurança e não uso obrigatório de EPIs (1ª ocorrência até o teto; grave = 100%).' },
+        { text: '10%', options: { bold: true, color: '065F46', fill: { color: 'ECFDF5' }, align: 'center' } }
+      ],
+      [
+        { text: '6. Qualidade', options: { bold: true } },
+        { text: 'Não conformidades técnicas, reclamações internas, matéria-prima molhada e retrabalho.' },
+        { text: '20%', options: { bold: true, color: '92400E', fill: { color: 'FEF3C7' }, align: 'center' } }
+      ],
+      [
+        { text: '7. Erro Operacional', options: { bold: true } },
+        { text: 'Devoluções externas, desperdício, uso de celular (1ª vez) ou falhas na operação.' },
+        { text: '10%', options: { bold: true, color: '065F46', fill: { color: 'ECFDF5' }, align: 'center' } }
+      ],
+      [
+        { text: '8. Mau Preenchimento', options: { bold: true } },
+        { text: 'Erros, omissões ou rasuras no apontamento diário de produção.' },
+        { text: '10%', options: { bold: true, color: '065F46', fill: { color: 'ECFDF5' }, align: 'center' } }
+      ],
+      [
+        { text: 'TOTAL OFICIAL DA MATRIZ DE DESCONTOS', options: { bold: true, fill: { color: 'ECFCCB' }, color: '064E3B', colspan: 2 } },
+        { text: '100%', options: { bold: true, fill: { color: 'ECFCCB' }, color: '064E3B', align: 'center' } }
+      ]
+    ];
+
+    slide.addTable(matrixRows as any, {
+      x: 0.65, y: 1.82, w: 12.03, h: 4.18,
+      fontSize: 11.5,
+      colW: [2.7, 7.93, 1.4],
+      border: { pt: 0.8, color: BORDER_COLOR },
+      fill: { color: CARD_BG }
+    });
+
+    slide.addShape(pptx.ShapeType.roundRect, {
+      x: 0.65, y: 6.16, w: 12.03, h: 0.85, rectRadius: 0.15,
+      fill: { color: 'FEF2F2' }, line: { color: 'FCA5A5', width: 1.5 }
+    });
+    slide.addText('ATENÇÃO: Faltas, atestados, atrasos não justificados, bem como faltas graves de segurança ou medidas disciplinares perdem 100% do bônus. Vigência: a partir de 01/11/2026.', {
+      x: 0.9, y: 6.24, w: 11.53, h: 0.68, fontSize: 13, bold: true, color: '991B1B', valign: 'middle'
     });
   }
 
@@ -462,17 +539,17 @@ export const exportBonusRulesPptx = async () => {
       fill: { color: CARD_BG }
     });
 
-    slide.addText('* Unidades mistas (Kg + m² no mesmo mês) ponderam pelos dias de cada setor. A Cesta Básica de R$ 236,00 é fixa e nunca sofre desconto.', {
+    slide.addText('* O desconto por meta soma-se aos 8 critérios da matriz (100%). A Cesta Básica de R$ 236,00 é fixa e nunca sofre desconto.', {
       x: 0.65, y: 6.62, w: 12.03, h: 0.38, fontSize: 11.5, bold: true, color: TEXT_MUTED, align: 'center'
     });
   }
 
   // ==========================================
-  // SLIDE 6: REGRA DOS AUXILIARES & FÓRMULA COMPLETA DO MÊS
+  // SLIDE 7: AUXILIARES & FÓRMULA COMPLETA DO MÊS
   // ==========================================
   {
     const slide = pptx.addSlide();
-    addSlideHeader(slide, 'Equipe de Apoio & Fechamento', 'Auxiliares (Base R$ 250) & Fórmula Completa do Mês', 'Vínculo Automático por Máquina e Turno + Soma dos 3 Pilares (% Meta + % Perdas + % Ocorrências)');
+    addSlideHeader(slide, 'Equipe de Apoio & Fechamento', 'Auxiliares (Base R$ 250) & Fórmula Completa do Mês', 'Vínculo Automático por Máquina e Turno + Soma dos 8 Critérios com Teto (100%) e Meta');
 
     // Left Card: Auxiliares
     slide.addShape(pptx.ShapeType.roundRect, {
@@ -504,8 +581,8 @@ export const exportBonusRulesPptx = async () => {
       x: 7.05, y: 2.48, w: 5.36, h: 0.98, rectRadius: 0.14,
       fill: { color: '0F172A' }
     });
-    slide.addText('Desconto Total (%) = mín(100%, % Meta + % Perdas + % Ocorrências)\nValor Final = Valor Base - (Valor Base × Desconto Total %)', {
-      x: 7.2, y: 2.55, w: 5.06, h: 0.84, fontSize: 12, bold: true, color: 'FCD34D', valign: 'middle'
+    slide.addText('Desc. Total (%) = mín(100%, Soma dos 8 Critérios + % Meta)\nValor Final = Base - (Base × Desc. Total %) [0 se Eliminatório]', {
+      x: 7.2, y: 2.55, w: 5.06, h: 0.84, fontSize: 11.5, bold: true, color: 'FCD34D', valign: 'middle'
     });
 
     slide.addShape(pptx.ShapeType.roundRect, {
@@ -513,65 +590,65 @@ export const exportBonusRulesPptx = async () => {
       fill: { color: 'F8FAFC' }, line: { color: BORDER_COLOR, width: 1 }
     });
     slide.addText('SIMULAÇÃO COMPLETA — OPERADOR (BASE R$ 300,00)', { x: 7.25, y: 3.76, w: 4.96, h: 0.34, fontSize: 13, bold: true, color: TEXT_DARK });
-    slide.addText('1) Meta: 190.000 / 200.000 kg (faltaram 10.000 kg): -5,0% (- R$ 15,00)\n2) Perda Média: 8,40% (4 décimos > 8% × R$ 5): -6,7% (- R$ 20,00)\n3) Ocorrência: 1 saída comunicada: -10,0% (- R$ 30,00)\n----------------------------------------------------\nDesconto Total: 5,0% + 6,7% + 10,0% = 21,7% (- R$ 65,00)\n➔ Bônus Líquido: R$ 235,00 (+ R$ 236 Cesta = R$ 471,00 VR)', {
-      x: 7.25, y: 4.16, w: 4.96, h: 2.5, fontSize: 12.5, bold: true, color: '065F46'
+    slide.addText('1) Meta: 190.000 / 200.000 kg (faltaram 10.000 kg): -5,0% (- R$ 15,00)\n2) Refugo Eco A: 8,40% (4 déc. > 8% × 0,5% | Teto 10%): -2,0% (- R$ 6,00)\n3) Critério RH: 1 saída comunicada (Teto 10%): -10,0% (- R$ 30,00)\n----------------------------------------------------\nDesconto Total: 5,0% + 2,0% + 10,0% = 17,0% (- R$ 51,00)\n➔ Bônus Líquido: R$ 249,00 (+ R$ 236 Cesta = R$ 485,00 VR)', {
+      x: 7.25, y: 4.16, w: 4.96, h: 2.5, fontSize: 12, bold: true, color: '065F46'
     });
   }
 
   // ==========================================
-  // SLIDE 7: TOLERÂNCIA DE PERDAS (8%)
+  // SLIDE 8: REFUGO ECO A (10%) & REFUGO ECO B (10%)
   // ==========================================
   {
     const slide = pptx.addSlide();
-    addSlideHeader(slide, 'Regra de Refugo', 'Tolerância de Perdas de Produção (Fixada em 8%)', 'Como o Limite de Refugo é Calculado para Proteger a Meta Líquida');
+    addSlideHeader(slide, 'Critérios 2 e 3 · Refugo (Teto 10% Cada)', 'Refugo Eco A (10%) & Refugo Eco B (10%)', 'Isenção Total até 8,0% • Desconto Proporcional de 8,0% a 10,0% • Teto em 10% (Vigência: 01/11/2026+)');
 
     const losses = [
-      { t: '1. Eco A (Isento até 8%)', d: 'O refugo de Eco A só gera perda se ultrapassar 8% da produção do dia. Se for até 8%, é 100% isento e não causa desconto de bônus!' },
-      { t: '2. Eco BP (Produção)', d: 'Eco B gerado por intervenção ou ajuste operacional. Conta diretamente na tolerância de perdas de produção.' },
-      { t: '3. Borra Total', d: 'Material de purga e início de operação. Contabilizado no cômputo geral de perda técnica do turno.' }
+      { t: 'Critério 2: Refugo Eco A (Teto 10%)', d: 'Isento até 8,0% da produção. Entre 8,0% e 10,0%, desconta proporcionalmente 0,5% do bônus por décimo. Bateu 10,0% ou mais, trava no teto de 10% (-R$ 30 em R$ 300).' },
+      { t: 'Critério 3: Refugo Eco B (Teto 10%)', d: 'Soma Eco BP (marcado) + Borra Total. Mesma regra: isento até 8,0%; proporcional de 8,0% a 10,0%; bateu 10,0% ou mais, trava exatamente no teto de 10%.' },
+      { t: 'Eco BM Manutenção (100% Isento)', d: 'Refugo decorrente de falha mecânica ou elétrica continua 100% isento — nunca entra na conta do Eco B nem causa qualquer desconto no bônus do operador.' }
     ];
     losses.forEach((l, i) => {
       slide.addShape(pptx.ShapeType.roundRect, {
         x: 0.65 + i * 4.1, y: 1.82, w: 3.85, h: 3.25, rectRadius: 0.2,
         fill: { color: CARD_BG }, line: { color: BORDER_COLOR, width: 1.2 }
       });
-      slide.addText(l.t, { x: 0.85 + i * 4.1, y: 2.05, w: 3.45, h: 0.45, fontSize: 16, bold: true, color: TEXT_DARK });
-      slide.addText(l.d, { x: 0.85 + i * 4.1, y: 2.65, w: 3.45, h: 2.25, fontSize: 14, color: TEXT_MUTED });
+      slide.addText(l.t, { x: 0.85 + i * 4.1, y: 2.02, w: 3.45, h: 0.55, fontSize: 15, bold: true, color: TEXT_DARK });
+      slide.addText(l.d, { x: 0.85 + i * 4.1, y: 2.68, w: 3.45, h: 2.25, fontSize: 13.5, color: TEXT_MUTED });
     });
 
     slide.addShape(pptx.ShapeType.roundRect, {
       x: 0.65, y: 5.2, w: 12.03, h: 1.85, rectRadius: 0.2,
       fill: { color: 'ECFDF5' }, line: { color: 'A7F3D0', width: 1.2 }
     });
-    slide.addText('REGRA ESPECIAL DE TOLERÂNCIA ESTABELECIDA EM 8,0%:', { x: 0.95, y: 5.35, w: 11.4, h: 0.4, fontSize: 16, bold: true, color: '065F46' });
-    slide.addText('A média de tolerância de perdas para a extrusão é fixada e estabelecida em 8,0% sobre o volume do turno. O refugo de ECOA somente terá desconto de bônus se ultrapassar 8% da produção do dia. Mantendo as perdas totais avaliadas dentro do teto de 8,0%, o colaborador mantém a bonificação integral.', {
+    slide.addText('TRAVA MÁXIMA EM 10%: BATEU 10% DE DESCONTO NO CRITÉRIO, PARA OS DESCONTOS!', { x: 0.95, y: 5.35, w: 11.4, h: 0.4, fontSize: 15.5, bold: true, color: '065F46' });
+    slide.addText('Cada décimo (0,10%) entre 8,00% e 10,00% desconta 0,50% do bônus (R$ 1,50/décimo em R$ 300; R$ 1,25 em R$ 250). Mesmo que o refugo no mês ultrapasse 10,00% (ex.: 12%, 15% ou perda total), o desconto trava no teto de 10% em cada critério.', {
       x: 0.95, y: 5.82, w: 11.4, h: 1.1, fontSize: 14, color: '047857'
     });
   }
 
   // ==========================================
-  // SLIDE 8: DESCONTO LINEAR POR DÉCIMO EXCEDENTE (ACIMA DE 8,0%)
+  // SLIDE 9: TABELA PROPORCIONAL DE 8% A 10% (TETO 10%)
   // ==========================================
   {
     const slide = pptx.addSlide();
-    addSlideHeader(slide, 'Regra dos Décimos Excedentes (Refugo)', 'Desconto Linear por Décimo Excedente (Acima de 8,0%)', 'Pilar 2 (Perdas) • Isenção Total até 8,00% • Desconto de R$ 5,00 por Cada 0,10% (Décimo) Excedente');
+    addSlideHeader(slide, 'Faixa 8% → 10% (Eco A e Eco B)', 'Tabela Proporcional de Refugo: 8,0% até Teto de 10%', 'Isenção até 8,00% • 0,50% por Décimo até 10,00% • Parada no Teto de 10% (Vigência: a partir de 01/11/2026)');
 
     // 3 Summary Cards across the top
     const ruleCards = [
       {
-        title: 'ATÉ 8,00% = ISENÇÃO TOTAL',
-        desc: '0% de desconto. O operador recebe 100% do bônus (R$ 300,00) + Cesta Fixa (R$ 236,00) = R$ 536,00 no Cartão VR.',
+        title: 'ATÉ 8,00% = 0% DESCONTO',
+        desc: 'Dentro da tolerância oficial: 0% de desconto no critério (R$ 0,00 abatido).',
         bg: 'ECFDF5', line: 'A7F3D0', color: '065F46'
       },
       {
-        title: 'R$ 5,00 POR CADA 0,10% EXCEDENTE',
-        desc: 'Passou de 8,00%? Cada décimo percentual (0,10%) que ultrapassar desconta exatamente R$ 5,00 (R$ 50 a cada 1,0%).',
+        title: 'DE 8,0% A 10,0% PROPORCIONAL',
+        desc: '0,50% no bônus por cada 0,10% acima de 8% (R$ 1,50/décimo em R$ 300; R$ 1,25 em R$ 250).',
         bg: 'FEF3C7', line: 'FDE68A', color: '92400E'
       },
       {
-        title: 'CESTA DE R$ 236,00 INTOCÁVEL',
-        desc: 'A cesta básica é benefício fixo garantido. Mesmo com 14% de perda (desconto máx. de R$ 300), a cesta é 100% paga.',
-        bg: 'EFF6FF', line: 'BFDBFE', color: '1E3A8A'
+        title: 'BATEU 10,0% ➔ TRAVA NO TETO',
+        desc: 'Atingiu 10,0% ou mais: trava no teto de 10% (-R$ 30 em R$ 300 / -R$ 25 em R$ 250).',
+        bg: 'FEF2F2', line: 'FECACA', color: '991B1B'
       }
     ];
 
@@ -590,113 +667,93 @@ export const exportBonusRulesPptx = async () => {
 
     // Detailed Simulation Table
     const tableHeader = [
-      { text: 'Média de Perda', options: { bold: true, fill: { color: 'F1F5F9' }, color: TEXT_DARK, align: 'left' } },
-      { text: 'Excesso (>8%)', options: { bold: true, fill: { color: 'F1F5F9' }, color: TEXT_DARK, align: 'center' } },
+      { text: 'Índice no Critério (Eco A ou B)', options: { bold: true, fill: { color: 'F1F5F9' }, color: TEXT_DARK, align: 'left' } },
+      { text: 'Excesso (8→10%)', options: { bold: true, fill: { color: 'F1F5F9' }, color: TEXT_DARK, align: 'center' } },
       { text: 'Décimos', options: { bold: true, fill: { color: 'F1F5F9' }, color: TEXT_DARK, align: 'center' } },
-      { text: 'Desconto no Bônus', options: { bold: true, fill: { color: 'FEE2E2' }, color: '991B1B', align: 'right' } },
-      { text: 'Bônus Produção', options: { bold: true, fill: { color: 'EFF6FF' }, color: '1E3A8A', align: 'right' } },
-      { text: 'Cesta Básica', options: { bold: true, fill: { color: 'F8FAFC' }, color: TEXT_MUTED, align: 'center' } },
-      { text: 'Total no Cartão VR', options: { bold: true, fill: { color: '059669' }, color: 'FFFFFF', align: 'right' } },
-      { text: 'Situação / Classificação', options: { bold: true, fill: { color: 'F1F5F9' }, color: TEXT_DARK, align: 'center' } }
+      { text: '% Desconto', options: { bold: true, fill: { color: 'FEE2E2' }, color: '991B1B', align: 'center' } },
+      { text: 'Abate Op. (R$ 300)', options: { bold: true, fill: { color: 'FEE2E2' }, color: '991B1B', align: 'right' } },
+      { text: 'Abate Aux. (R$ 250)', options: { bold: true, fill: { color: 'FEF3C7' }, color: '92400E', align: 'right' } },
+      { text: 'Op. (+Cesta R$ 236)', options: { bold: true, fill: { color: '059669' }, color: 'FFFFFF', align: 'right' } },
+      { text: 'Regra / Limite', options: { bold: true, fill: { color: 'F1F5F9' }, color: TEXT_DARK, align: 'center' } }
     ];
 
     const tableRows = [
       tableHeader,
       [
         { text: '≤ 8,00% (Meta)', options: { bold: true, color: EMERALD, fill: { color: 'ECFDF5' } } },
-        { text: '0,00%', options: { color: EMERALD, align: 'center', fill: { color: 'ECFDF5' } } },
-        { text: '0 décimo', options: { align: 'center', fill: { color: 'ECFDF5' } } },
-        { text: 'R$ 0,00 (0%)', options: { bold: true, color: EMERALD, align: 'right', fill: { color: 'ECFDF5' } } },
-        { text: 'R$ 300,00', options: { bold: true, color: '1E3A8A', align: 'right', fill: { color: 'EFF6FF' } } },
-        { text: '+ R$ 236,00', options: { align: 'center', fill: { color: 'ECFDF5' } } },
-        { text: 'R$ 536,00', options: { bold: true, color: '065F46', align: 'right', fill: { color: 'D1FAE5' } } },
-        { text: '100% Isento (Meta Plena)', options: { bold: true, color: '065F46', align: 'center', fill: { color: 'ECFDF5' } } }
-      ],
-      [
-        { text: '8,05%', options: { bold: true } },
-        { text: '+ 0,05%', options: { color: TEXT_MUTED, align: 'center' } },
-        { text: '0,5 décimo', options: { align: 'center' } },
-        { text: '- R$ 2,50 (-0,8%)', options: { bold: true, color: AMBER, align: 'right' } },
-        { text: 'R$ 297,50', options: { align: 'right' } },
-        { text: '+ R$ 236,00', options: { align: 'center' } },
-        { text: 'R$ 533,50', options: { bold: true, color: TEXT_DARK, align: 'right' } },
-        { text: 'Oscilação Mínima', options: { color: TEXT_MUTED, align: 'center' } }
+        { text: '0,00% (Isento)', options: { color: EMERALD, align: 'center', fill: { color: 'ECFDF5' } } },
+        { text: '0', options: { align: 'center', fill: { color: 'ECFDF5' } } },
+        { text: '0,0%', options: { bold: true, color: EMERALD, align: 'center', fill: { color: 'ECFDF5' } } },
+        { text: 'R$ 0,00', options: { bold: true, color: EMERALD, align: 'right', fill: { color: 'ECFDF5' } } },
+        { text: 'R$ 0,00', options: { bold: true, color: EMERALD, align: 'right', fill: { color: 'ECFDF5' } } },
+        { text: 'R$ 300,00 (VR: R$ 536)', options: { bold: true, color: '065F46', align: 'right', fill: { color: 'D1FAE5' } } },
+        { text: '100% Isento', options: { bold: true, color: '065F46', align: 'center', fill: { color: 'ECFDF5' } } }
       ],
       [
         { text: '8,10%', options: { bold: true } },
         { text: '+ 0,10%', options: { color: TEXT_MUTED, align: 'center' } },
         { text: '1 décimo', options: { align: 'center' } },
-        { text: '- R$ 5,00 (-1,7%)', options: { bold: true, color: AMBER, align: 'right' } },
-        { text: 'R$ 295,00', options: { align: 'right' } },
-        { text: '+ R$ 236,00', options: { align: 'center' } },
-        { text: 'R$ 531,00', options: { bold: true, color: TEXT_DARK, align: 'right' } },
-        { text: '1º Décimo Excedente', options: { color: AMBER, bold: true, align: 'center' } }
-      ],
-      [
-        { text: '8,20%', options: { bold: true } },
-        { text: '+ 0,20%', options: { color: TEXT_MUTED, align: 'center' } },
-        { text: '2 décimos', options: { align: 'center' } },
-        { text: '- R$ 10,00 (-3,3%)', options: { bold: true, color: AMBER, align: 'right' } },
-        { text: 'R$ 290,00', options: { align: 'right' } },
-        { text: '+ R$ 236,00', options: { align: 'center' } },
-        { text: 'R$ 526,00', options: { bold: true, color: TEXT_DARK, align: 'right' } },
-        { text: 'Desconto Muito Leve', options: { color: TEXT_MUTED, align: 'center' } }
+        { text: '- 0,5%', options: { bold: true, color: AMBER, align: 'center' } },
+        { text: '- R$ 1,50', options: { bold: true, color: AMBER, align: 'right' } },
+        { text: '- R$ 1,25', options: { bold: true, color: AMBER, align: 'right' } },
+        { text: 'R$ 298,50 (VR: R$ 534,50)', options: { bold: true, color: TEXT_DARK, align: 'right' } },
+        { text: 'Início da Faixa', options: { color: AMBER, bold: true, align: 'center' } }
       ],
       [
         { text: '8,50%', options: { bold: true } },
         { text: '+ 0,50%', options: { color: TEXT_MUTED, align: 'center' } },
         { text: '5 décimos', options: { align: 'center' } },
-        { text: '- R$ 25,00 (-8,3%)', options: { bold: true, color: AMBER, align: 'right' } },
-        { text: 'R$ 275,00', options: { align: 'right' } },
-        { text: '+ R$ 236,00', options: { align: 'center' } },
-        { text: 'R$ 511,00', options: { bold: true, color: TEXT_DARK, align: 'right' } },
-        { text: 'Desconto Leve', options: { color: AMBER, bold: true, align: 'center' } }
+        { text: '- 2,5%', options: { bold: true, color: AMBER, align: 'center' } },
+        { text: '- R$ 7,50', options: { bold: true, color: AMBER, align: 'right' } },
+        { text: '- R$ 6,25', options: { bold: true, color: AMBER, align: 'right' } },
+        { text: 'R$ 292,50 (VR: R$ 528,50)', options: { bold: true, color: TEXT_DARK, align: 'right' } },
+        { text: 'Proporcional', options: { color: TEXT_MUTED, align: 'center' } }
       ],
       [
         { text: '9,00%', options: { bold: true } },
         { text: '+ 1,00%', options: { color: TEXT_MUTED, align: 'center' } },
         { text: '10 décimos', options: { align: 'center' } },
-        { text: '- R$ 50,00 (-16,7%)', options: { bold: true, color: ROSE, align: 'right' } },
-        { text: 'R$ 250,00', options: { align: 'right' } },
-        { text: '+ R$ 236,00', options: { align: 'center' } },
-        { text: 'R$ 486,00', options: { bold: true, color: TEXT_DARK, align: 'right' } },
-        { text: '+1% Acima da Tolerância', options: { color: TEXT_MUTED, align: 'center' } }
+        { text: '- 5,0%', options: { bold: true, color: ROSE, align: 'center' } },
+        { text: '- R$ 15,00', options: { bold: true, color: ROSE, align: 'right' } },
+        { text: '- R$ 12,50', options: { bold: true, color: ROSE, align: 'right' } },
+        { text: 'R$ 285,00 (VR: R$ 521,00)', options: { bold: true, color: TEXT_DARK, align: 'right' } },
+        { text: 'Meio da Faixa', options: { color: TEXT_MUTED, align: 'center' } }
       ],
       [
-        { text: '10,00%', options: { bold: true } },
-        { text: '+ 2,00%', options: { color: TEXT_MUTED, align: 'center' } },
-        { text: '20 décimos', options: { align: 'center' } },
-        { text: '- R$ 100,00 (-33,3%)', options: { bold: true, color: ROSE, align: 'right' } },
-        { text: 'R$ 200,00', options: { align: 'right' } },
-        { text: '+ R$ 236,00', options: { align: 'center' } },
-        { text: 'R$ 436,00', options: { bold: true, color: TEXT_DARK, align: 'right' } },
-        { text: '+2% Acima da Tolerância', options: { color: TEXT_MUTED, align: 'center' } }
+        { text: '9,50%', options: { bold: true } },
+        { text: '+ 1,50%', options: { color: TEXT_MUTED, align: 'center' } },
+        { text: '15 décimos', options: { align: 'center' } },
+        { text: '- 7,5%', options: { bold: true, color: ROSE, align: 'center' } },
+        { text: '- R$ 22,50', options: { bold: true, color: ROSE, align: 'right' } },
+        { text: '- R$ 18,75', options: { bold: true, color: ROSE, align: 'right' } },
+        { text: 'R$ 277,50 (VR: R$ 513,50)', options: { bold: true, color: TEXT_DARK, align: 'right' } },
+        { text: 'Proporcional', options: { color: ROSE, bold: true, align: 'center' } }
       ],
       [
-        { text: '12,00%', options: { bold: true } },
-        { text: '+ 4,00%', options: { color: TEXT_MUTED, align: 'center' } },
-        { text: '40 décimos', options: { align: 'center' } },
-        { text: '- R$ 200,00 (-66,7%)', options: { bold: true, color: ROSE, align: 'right' } },
-        { text: 'R$ 100,00', options: { align: 'right' } },
-        { text: '+ R$ 236,00', options: { align: 'center' } },
-        { text: 'R$ 336,00', options: { bold: true, color: TEXT_DARK, align: 'right' } },
-        { text: '+4% Acima da Tolerância', options: { color: ROSE, bold: true, align: 'center' } }
+        { text: '10,00%', options: { bold: true, color: ROSE, fill: { color: 'FFFBEB' } } },
+        { text: '+ 2,00%', options: { color: ROSE, align: 'center', fill: { color: 'FFFBEB' } } },
+        { text: '20 décimos', options: { align: 'center', fill: { color: 'FFFBEB' } } },
+        { text: '- 10,0%', options: { bold: true, color: ROSE, align: 'center', fill: { color: 'FFFBEB' } } },
+        { text: '- R$ 30,00', options: { bold: true, color: ROSE, align: 'right', fill: { color: 'FFFBEB' } } },
+        { text: '- R$ 25,00', options: { bold: true, color: ROSE, align: 'right', fill: { color: 'FFFBEB' } } },
+        { text: 'R$ 270,00 (VR: R$ 506,00)', options: { bold: true, color: TEXT_DARK, align: 'right', fill: { color: 'FFFBEB' } } },
+        { text: 'Bateu Teto 10%', options: { bold: true, color: '92400E', align: 'center', fill: { color: 'FEF3C7' } } }
       ],
       [
-        { text: '≥ 14,00% (Teto)', options: { bold: true, color: ROSE, fill: { color: 'FEF2F2' } } },
-        { text: '+ 6,00%+', options: { color: ROSE, align: 'center', fill: { color: 'FEF2F2' } } },
-        { text: '60 décimos', options: { align: 'center', fill: { color: 'FEF2F2' } } },
-        { text: '- R$ 300,00 (-100%)', options: { bold: true, color: ROSE, align: 'right', fill: { color: 'FEF2F2' } } },
-        { text: 'R$ 0,00', options: { bold: true, color: TEXT_MUTED, align: 'right', fill: { color: 'FEF2F2' } } },
-        { text: '+ R$ 236,00', options: { color: EMERALD, bold: true, align: 'center', fill: { color: 'FEF2F2' } } },
-        { text: 'R$ 236,00', options: { bold: true, color: TEXT_DARK, align: 'right', fill: { color: 'FEE2E2' } } },
-        { text: 'Desconto Máx. (Garante Cesta)', options: { bold: true, color: '991B1B', align: 'center', fill: { color: 'FEF2F2' } } }
+        { text: '> 10,00% (12%, 15%...)', options: { bold: true, color: ROSE, fill: { color: 'FEF2F2' } } },
+        { text: 'Travado em 2,00%', options: { color: ROSE, align: 'center', fill: { color: 'FEF2F2' } } },
+        { text: '20 (Trava)', options: { align: 'center', fill: { color: 'FEF2F2' } } },
+        { text: '- 10,0%', options: { bold: true, color: ROSE, align: 'center', fill: { color: 'FEF2F2' } } },
+        { text: '- R$ 30,00', options: { bold: true, color: ROSE, align: 'right', fill: { color: 'FEF2F2' } } },
+        { text: '- R$ 25,00', options: { bold: true, color: ROSE, align: 'right', fill: { color: 'FEF2F2' } } },
+        { text: 'R$ 270,00 (VR: R$ 506,00)', options: { bold: true, color: TEXT_DARK, align: 'right', fill: { color: 'FEE2E2' } } },
+        { text: 'TETO MÁX. (PARA EM 10%)', options: { bold: true, color: '991B1B', align: 'center', fill: { color: 'FEE2E2' } } }
       ]
     ];
 
     slide.addTable(tableRows as any, {
       x: 0.65, y: 3.12, w: 12.03, h: 3.82,
-      fontSize: 10,
+      fontSize: 10.5,
       border: { pt: 0.8, color: BORDER_COLOR },
       fill: { color: CARD_BG }
     });
@@ -740,18 +797,18 @@ export const exportBonusRulesPptx = async () => {
   }
 
   // ==========================================
-  // SLIDE 7: PARADAS DE LIMPEZA E REGRA DE RANKING & BÔNUS
+  // SLIDE 11: PARADAS DE MÁQUINA & LIMPEZA (TETO 20%)
   // ==========================================
   {
     const slide = pptx.addSlide();
-    addSlideHeader(slide, 'Paradas na Extrusão', 'Paradas de Máquina & Limpeza Obrigatória', 'Regra dos 30 Minutos (Desconto se Ultrapassar) e Limpeza a Menos (-50% no Ranking e -20% no Bônus)');
+    addSlideHeader(slide, 'Critério 4 · Paradas de Máquina (Teto 20%)', 'Paradas de Máquina & Limpeza (Teto Máximo de 20%)', 'Até 30 min = Isento • Passou de 30 min = 0,5% por Minuto Excedente até 20% (Vigência: 01/11/2026+)');
 
     slide.addShape(pptx.ShapeType.roundRect, {
       x: 0.65, y: 1.82, w: 5.9, h: 2.75, rectRadius: 0.2,
       fill: { color: CARD_BG }, line: { color: BORDER_COLOR, width: 1.2 }
     });
     slide.addText('TODAS AS OUTRAS PARADAS ABATEM A META', { x: 0.95, y: 2.02, w: 5.3, h: 0.42, fontSize: 16, bold: true, color: AMBER });
-    slide.addText('Na Extrusão, todas as paradas de máquina (manutenção, queda de energia, aquecimento de água, raio, processo ou outros) descontam 100% do tempo produtivo para ajustar a meta justa.\n\nA ÚNICA parada que penaliza e desconta do bônus é a limpeza de matriz/máquina acima de 30 min.', {
+    slide.addText('Na Extrusão, todas as paradas de máquina (manutenção, queda de energia, aquecimento de água, raio, processo ou outros) descontam 100% do tempo produtivo para ajustar a meta justa.\n\nA única parada que gera desconto no critério Paradas de Máquina é a limpeza de matriz/máquina acima de 30 min.', {
       x: 0.95, y: 2.52, w: 5.3, h: 1.9, fontSize: 13.5, color: TEXT_MUTED
     });
 
@@ -759,9 +816,9 @@ export const exportBonusRulesPptx = async () => {
       x: 6.78, y: 1.82, w: 5.9, h: 2.75, rectRadius: 0.2,
       fill: { color: CARD_BG }, line: { color: BORDER_COLOR, width: 1.2 }
     });
-    slide.addText('LIMITE: 30 MINUTOS (DESCONTO NO BÔNUS SE PASSAR)', { x: 7.08, y: 2.02, w: 5.3, h: 0.42, fontSize: 15, bold: true, color: ROSE });
-    slide.addText('Até 30 minutos por limpeza individual abate normalmente da meta. Se qualquer parada de limpeza exceder 30 minutos, o tempo excedente não abate da meta e sofre DESCONTO DIRETO NO BÔNUS DE PRODUÇÃO (-20%)!', {
-      x: 7.08, y: 2.52, w: 5.3, h: 1.9, fontSize: 14, color: TEXT_MUTED
+    slide.addText('ESCALA PROPORCIONAL > 30 MIN (TETO DE 20%)', { x: 7.08, y: 2.02, w: 5.3, h: 0.42, fontSize: 15, bold: true, color: ROSE });
+    slide.addText('Até 30 min por limpeza abate normalmente da meta. Passou de 30 min? Desconta 0,5% por minuto excedente até bater o teto máximo de 20%:\n• 31m = -0,5% • 32m = -1,0% • 50m = -10% • ≥ 70m = -20% (TRAVA)\nChegou em 20%, para o desconto no critério!', {
+      x: 7.08, y: 2.52, w: 5.3, h: 1.9, fontSize: 13.5, bold: true, color: TEXT_DARK
     });
 
     // Ranking and Bonus penalty block
@@ -769,8 +826,8 @@ export const exportBonusRulesPptx = async () => {
       x: 0.65, y: 4.75, w: 12.03, h: 2.3, rectRadius: 0.2,
       fill: { color: 'FEF2F2' }, line: { color: 'FECACA', width: 1.2 }
     });
-    slide.addText('LIMPEZA OBRIGATÓRIA NÃO REALIZADA ➔ -50% NO RANKING E -20% NO BÔNUS', {
-      x: 0.95, y: 4.95, w: 11.4, h: 0.42, fontSize: 16, bold: true, color: ROSE
+    slide.addText('LIMPEZA OBRIGATÓRIA NÃO REALIZADA ➔ -50% NO RANKING E -20% (TETO) NO BÔNUS', {
+      x: 0.95, y: 4.95, w: 11.4, h: 0.42, fontSize: 15.5, bold: true, color: ROSE
     });
     slide.addText('Se for determinada uma quantidade de paradas para limpeza no turno (ex.: 2 paradas de limpeza obrigatórias) e o operador realizar menos (ex.: apenas 1 parada):\n• 📉 Desconto de 50% na produção líquida do dia no Ranking de Produtividade (anula a vantagem indevida de volume).\n• 💰 Desconto de 20% diretamente na Bonificação de Produção mensal do operador.\n• 📊 Relatórios contábeis e faturamento mantêm 100% dos quilos reais produzidos na fábrica.', {
       x: 0.95, y: 5.42, w: 11.4, h: 1.5, fontSize: 14, color: '991B1B'
@@ -810,32 +867,32 @@ export const exportBonusRulesPptx = async () => {
   }
 
   // ==========================================
-  // SLIDE 9: CRITÉRIOS DE FECHAMENTO MENSAL - QUALIDADE
+  // SLIDE 13: QUALIDADE (20%), ERRO OPERACIONAL (10%) & APONTAMENTO (10%)
   // ==========================================
   {
     const slide = pptx.addSlide();
-    addSlideHeader(slide, '2. Qualidade', 'Critérios de Qualidade & Apontamentos', 'Regras de Fechamento Mensal: Impacto de Devoluções, Reclamações e Registros');
+    addSlideHeader(slide, 'Critérios 6, 7 e 8 · Qualidade, Erro & Apontamento', 'Qualidade (20%), Erro Operacional (10%) & Apontamento (10%)', 'Regras da Matriz 100% (Vigência: 01/11/2026+): Não Conformidades, Devoluções e Registros Diários');
 
     const qualityItems = [
       {
         t: 'Erro Operacional (Devolução)',
-        p: 'Perde até 20% da meta',
-        d: 'Lote devolvido pelo cliente decorrente de erro do operador (espessura fora do padrão, bobinamento torto ou contaminação).'
+        p: 'Teto 10%: perde até 10%',
+        d: 'Devoluções externas, desperdício ou falhas na operação (ex.: espessura ou bobinamento fora do padrão).'
       },
       {
-        t: '1 Reclamação Interna',
-        p: 'Perde até 20% da meta',
-        d: 'Não conformidade técnica registrada pelo controle de qualidade interno, expedição ou retrabalho gerado para o setor posterior.'
+        t: 'Qualidade: Reclamação Interna',
+        p: 'Teto 20%: perde até 20%',
+        d: 'Não conformidade técnica detectada pela expedição, controle de qualidade ou retrabalho gerado.'
       },
       {
-        t: 'Matéria-Prima Molhada',
-        p: 'Perde 20% da meta',
-        d: 'Abastecimento com matéria-prima molhada decorrente de falta de atenção do auxiliar durante a operação.'
+        t: 'Qualidade: MP Molhada',
+        p: 'Teto 20%: perde 20%',
+        d: 'Abastecimento com matéria-prima molhada decorrente de falta de atenção no processo produtivo.'
       },
       {
         t: 'Mau Preenchimento',
-        p: 'Perde 10% da meta',
-        d: 'Omissão de paradas, dados incompletos de produção, rasuras ou falta de lançamento correto no sistema no final do turno.'
+        p: 'Teto 10%: perde 10%',
+        d: 'Erros, omissões de paradas, rasuras ou falhas no apontamento diário de produção.'
       }
     ];
 
@@ -844,110 +901,92 @@ export const exportBonusRulesPptx = async () => {
         x: 0.65 + i * 3.05, y: 1.82, w: 2.9, h: 4.15, rectRadius: 0.2,
         fill: { color: CARD_BG }, line: { color: BORDER_COLOR, width: 1.2 }
       });
-      slide.addText(q.t, { x: 0.8 + i * 3.05, y: 2.02, w: 2.6, h: 0.6, fontSize: 16, bold: true, color: TEXT_DARK });
+      slide.addText(q.t, { x: 0.8 + i * 3.05, y: 2.02, w: 2.6, h: 0.6, fontSize: 15, bold: true, color: TEXT_DARK });
       slide.addShape(pptx.ShapeType.roundRect, {
         x: 0.8 + i * 3.05, y: 2.72, w: 2.6, h: 0.55, rectRadius: 0.1,
         fill: { color: 'EEF2FF' }, line: { color: 'C7D2FE', width: 1 }
       });
-      slide.addText(q.p, { x: 0.8 + i * 3.05, y: 2.78, w: 2.6, h: 0.45, fontSize: 14, bold: true, color: '3730A3', align: 'center' });
-      slide.addText(q.d, { x: 0.8 + i * 3.05, y: 3.42, w: 2.6, h: 2.4, fontSize: 14, color: TEXT_MUTED });
+      slide.addText(q.p, { x: 0.8 + i * 3.05, y: 2.78, w: 2.6, h: 0.45, fontSize: 13.5, bold: true, color: '3730A3', align: 'center' });
+      slide.addText(q.d, { x: 0.8 + i * 3.05, y: 3.42, w: 2.6, h: 2.4, fontSize: 13.5, color: TEXT_MUTED });
     });
 
     slide.addShape(pptx.ShapeType.roundRect, {
       x: 0.65, y: 6.15, w: 12.03, h: 0.9, rectRadius: 0.15,
       fill: { color: 'F1F5F9' }, line: { color: BORDER_COLOR, width: 1.2 }
     });
-    slide.addText('Conferência diária: Todos os apontamentos de produção devem ser validados pelo líder de turno diariamente antes do fechamento.', {
-      x: 0.95, y: 6.25, w: 11.4, h: 0.65, fontSize: 14, bold: true, color: TEXT_MUTED, align: 'center'
+    slide.addText('Conferência diária: Todos os apontamentos são validados diariamente pelo líder de turno, respeitando o teto de cada critério.', {
+      x: 0.95, y: 6.25, w: 11.4, h: 0.65, fontSize: 13.5, bold: true, color: TEXT_MUTED, align: 'center'
     });
   }
 
   // ==========================================
-  // SLIDE 10: CRITÉRIOS DE FECHAMENTO MENSAL - ASSIDUIDADE & PONTUALIDADE
+  // SLIDE 14: CRITÉRIO RH (10%) & ELIMINATÓRIOS (-100%)
   // ==========================================
   {
     const slide = pptx.addSlide();
-    addSlideHeader(slide, '3. Assiduidade & Horários', 'Assiduidade, Faltas, Advertências e Horários', 'Regras de Fechamento Mensal: Presença e Cumprimento Rígido da Jornada');
+    addSlideHeader(slide, 'Critério 1 (RH 10%) & Regra Eliminatória', 'RH (Teto 10%) & Infrações Eliminatórias (-100%)', 'Faltas, Atestados, Atrasos Não Justificados e Medidas Disciplinares Zeram 100% (Vigência: 01/11/2026+)');
 
-    // 3 Zero Tolerance Pills
+    // 4 Zero Tolerance Pills
     const zeroPills = [
-      { t: '1 Atestado Médico', r: 'PERDE A META', d: '100% de desconto no bônus do mês.' },
-      { t: '1 Falta Injustificada', r: 'PERDE A META', d: '100% de desconto no bônus do mês.' },
-      { t: '1 Advertência por Escrito', r: 'PERDE A META', d: '100% de desconto no bônus do mês.' }
+      { t: 'Atestado Médico', r: 'PERDE 100%', d: 'Desqualificação total do bônus no mês.' },
+      { t: 'Falta (Just./Injust.)', r: 'PERDE 100%', d: 'Qualquer falta no mês zera 100%.' },
+      { t: 'Atraso Não Justif.', r: 'PERDE 100%', d: 'Conforme regra oficial, zera 100%.' },
+      { t: 'Medida Disciplinar', r: 'PERDE 100%', d: 'Advertência ou falta grave zera 100%.' }
     ];
     zeroPills.forEach((p, i) => {
       slide.addShape(pptx.ShapeType.roundRect, {
-        x: 0.65 + i * 4.1, y: 1.82, w: 3.85, h: 2.45, rectRadius: 0.2,
+        x: 0.65 + i * 3.05, y: 1.82, w: 2.9, h: 2.1, rectRadius: 0.18,
         fill: { color: 'FEF2F2' }, line: { color: 'FECACA', width: 1.2 }
       });
-      slide.addText(p.t, { x: 0.85 + i * 4.1, y: 2.02, w: 3.45, h: 0.42, fontSize: 16, bold: true, color: '991B1B' });
-      slide.addText(p.r, { x: 0.85 + i * 4.1, y: 2.48, w: 3.45, h: 0.7, fontSize: 22, bold: true, color: ROSE });
-      slide.addText(p.d, { x: 0.85 + i * 4.1, y: 3.28, w: 3.45, h: 0.85, fontSize: 14, color: '7F1D1D' });
+      slide.addText(p.t, { x: 0.8 + i * 3.05, y: 1.98, w: 2.6, h: 0.4, fontSize: 14.5, bold: true, color: '991B1B' });
+      slide.addText(p.r, { x: 0.8 + i * 3.05, y: 2.42, w: 2.6, h: 0.55, fontSize: 19, bold: true, color: ROSE });
+      slide.addText(p.d, { x: 0.8 + i * 3.05, y: 3.05, w: 2.6, h: 0.72, fontSize: 12.5, color: '7F1D1D' });
     });
 
-    // Delays and Overtime
+    // Bottom RH 10% Cap Cards
     slide.addShape(pptx.ShapeType.roundRect, {
-      x: 0.65, y: 4.1, w: 5.9, h: 1.55, rectRadius: 0.15,
+      x: 0.65, y: 4.15, w: 5.9, h: 2.85, rectRadius: 0.18,
       fill: { color: CARD_BG }, line: { color: BORDER_COLOR, width: 1.2 }
     });
-    slide.addText('ATRASOS INJUSTIFICADOS', { x: 0.95, y: 4.22, w: 5.3, h: 0.32, fontSize: 15, bold: true, color: AMBER });
-    slide.addText('A cada 10 minutos de atraso ➔ Perde 1% da meta\nExemplo: 30 minutos acumulados no mês = 3% de perda no bônus.', {
-      x: 0.95, y: 4.6, w: 5.3, h: 0.95, fontSize: 13, color: TEXT_MUTED
+    slide.addText('RH: ATRASO JUSTIFICADO & HE NÃO AUTORIZADA (TETO 10%)', { x: 0.95, y: 4.35, w: 5.3, h: 0.45, fontSize: 14, bold: true, color: AMBER });
+    slide.addText('• 1% a cada 10 min (HE não autorizada / atraso) ou -5% (atraso justificado) — máximo de 10%.\n• Ocorrências administrativas de RH somam até o limite máximo de 10% do bônus no critério RH.', {
+      x: 0.95, y: 4.9, w: 5.3, h: 1.8, fontSize: 13.5, color: TEXT_MUTED
     });
 
     slide.addShape(pptx.ShapeType.roundRect, {
-      x: 6.78, y: 4.1, w: 5.9, h: 1.55, rectRadius: 0.15,
-      fill: { color: CARD_BG }, line: { color: BORDER_COLOR, width: 1.2 }
-    });
-    slide.addText('HORAS EXTRAS NÃO AUTORIZADAS', { x: 7.08, y: 4.22, w: 5.3, h: 0.32, fontSize: 15, bold: true, color: AMBER });
-    slide.addText('A cada 10 minutos de HE não autorizada ➔ Perde 1% da meta\nPermanecer no posto além da jornada sem autorização formal acarreta desconto.', {
-      x: 7.08, y: 4.6, w: 5.3, h: 0.95, fontSize: 13, color: TEXT_MUTED
-    });
-
-    // Saídas Fora do Horário (Avisando vs Sem Avisar)
-    slide.addShape(pptx.ShapeType.roundRect, {
-      x: 0.65, y: 5.8, w: 5.9, h: 1.3, rectRadius: 0.15,
+      x: 6.78, y: 4.15, w: 5.9, h: 2.85, rectRadius: 0.18,
       fill: { color: 'FEF3C7' }, line: { color: 'FDE68A', width: 1.2 }
     });
-    slide.addText('SAÍDA FORA DO HORÁRIO COMUNICADA (COM AVISO)', { x: 0.95, y: 5.92, w: 5.3, h: 0.32, fontSize: 14, bold: true, color: '92400E' });
-    slide.addText('➔ Desconto de 10% a 15% na bonificação do mês.\nSaída antecipada devidamente informada e validada pela liderança imediata.', {
-      x: 0.95, y: 6.28, w: 5.3, h: 0.72, fontSize: 13, color: '78350F'
-    });
-
-    slide.addShape(pptx.ShapeType.roundRect, {
-      x: 6.78, y: 5.8, w: 5.9, h: 1.3, rectRadius: 0.15,
-      fill: { color: 'FEF2F2' }, line: { color: 'FECACA', width: 1.2 }
-    });
-    slide.addText('SAÍDA FORA DO HORÁRIO SEM AVISAR (ABANDONO)', { x: 7.08, y: 5.92, w: 5.3, h: 0.32, fontSize: 14, bold: true, color: ROSE });
-    slide.addText('➔ Desconto severo de 35% a 50% na bonificação do mês.\nDeixar o posto de trabalho sem avisar a liderança do turno.', {
-      x: 7.08, y: 6.28, w: 5.3, h: 0.72, fontSize: 13, color: '991B1B'
+    slide.addText('RH: SAÍDA FORA DO HORÁRIO (TETO 10%)', { x: 7.08, y: 4.35, w: 5.3, h: 0.45, fontSize: 14, bold: true, color: '92400E' });
+    slide.addText('➔ Desconto de até 10% no critério RH (limitado ao teto de 10%).\n• Saídas antecipadas ou irregularidades de ponto/documentação de RH travam no teto de 10% do critério (abandono grave com medida disciplinar zera 100%).', {
+      x: 7.08, y: 4.9, w: 5.3, h: 1.8, fontSize: 13.5, color: '78350F'
     });
   }
 
   // ==========================================
-  // SLIDE 11: CRITÉRIOS DE FECHAMENTO MENSAL - COMPORTAMENTO & SEGURANÇA
+  // SLIDE 15: SEGURANÇA (10%) & ERRO OPERACIONAL CELULAR (10%)
   // ==========================================
   {
     const slide = pptx.addSlide();
-    addSlideHeader(slide, '4. Comportamento & Segurança', 'Comportamento no Trabalho & Normas de Segurança', 'Uso de Celular, Tabagismo em Área Proibida e Cumprimento Obrigatório de EPIs');
+    addSlideHeader(slide, 'Critérios 5 e 7 · Segurança & Conduta (10%)', 'Segurança (Teto 10%) & Normas Operacionais', 'Uso de EPIs, Tabagismo e Uso de Celular — Teto 10% na 1ª Ocorrência e 100% Grave (Vigência: 01/11/2026+)');
 
     const safetyItems = [
       {
-        t: 'Uso de Celular no Trabalho',
-        first: '1ª Ocorrência: Perde 20% da meta',
-        rec: 'Reincidente: Perde 100% da meta',
+        t: 'Uso de Celular (Erro Op.)',
+        first: '1ª Ocorrência: Perde 10% (Teto)',
+        rec: 'Reincidente / Grave: Perde 100%',
         d: 'Proibido uso de celular ou fones em operação (risco severo de acidentes e distração).'
       },
       {
-        t: 'Fumar no Período de Trabalho',
-        first: '1ª Ocorrência: Perde 20% da meta',
-        rec: 'Reincidente: Perde 100% da meta',
+        t: 'Fumar em Área Proibida (Seg.)',
+        first: '1ª Ocorrência: Perde 10% (Teto)',
+        rec: 'Falta Grave / Reinc.: Perde 100%',
         d: 'Tabagismo fora das áreas expressamente designadas. Infração grave contra segurança de incêndio.'
       },
       {
-        t: 'Não Uso de EPIs Obrigatórios',
-        first: '1ª Ocorrência: Perde 20% da meta',
-        rec: 'Reincidente: Perde 100% da meta',
+        t: 'Não Uso de EPIs (Segurança)',
+        first: '1ª Ocorrência: Perde 10% (Teto)',
+        rec: 'Falta Grave / Reinc.: Perde 100%',
         d: 'Uso mandatório de protetor auricular, calçado com biqueira, luvas e óculos no ambiente fabril.'
       }
     ];
@@ -957,21 +996,21 @@ export const exportBonusRulesPptx = async () => {
         x: 0.65 + i * 4.1, y: 1.82, w: 3.85, h: 5.24, rectRadius: 0.2,
         fill: { color: CARD_BG }, line: { color: BORDER_COLOR, width: 1.2 }
       });
-      slide.addText(s.t, { x: 0.85 + i * 4.1, y: 2.05, w: 3.45, h: 0.5, fontSize: 16, bold: true, color: TEXT_DARK });
+      slide.addText(s.t, { x: 0.85 + i * 4.1, y: 2.05, w: 3.45, h: 0.55, fontSize: 15.5, bold: true, color: TEXT_DARK });
 
       slide.addShape(pptx.ShapeType.roundRect, {
         x: 0.85 + i * 4.1, y: 2.75, w: 3.45, h: 0.65, rectRadius: 0.1,
         fill: { color: 'FEF3C7' }, line: { color: 'FDE68A', width: 1 }
       });
-      slide.addText(s.first, { x: 0.85 + i * 4.1, y: 2.82, w: 3.45, h: 0.5, fontSize: 14, bold: true, color: '92400E', align: 'center' });
+      slide.addText(s.first, { x: 0.85 + i * 4.1, y: 2.82, w: 3.45, h: 0.5, fontSize: 13.5, bold: true, color: '92400E', align: 'center' });
 
       slide.addShape(pptx.ShapeType.roundRect, {
         x: 0.85 + i * 4.1, y: 3.55, w: 3.45, h: 0.65, rectRadius: 0.1,
         fill: { color: 'FEF2F2' }, line: { color: 'FECACA', width: 1 }
       });
-      slide.addText(s.rec, { x: 0.85 + i * 4.1, y: 3.62, w: 3.45, h: 0.5, fontSize: 14, bold: true, color: ROSE, align: 'center' });
+      slide.addText(s.rec, { x: 0.85 + i * 4.1, y: 3.62, w: 3.45, h: 0.5, fontSize: 13.5, bold: true, color: ROSE, align: 'center' });
 
-      slide.addText(s.d, { x: 0.85 + i * 4.1, y: 4.45, w: 3.45, h: 2.4, fontSize: 14, color: TEXT_MUTED });
+      slide.addText(s.d, { x: 0.85 + i * 4.1, y: 4.45, w: 3.45, h: 2.4, fontSize: 13.5, color: TEXT_MUTED });
     });
   }
 
@@ -1015,7 +1054,7 @@ export const exportBonusRulesPptx = async () => {
 
     const keys = [
       { n: '1', t: 'Meta & Ritmo', d: 'Atingir 100% da meta proporcional ajustada (kg/h ou m²) para evitar descontos por déficit.' },
-      { n: '2', t: 'Refugo Baixo', d: 'Operar com atenção para manter perdas abaixo do teto de tolerância fixado em 8% (Eco A ≤ 8%).' },
+      { n: '2', t: 'Refugo Eco A & B', d: 'Manter Eco A e Eco B até 8%; acima de 8% até 10% proporcional, travando no teto de 10% cada.' },
       { n: '3', t: 'Limpeza Ágil', d: 'Cumprir paradas obrigatórias sem nunca passar de 30 min por evento.' },
       { n: '4', t: 'Pontualidade', d: 'Cumprir a jornada integral, zelar por EPIs e comunicar a liderança.' },
       { n: '5', t: 'Honestidade', d: 'Apontar 100% da verdade no sistema. A confiança operacional é inegociável.' }

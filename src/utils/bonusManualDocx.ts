@@ -838,7 +838,7 @@ export const downloadBonusTechnicalManualDocx = async (
                   spacing: { before: 0, after: 0 },
                   children: [
                     new TextRun({
-                      text: 'DOCUMENTO NORMATIVO OFICIAL',
+                      text: 'DOCUMENTO NORMATIVO · VIGÊNCIA: A PARTIR DE 01/11/2026',
                       font: FONT_MAIN,
                       size: 15.5,
                       bold: true,
@@ -990,9 +990,9 @@ export const downloadBonusTechnicalManualDocx = async (
   const bodyChildren: (Paragraph | Table)[] = [
     // CAPÍTULO 01
     ...makeChapterBanner(
-      'Capítulo 01 · Princípios e Valores Base',
+      'Capítulo 01 · Princípios, Valores Base e Matriz 100%',
       'Como funciona a Gestão do Bônus de Produção',
-      'O Bônus de Produção premia mensalmente os colaboradores ativos vinculados aos setores fabris conforme assiduidade, cumprimento das metas proporcionais da máquina e controle de perdas (refugo). Todos os descontos são transparentes, calculados automaticamente com base nos apontamentos reais e limitados a 100% (o saldo nunca fica negativo).'
+      'O Bônus de Produção premia mensalmente os colaboradores ativos vinculados aos setores fabris segundo uma matriz oficial de 8 critérios que somam exatamente 100% (vigência oficial: a partir de 01/11/2026 — Ciclo Novembro/2026 em diante), combinada com a meta proporcional de entrega. Todos os descontos respeitam o teto máximo de cada critério e o limite global de 100%, mantendo ciclos anteriores a novembro no modelo histórico anterior.'
     ),
     makeSubHeading('Valores Base Mensais por Cargo (100% da Meta)'),
     makeStyledTable(
@@ -1005,35 +1005,106 @@ export const downloadBonusTechnicalManualDocx = async (
         [
           { text: 'Operadores', bold: true, color: COL_PETROL },
           { text: formatBRL(opBase), align: AlignmentType.RIGHT, bold: true, mono: true, color: COL_PETROL },
-          { text: 'Apontamentos diretos no nome + meta proporcional + perdas + ocorrências' },
+          { text: 'Apontamentos diretos no nome + meta proporcional + 8 critérios com teto' },
         ],
         [
           { text: 'Auxiliares', bold: true, color: COL_PETROL },
           { text: formatBRL(auxBase), align: AlignmentType.RIGHT, bold: true, mono: true, color: COL_PETROL },
-          { text: 'Vínculo automático pela Máquina e Turno do Quadro Geral de Pessoal + ocorrências' },
+          { text: 'Vínculo automático pela Máquina e Turno do Quadro Geral de Pessoal + 8 critérios' },
         ],
       ],
       [24, 20, 56]
     ),
     spacer(110),
-    makeCalloutBox(
-      'Os 3 Pilares e Fórmula de Fechamento do Bônus',
+    makeSubHeading('Matriz Oficial dos 8 Critérios de Avaliação (Peso Total = 100%)'),
+    makeStyledTable(
+      [
+        { text: 'Critério de Avaliação' },
+        { text: 'Regra de Apuração e Travamento no Teto' },
+        { text: 'Peso Máx.', align: AlignmentType.CENTER },
+      ],
       [
         [
-          { text: '1. Meta Proporcional (Volume): ', bold: true, color: COL_PETROL },
-          'Compara a produção realizada do mês contra a meta ajustada pelas paradas. Se atingir 100% ou mais, não há desconto de meta.',
+          { text: '1. RH', bold: true, color: COL_PETROL },
+          { text: 'Atendimento aos processos administrativos, saídas e atrasos justificados.' },
+          { text: '10%', align: AlignmentType.CENTER, bold: true, mono: true, color: COL_PETROL },
         ],
         [
-          { text: '2. Índice de Perdas (Refugo): ', bold: true, color: COL_PETROL },
-          `Limite de isenção de ${wasteLimitStr}% na perda média do ciclo. Acima disso, desconta-se R$ 5,00 por cada 0,10% excedente.`,
+          { text: '2. Refugo Eco A', bold: true, color: COL_PETROL },
+          { text: `Isento até ${wasteLimitStr}%. Entre ${wasteLimitStr}% e 10,0%: 0,5% por décimo; em ≥ 10% trava no teto.` },
+          { text: '10%', align: AlignmentType.CENTER, bold: true, mono: true, color: COL_PETROL },
         ],
         [
-          { text: '3. Ocorrências e Disciplina: ', bold: true, color: COL_PETROL },
-          'Faltas, atestados, saídas antecipadas, atrasos e limpezas acima de 30 min (Cast) aplicam descontos percentuais específicos.',
+          { text: '3. Refugo Eco B', bold: true, color: COL_PETROL },
+          { text: `Eco BP + Borra (Eco BM isento). Isento até ${wasteLimitStr}%; 8% a 10% proporcional; em ≥ 10% trava.` },
+          { text: '10%', align: AlignmentType.CENTER, bold: true, mono: true, color: COL_PETROL },
+        ],
+        [
+          { text: '4. Paradas de Máquina', bold: true, color: COL_PETROL },
+          { text: 'Limpeza até 30 min = isenta; acima de 30 min desconta 0,5% por min excedente até o teto.' },
+          { text: '20%', align: AlignmentType.CENTER, bold: true, mono: true, color: COL_AMBER },
+        ],
+        [
+          { text: '5. Segurança', bold: true, color: COL_PETROL },
+          { text: 'Infrações de segurança, fumar em área proibida e não uso de EPIs (1ª até o teto; grave = 100%).' },
+          { text: '10%', align: AlignmentType.CENTER, bold: true, mono: true, color: COL_PETROL },
+        ],
+        [
+          { text: '6. Qualidade', bold: true, color: COL_PETROL },
+          { text: 'Não conformidades técnicas, reclamações internas, matéria-prima molhada e retrabalho.' },
+          { text: '20%', align: AlignmentType.CENTER, bold: true, mono: true, color: COL_AMBER },
+        ],
+        [
+          { text: '7. Erro Operacional', bold: true, color: COL_PETROL },
+          { text: 'Devoluções externas, desperdício, uso de celular (1ª vez) ou falhas na operação.' },
+          { text: '10%', align: AlignmentType.CENTER, bold: true, mono: true, color: COL_PETROL },
+        ],
+        [
+          { text: '8. Mau Preenchimento', bold: true, color: COL_PETROL },
+          { text: 'Erros, omissões ou rasuras no apontamento diário de produção.' },
+          { text: '10%', align: AlignmentType.CENTER, bold: true, mono: true, color: COL_PETROL },
+        ],
+        [
+          { text: 'TOTAL DA MATRIZ DE DESCONTOS', bold: true, color: COL_PETROL },
+          { text: 'Soma máxima dos 8 critérios avaliados (cada critério trava ao atingir seu teto)', bold: true, color: COL_PETROL },
+          { text: '100%', align: AlignmentType.CENTER, bold: true, mono: true, color: COL_PETROL },
+        ],
+      ],
+      [25, 61, 14]
+    ),
+    spacer(110),
+    makeCalloutBox(
+      'ATENÇÃO — REGRA ELIMINATÓRIA (-100% DO BÔNUS)',
+      [
+        [
+          {
+            text: 'Faltas, atestados, atrasos não justificados, bem como faltas graves de segurança ou medidas disciplinares perdem 100% do bônus no ciclo (a Cesta Básica de R$ 236,00 permanece preservada).',
+            bold: true,
+            color: COL_ROSE,
+          },
+        ],
+      ],
+      COL_ROSE
+    ),
+    spacer(90),
+    makeCalloutBox(
+      'Fórmula de Fechamento do Bônus no Sistema',
+      [
+        [
+          { text: '• Vigência Oficial (01/11/2026+): ', bold: true, color: COL_PETROL },
+          'A matriz de 8 critérios (100%) e as regras atualizadas aplicam-se a partir de 01/11/2026 (Ciclo Novembro/2026 em diante). Ciclos anteriores a novembro preservam o cálculo histórico.',
+        ],
+        [
+          { text: '• Teto por Critério: ', bold: true, color: COL_PETROL },
+          'Quando um critério atinge seu peso máximo (ex.: Eco A bateu 10%, Eco B bateu 10% ou Paradas bateu 20%), novos descontos daquele critério travam no teto.',
+        ],
+        [
+          { text: '• Meta Proporcional: ', bold: true, color: COL_PETROL },
+          'Compara a produção realizada do mês contra a meta ajustada pelas paradas.',
         ],
         [
           { text: 'Fórmula de Fechamento: ', bold: true, color: COL_PETROL },
-          { text: 'Desconto Total (%) = mín(100%, % Meta Não Batida + % Perdas Excedentes + % Ocorrências)', mono: true },
+          { text: 'Desconto Total (%) = mín(100%, Soma dos 8 Critérios com Teto + % Meta Não Batida) [ou 100% se Eliminatório]', mono: true },
         ],
         [
           { text: 'Valor Final a Receber = Valor Base − (Valor Base × Desconto Total %)', bold: true, mono: true, color: COL_PETROL },
@@ -1070,10 +1141,10 @@ export const downloadBonusTechnicalManualDocx = async (
     ),
     makeBodyPara(
       [
-        { text: '• Regra especial da Limpeza (30 min): ', bold: true },
-        'Cada parada individual de limpeza (matriz, verificação dos rolos, troca das facas e limpeza do setor) abate até 30 minutos da jornada. Se uma única limpeza passar de 30 min, o tempo excedente não abate da meta e gera ocorrência automática de ',
-        { text: '-20% no bônus', bold: true, color: COL_ROSE },
-        '.',
+        { text: '• Regra especial da Limpeza (30 min · Critério Paradas até 20%): ', bold: true },
+        'Cada parada individual de limpeza abate até 30 minutos da jornada. Se passar de 30 min, o tempo excedente não abate da meta e desconta ',
+        { text: '0,5% por minuto excedente até travar no teto máximo de 20%', bold: true, color: COL_ROSE },
+        ' (31m = -0,5%, 50m = -10%, ≥ 70m = -20%).',
       ],
       { leftIndent: 220, after: 100 }
     ),
@@ -1332,64 +1403,66 @@ export const downloadBonusTechnicalManualDocx = async (
 
     // CAPÍTULO 05
     ...makeChapterBanner(
-      'Capítulo 05 · Controle de Refugo e Regra dos Décimos',
-      'O que conta como Perda e como funciona o Desconto Linear',
-      'O índice de perdas mede quanto de material foi descartado em relação ao volume total processado no mês. A empresa separa rigorosamente o que é perda de processo/operação daquilo que é perda de manutenção ou tolerância normal.'
+      'Capítulo 05 · Controle de Refugo (Eco A 10% e Eco B 10%)',
+      'Isenção até 8%, Desconto de 8% a 10% e Trava no Teto',
+      'Vigência oficial: a partir de 01/11/2026 (Ciclo Novembro/2026 em diante). Os refugos são avaliados em dois critérios independentes da matriz de 100%: Refugo Eco A (peso máximo 10%) e Refugo Eco B (peso máximo 10%, somando Eco BP marcado e Borra Total). O Eco BM de manutenção segue 100% isento.'
     ),
-    makeSubHeading('Classificação das Perdas na Extrusão'),
+    makeSubHeading('Classificação dos Critérios de Refugo na Extrusão'),
     makeStyledTable(
       [
-        { text: 'Tipo de Material / Refugo' },
-        { text: 'Entra na conta do Operador?' },
+        { text: 'Critério / Refugo' },
+        { text: 'Peso Máximo', align: AlignmentType.CENTER },
         { text: 'Regra Aplicada' },
       ],
       [
         [
-          { text: 'Eco A (Apara / Reprocesso)', bold: true },
-          { text: 'Parcialmente (acima de 8%)', bold: true, color: COL_AMBER },
-          { text: 'Até 8,0% da produção do turno é 100% isento. Só entra o peso que ultrapassar 8,0%.' },
+          { text: 'Critério 2: Eco A (Apara / Reprocesso)', bold: true },
+          { text: 'Teto 10%', align: AlignmentType.CENTER, bold: true, color: COL_AMBER },
+          { text: `Isento até ${wasteLimitStr}%. De ${wasteLimitStr}% a 10,0% desconta proporcionalmente (0,5%/décimo); bateu ≥ 10,0% trava em 10%.` },
+        ],
+        [
+          { text: 'Critério 3: Eco B (Eco BP + Borra Total)', bold: true },
+          { text: 'Teto 10%', align: AlignmentType.CENTER, bold: true, color: COL_ROSE },
+          { text: `Eco BP marcado + Borra Total. Mesma regra: isento até ${wasteLimitStr}%; proporcional até 10,0%; bateu ≥ 10,0% trava em 10%.` },
         ],
         [
           { text: 'Eco BM (Manutenção)', bold: true },
-          { text: 'NÃO (100% Isento)', bold: true, color: COL_PETROL },
-          { text: 'Perda de manutenção nunca desconta do bônus nem entra no índice do operador.' },
-        ],
-        [
-          { text: 'Eco BP (Produção)', bold: true },
-          { text: 'Sim (quando marcado)', bold: true, color: COL_ROSE },
-          { text: 'Contabilizado apenas quando marcado para desconto de bônus no apontamento.' },
-        ],
-        [
-          { text: 'Borra Total', bold: true },
-          { text: 'Sim (100%)', bold: true, color: COL_ROSE },
-          { text: 'Todo o peso lançado em Borra Total entra na soma de perda do turno.' },
+          { text: '100% Isento', align: AlignmentType.CENTER, bold: true, color: COL_PETROL },
+          { text: 'Perda mecânica ou elétrica nunca desconta do bônus nem entra no índice do Eco B.' },
         ],
       ],
-      [26, 25, 49]
+      [30, 16, 54]
     ),
     spacer(110),
     makeCalloutBox(
-      `Regra Linear por Décimo Excedente (Limite Oficial: ${wasteLimitStr}%) — Exemplo 8,60%`,
+      `Regra Proporcional de ${wasteLimitStr}% a 10,0% e Trava no Teto de 10%`,
       [
         [
-          { text: '• Índice de Perda Média (%) = ', bold: true },
-          { text: 'Perdas Avaliadas ÷ (Produção Líquida + Perdas Avaliadas) × 100', mono: true },
+          { text: '• Índice no Critério (%) = ', bold: true },
+          { text: 'Perdas do Critério ÷ (Produção Líquida + Perdas do Critério) × 100', mono: true },
         ],
         [
           { text: `• Se Índice ≤ ${wasteLimitStr}%: `, bold: true, color: COL_PETROL },
           'Desconto é 0% (R$ 0,00) — totalmente isento dentro da meta.',
         ],
         [
-          { text: `• Se Índice > ${wasteLimitStr}%: `, bold: true, color: COL_ROSE },
-          `Para cada 0,10% (1 décimo) que ultrapassar ${wasteLimitStr}%, desconta-se R$ 5,00 (referência de bônus de ${formatBRL(opBase)}).`,
+          { text: `• Se Índice entre ${wasteLimitStr}% e 10,0%: `, bold: true, color: COL_AMBER },
+          `Cada 0,10% (1 décimo) acima de ${wasteLimitStr}% desconta 0,50% do bônus (R$ 1,50/décimo em ${formatBRL(opBase)} ou R$ 1,25/décimo em ${formatBRL(auxBase)}).`,
         ],
-        [{ text: 'Exemplo Passo a Passo — Índice de Perda de 8,60% no mês:', bold: true, color: COL_PETROL }],
-        [{ text: '1) Produção Líquida: 150.000 kg | Perdas Avaliadas (Borra + EcoBP + Exc. EcoA): 14.115 kg', mono: true }],
-        [{ text: '2) Índice de Perda = 14.115 ÷ (150.000 + 14.115) = 8,60%', mono: true }],
-        [{ text: `3) Excesso sobre ${wasteLimitStr}% = 8,60% − ${wasteLimitStr}% = 0,60% (6 décimos excedentes)`, mono: true }],
+        [
+          { text: '• Se Índice ≥ 10,0%: ', bold: true, color: COL_ROSE },
+          `Bateu 10,0% no critério, TRAVA no teto máximo de 10% (- R$ 30,00 em ${formatBRL(opBase)} / - R$ 25,00 em ${formatBRL(auxBase)}).`,
+        ],
+        [{ text: 'Exemplos Passo a Passo — Eco A e Eco B:', bold: true, color: COL_PETROL }],
         [
           {
-            text: `4) Desconto Linear = 6 × R$ 5,00 = - R$ 30,00 (10,0% sobre ${formatBRL(opBase)})`,
+            text: `• Faixa 8,60%: Excesso = 8,60% − ${wasteLimitStr}% = 0,60% (6 décimos) → 6 × 0,50% = -3,0% (- R$ 9,00 em ${formatBRL(opBase)})`,
+            mono: true,
+          },
+        ],
+        [
+          {
+            text: `• Acima do Teto (12,00%): Embora ultrapasse 10,0%, o desconto para no teto de -10,0% (- R$ 30,00 em ${formatBRL(opBase)})`,
             bold: true,
             mono: true,
             color: COL_ROSE,
@@ -1402,96 +1475,101 @@ export const downloadBonusTechnicalManualDocx = async (
 
     // CAPÍTULO 06
     ...makeChapterBanner(
-      'Capítulo 06 · Ocorrências e Exemplo Ponta a Ponta',
-      'Tabela de Ocorrências e Simulação Completa de Fechamento',
-      'Além do resultado produtivo e das perdas, registros disciplinares, atestados e paradas de limpeza excessiva (Cast > 30 min) impactam o fechamento individual do colaborador no ciclo.'
+      'Capítulo 06 · Critérios, Ocorrências e Exemplo Ponta a Ponta',
+      'Tabela Oficial de Abatimentos e Simulação Completa',
+      'Vigência oficial: a partir de 01/11/2026 (Ciclo Novembro/2026 em diante). Cada ocorrência é classificada dentro do seu critério da matriz de 100% (respeitando o teto de cada categoria), enquanto infrações eliminatórias zeram 100% do bônus no ciclo.'
     ),
-    makeSubHeading('Abatimentos por Tipo de Ocorrência'),
+    makeSubHeading('Abatimentos por Critério e Tipo de Ocorrência'),
     makeStyledTable(
       [
         { text: 'Tipo de Ocorrência' },
         { text: 'Desconto Padrão', align: AlignmentType.RIGHT },
-        { text: 'Observação / Origem' },
+        { text: 'Critério na Matriz / Regra' },
       ],
       [
         [
-          { text: 'Atestado Médico / Falta Injustificada / Falta Justificada', bold: true },
+          { text: 'Atestado / Falta / Atraso Não Justificado', bold: true },
           { text: '-100%', align: AlignmentType.RIGHT, bold: true, mono: true, color: COL_ROSE },
-          { text: 'Zera integralmente o bônus do mês de referência' },
+          { text: 'Eliminatório (Regra Geral): zera integralmente o bônus do mês' },
         ],
         [
-          { text: 'Informação Falsa / Fraude de Apontamento', bold: true },
+          { text: 'Medida Disciplinar / Adv. / Falta Grave / Fraude', bold: true },
           { text: '-100%', align: AlignmentType.RIGHT, bold: true, mono: true, color: COL_ROSE },
-          { text: 'Perda integral imediata do bônus no ciclo' },
-        ],
-        [
-          { text: 'Saída sem Avisar o Gestor', bold: true },
-          { text: '-35%', align: AlignmentType.RIGHT, bold: true, mono: true, color: COL_ROSE },
-          { text: 'Saída antecipada sem comunicação formal' },
+          { text: 'Eliminatório (Regra Geral): perda integral imediata do bônus' },
         ],
         [
           { text: 'Limpeza Acima de 30 min (Extrusão Cast)', bold: true },
-          { text: '-20%', align: AlignmentType.RIGHT, bold: true, mono: true, color: COL_AMBER },
-          { text: 'Gerado automaticamente quando parada de limpeza > 30 min' },
+          { text: '-0,5%/min (máx -20%)', align: AlignmentType.RIGHT, bold: true, mono: true, color: COL_AMBER },
+          { text: 'Paradas de Máquina (Teto 20%): 31m=-0,5%, 50m=-10%, ≥70m=-20%' },
         ],
         [
           { text: 'Limpeza Obrigatória Não Realizada', bold: true },
           { text: '-20%', align: AlignmentType.RIGHT, bold: true, mono: true, color: COL_AMBER },
-          { text: 'Também aplica -50% de pontuação no ranking operacional' },
+          { text: 'Paradas de Máquina (Teto 20%) + -50% de pontuação no ranking' },
         ],
         [
-          { text: 'Atraso Injustificado', bold: true },
-          { text: '-20%', align: AlignmentType.RIGHT, bold: true, mono: true, color: COL_AMBER },
-          { text: 'Lançamento manual no módulo de ocorrências' },
+          { text: 'Reclamação Interna / Matéria-Prima Molhada', bold: true },
+          { text: '-20%', align: AlignmentType.RIGHT, bold: true, mono: true, color: COL_ROSE },
+          { text: 'Qualidade (Teto 20%): não conformidade técnica ou retrabalho' },
         ],
         [
-          { text: 'Partida Demorada (> 45 min)', bold: true },
-          { text: '-15%', align: AlignmentType.RIGHT, bold: true, mono: true, color: COL_AMBER },
-          { text: 'Quando registrada ocorrência de partida demorada' },
+          { text: 'Devolução Externa / Uso de Celular (1ª vez)', bold: true },
+          { text: '-10%', align: AlignmentType.RIGHT, bold: true, mono: true, color: COL_AMBER },
+          { text: 'Erro Operacional (Teto 10%): reincidência grave zera 100%' },
         ],
         [
-          { text: 'Saída Mais Cedo (Comunicada)', bold: true },
+          { text: 'Não Uso de EPIs / Fumar em Área Proibida (1ª vez)', bold: true },
+          { text: '-10%', align: AlignmentType.RIGHT, bold: true, mono: true, color: COL_AMBER },
+          { text: 'Segurança (Teto 10%): falta grave ou reincidência zera 100%' },
+        ],
+        [
+          { text: 'Mau Preenchimento de Apontamento', bold: true },
           { text: '-10%', align: AlignmentType.RIGHT, bold: true, mono: true, color: COL_MUTED },
-          { text: 'Quando comunicada previamente ao gestor direto' },
+          { text: 'Mau Preenchimento (Teto 10%): erros, omissões ou rasuras' },
+        ],
+        [
+          { text: 'Saída Antecipada / Pendência de Ponto (RH)', bold: true },
+          { text: '-10%', align: AlignmentType.RIGHT, bold: true, mono: true, color: COL_MUTED },
+          { text: 'RH (Teto 10%): ocorrências administrativas travam até 10%' },
         ],
         [
           { text: 'Atraso Justificado', bold: true },
           { text: '-5%', align: AlignmentType.RIGHT, bold: true, mono: true, color: COL_MUTED },
-          { text: 'Atraso com justificativa aceita' },
+          { text: 'RH (Teto 10%): ocorrência administrativa com justificativa aceita' },
         ],
       ],
-      [42, 16, 42]
+      [38, 19, 43]
     ),
     spacer(110),
     makeCalloutBox(
       `Exemplo Completo de Ponta a Ponta — Operador (Base ${formatBRL(opBase)})`,
       [
-        [{ text: `Base Estipulada: ${formatBRL(opBase)}`, bold: true, mono: true, color: COL_PETROL }],
+        [{ text: `Base Estipulada: ${formatBRL(opBase)} (+ R$ 236,00 Cesta Básica intocável)`, bold: true, mono: true, color: COL_PETROL }],
         [
           {
             text: '1) Meta Proporcional do Ciclo: Meta Ajustada = 200.000 kg | Produzido = 190.000 kg (Faltaram 10.000 kg) → ',
             mono: true,
           },
-          { text: 'Desconto = 10.000 ÷ 200.000 = 5,0% (- R$ 15,00)', bold: true, mono: true, color: COL_ROSE },
+          { text: 'Desconto = 5,0% (- R$ 15,00)', bold: true, mono: true, color: COL_ROSE },
         ],
         [
           {
-            text: '2) Perda Média do Mês: 8,40% → Excesso = 0,40% = 4 décimos × R$ 5,00 = R$ 20,00 → ',
+            text: '2) Critério Refugo Eco A (Teto 10%): 8,40% → Excesso = 0,40% = 4 décimos × 0,50% → ',
             mono: true,
           },
-          { text: 'Desconto = 6,7% (- R$ 20,00)', bold: true, mono: true, color: COL_ROSE },
+          { text: 'Desconto = 2,0% (- R$ 6,00)', bold: true, mono: true, color: COL_ROSE },
         ],
         [
-          { text: '3) Ocorrência no Mês: 1 saída mais cedo comunicada → ', mono: true },
+          { text: '3) Critério RH (Teto 10%): 1 saída comunicada → ', mono: true },
           { text: 'Desconto = 10,0% (- R$ 30,00)', bold: true, mono: true, color: COL_ROSE },
         ],
         [
-          { text: 'Desconto Total Acumulado: 5,0% + 6,7% + 10,0% = ', bold: true, mono: true },
-          { text: '21,7% (- R$ 65,00)', bold: true, mono: true, color: COL_ROSE },
+          { text: 'Desconto Total Acumulado: 5,0% + 2,0% + 10,0% = ', bold: true, mono: true },
+          { text: '17,0% (- R$ 51,00)', bold: true, mono: true, color: COL_ROSE },
         ],
         [
           {
-            text: `Valor Final a Receber = ${formatBRL(opBase)} − R$ 65,00 = ${formatBRL(opBase - 65)}`,
+            text: `Valor Final a Receber = ${formatBRL(opBase)} − R$ 51,00 = ${formatBRL(opBase - 51)} (Total no VR: ${formatBRL(opBase - 51 + 236)})`,
             bold: true,
             mono: true,
             color: COL_PETROL,

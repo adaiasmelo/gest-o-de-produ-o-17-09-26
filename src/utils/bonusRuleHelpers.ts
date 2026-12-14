@@ -31,6 +31,274 @@ import {
 } from './ribbonStandardGoals';
 
 export const BONUS_RULES_EFFECTIVE_DATE = '2026-11-01';
+export const BONUS_RULES_EFFECTIVE_MONTH = '2026-11';
+
+/**
+ * Retorna true quando o ciclo ('YYYY-MM') ou data ('YYYY-MM-DD') está na vigência
+ * oficial das novas regras (a partir de 01/11/2026).
+ */
+export const isNewBonusRulesCycle = (cyclePeriod?: string): boolean => {
+  if (!cyclePeriod || !/^\d{4}-\d{2}/.test(cyclePeriod)) return true;
+  return cyclePeriod.substring(0, 7) >= BONUS_RULES_EFFECTIVE_MONTH;
+};
+
+export const isNewBonusRulesDate = (dateStr?: string, fallbackCycle?: string): boolean => {
+  if (dateStr && /^\d{4}-\d{2}-\d{2}/.test(dateStr)) {
+    return dateStr.substring(0, 10) >= BONUS_RULES_EFFECTIVE_DATE;
+  }
+  if (dateStr && /^\d{4}-\d{2}/.test(dateStr)) {
+    return dateStr.substring(0, 7) >= BONUS_RULES_EFFECTIVE_MONTH;
+  }
+  if (fallbackCycle) {
+    return isNewBonusRulesCycle(fallbackCycle);
+  }
+  return true;
+};
+
+/**
+ * Matriz Oficial dos 8 Critérios de Avaliação e Pesos Máximos (Soma = 100%)
+ * Vigência: a partir de 01/11/2026 (Ciclo Novembro/2026 em diante)
+ */
+export type BonusCriterionKey =
+  | 'rh'
+  | 'ecoA'
+  | 'ecoB'
+  | 'paradas'
+  | 'seguranca'
+  | 'qualidade'
+  | 'erroOperacional'
+  | 'mauPreenchimento';
+
+export interface BonusCriterionDefinition {
+  key: BonusCriterionKey;
+  label: string;
+  shortLabel: string;
+  maxWeightPercent: number;
+  ruleSummary: string;
+}
+
+export const BONUS_CRITERIA_WEIGHTS: Record<BonusCriterionKey, number> = {
+  rh: 10,
+  ecoA: 10,
+  ecoB: 10,
+  paradas: 20,
+  seguranca: 10,
+  qualidade: 20,
+  erroOperacional: 10,
+  mauPreenchimento: 10,
+};
+
+export const BONUS_CRITERIA_DEFINITIONS: BonusCriterionDefinition[] = [
+  {
+    key: 'rh',
+    label: 'RH',
+    shortLabel: 'RH',
+    maxWeightPercent: 10,
+    ruleSummary: 'Atendimento aos processos administrativos e documentação (teto de 10%).',
+  },
+  {
+    key: 'ecoA',
+    label: 'Refugo Eco A',
+    shortLabel: 'Eco A',
+    maxWeightPercent: 10,
+    ruleSummary: 'Isento até 8%. Entre 8% e 10% desconta proporcionalmente (0,5% por décimo); a partir de 10% trava no teto de 10%.',
+  },
+  {
+    key: 'ecoB',
+    label: 'Refugo Eco B',
+    shortLabel: 'Eco B',
+    maxWeightPercent: 10,
+    ruleSummary: 'Eco BP + Borra (Eco BM isento). Isento até 8%; entre 8% e 10% desconta proporcionalmente; trava no teto de 10%.',
+  },
+  {
+    key: 'paradas',
+    label: 'Paradas de Máquina',
+    shortLabel: 'Paradas',
+    maxWeightPercent: 20,
+    ruleSummary: 'Limpeza acima de 30 min: 0,5% por minuto excedente até o teto máximo de 20%.',
+  },
+  {
+    key: 'seguranca',
+    label: 'Segurança',
+    shortLabel: 'Segurança',
+    maxWeightPercent: 10,
+    ruleSummary: 'Infrações de segurança e uso obrigatório de EPIs (1ª ocorrência até o teto de 10%; falta grave = 100%).',
+  },
+  {
+    key: 'qualidade',
+    label: 'Qualidade',
+    shortLabel: 'Qualidade',
+    maxWeightPercent: 20,
+    ruleSummary: 'Não conformidades técnicas, reclamações internas, matéria-prima molhada e retrabalho (teto de 20%).',
+  },
+  {
+    key: 'erroOperacional',
+    label: 'Erro Operacional',
+    shortLabel: 'Erro Op.',
+    maxWeightPercent: 10,
+    ruleSummary: 'Devoluções externas, desperdício ou falhas na operação (teto de 10%).',
+  },
+  {
+    key: 'mauPreenchimento',
+    label: 'Mau Preenchimento',
+    shortLabel: 'Apontamento',
+    maxWeightPercent: 10,
+    ruleSummary: 'Erros, omissões ou rasuras no apontamento diário de produção (teto de 10%).',
+  },
+];
+
+/**
+ * Calcula o percentual de desconto no bônus para Refugo Eco A ou Refugo Eco B:
+ * - Até `exemptLimit` (padrão 8,0%): 0% de desconto (100% isento).
+ * - Entre `exemptLimit` (8,0%) e `upperCapWastePct` (10,0%): escala linear proporcional
+ *   até atingir `maxBonusPenaltyPct` (10,0% de desconto no bônus = 0,5% por décimo de refugo excedente).
+ * - Acima de `upperCapWastePct` (10,0%): trava estritamente no teto de 10,0%.
+ */
+export const calculateProportionalWastePenalty = (
+  wastePct: number,
+  exemptLimit = 8.0,
+  upperCapWastePct = exemptLimit + 2.0,
+  maxBonusPenaltyPct = 10.0
+): number => {
+  const pct = Math.max(0, Number(wastePct) || 0);
+  if (pct <= exemptLimit) return 0;
+  const span = Math.max(0.1, upperCapWastePct - exemptLimit);
+  const excessWithinWindow = Math.min(span, pct - exemptLimit);
+  const penaltyPct = (excessWithinWindow / span) * maxBonusPenaltyPct;
+  return Number(Math.min(maxBonusPenaltyPct, Math.max(0, penaltyPct)).toFixed(2));
+};
+
+/**
+ * Calcula o desconto proporcional de Paradas de Máquina por excesso de limpeza (> 30 min):
+ * - Até 30 min por parada: 0 min excedentes = 0%.
+ * - A partir de 31 min: 0,5% de desconto por minuto excedente (1 min = 0,5%, 2 min = 1,0%, ..., 40 min+ = 20%),
+ *   travando estritamente no teto máximo de 20%.
+ */
+export const calculateCleaningExcessPenaltyPct = (excessMinutes: number): number => {
+  const exc = Math.max(0, Number(excessMinutes) || 0);
+  if (exc <= 0) return 0;
+  return Number(Math.min(20, exc * 0.5).toFixed(2));
+};
+
+/**
+ * Retorna o percentual padrão de desconto conforme a vigência da regra:
+ * - A partir de 01/11/2026: Matriz dos 8 Critérios (100%).
+ * - Anterior a 01/11/2026: Regra histórica anterior a novembro/2026.
+ */
+export const getDefaultIncidentPenaltyPercent = (type?: string, dateOrCycle?: string): number => {
+  const isNewRule = isNewBonusRulesDate(dateOrCycle);
+
+  if (isNewRule) {
+    if (type === 'meta_maquina_nao_atingida') return 30;
+    if (
+      type === 'parada_limpeza_nao_realizada' ||
+      type === 'limpeza_excessiva' ||
+      type === 'reclamacao_interna' ||
+      type === 'materia_prima_molhada'
+    ) return 20;
+    if (type === 'partida_demorada') return 15;
+    if (
+      type === 'saida_mais_cedo' ||
+      type === 'saida_nao_comunicada' ||
+      type === 'devolucao_externa' ||
+      type === 'uso_celular' ||
+      type === 'fumar_trabalho' ||
+      type === 'nao_uso_epi' ||
+      type === 'mau_preenchimento'
+    ) return 10;
+    if (type === 'atraso_justificado') return 5;
+    if (type === 'atraso_10min' || type === 'hora_extra_nao_autorizada') return 1;
+    return 100;
+  }
+
+  // Regra histórica anterior a 01/11/2026
+  if (type === 'parada_limpeza_nao_realizada') return 50;
+  if (type === 'saida_nao_comunicada') return 35;
+  if (type === 'meta_maquina_nao_atingida') return 30;
+  if (
+    type === 'atraso_injustificado' ||
+    type === 'uso_celular' ||
+    type === 'fumar_trabalho' ||
+    type === 'nao_uso_epi' ||
+    type === 'devolucao_externa' ||
+    type === 'reclamacao_interna' ||
+    type === 'materia_prima_molhada' ||
+    type === 'limpeza_excessiva'
+  ) return 20;
+  if (type === 'partida_demorada') return 15;
+  if (type === 'saida_mais_cedo' || type === 'mau_preenchimento') return 10;
+  if (type === 'atraso_justificado') return 5;
+  if (type === 'atraso_10min' || type === 'hora_extra_nao_autorizada') return 1;
+  return 100;
+};
+
+export type BonusIncidentClassification =
+  | { kind: 'disqualifying' }
+  | { kind: 'criterion'; criterion: BonusCriterionKey }
+  | { kind: 'other' };
+
+/**
+ * Classifica um tipo de ocorrência na matriz oficial de 8 critérios (total 100%)
+ * ou nas infrações eliminatórias (perda de 100% do bônus).
+ */
+export const classifyBonusIncident = (
+  type?: string,
+  dateOrCycle?: string
+): BonusIncidentClassification => {
+  const isNewRule = isNewBonusRulesDate(dateOrCycle);
+
+  switch (type) {
+    // Eliminatórios (-100% do bônus — Aviso Vermelho Oficial)
+    case 'atestado':
+    case 'falta_injustificada':
+    case 'falta_justificada':
+    case 'advertencia_escrita':
+    case 'informacao_falsa':
+    case 'uso_celular_reincidente':
+    case 'fumar_reincidente':
+    case 'nao_uso_epi_reincidente':
+      return { kind: 'disqualifying' };
+
+    case 'atraso_injustificado':
+      return isNewRule ? { kind: 'disqualifying' } : { kind: 'other' };
+
+    // 1. RH (Teto 10%)
+    case 'atraso_justificado':
+    case 'atraso_10min':
+    case 'hora_extra_nao_autorizada':
+    case 'saida_mais_cedo':
+    case 'saida_nao_comunicada':
+      return { kind: 'criterion', criterion: 'rh' };
+
+    // 4. Paradas de Máquina (Teto 20%)
+    case 'limpeza_excessiva':
+    case 'parada_limpeza_nao_realizada':
+    case 'partida_demorada':
+      return { kind: 'criterion', criterion: 'paradas' };
+
+    // 5. Segurança (Teto 10%)
+    case 'nao_uso_epi':
+    case 'fumar_trabalho':
+      return { kind: 'criterion', criterion: 'seguranca' };
+
+    // 6. Qualidade (Teto 20%)
+    case 'reclamacao_interna':
+    case 'materia_prima_molhada':
+      return { kind: 'criterion', criterion: 'qualidade' };
+
+    // 7. Erro Operacional (Teto 10%)
+    case 'devolucao_externa':
+    case 'uso_celular':
+      return { kind: 'criterion', criterion: 'erroOperacional' };
+
+    // 8. Mau Preenchimento (Teto 10%)
+    case 'mau_preenchimento':
+      return { kind: 'criterion', criterion: 'mauPreenchimento' };
+
+    default:
+      return { kind: 'other' };
+  }
+};
 
 export interface ParsedStop {
   id: string;

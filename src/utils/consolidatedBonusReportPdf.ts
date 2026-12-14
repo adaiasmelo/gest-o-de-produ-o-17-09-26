@@ -1,5 +1,6 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { isNewBonusRulesCycle } from './bonusRuleHelpers';
 
 export interface ConsolidatedBonusPayrollRow {
   employee: {
@@ -124,6 +125,7 @@ export const generateConsolidatedBonusReportPDF = async (
   const logoSrc = getCompanyLogoSrc();
   const loadedLogo = await preloadImageAsDataUrl(logoSrc);
 
+  const isNewRulesCycle = isNewBonusRulesCycle(selectedCycle);
   const wasteLimitStr = Number(effectiveWasteLimit || 8.0)
     .toFixed(1)
     .replace('.', ',');
@@ -305,7 +307,9 @@ export const generateConsolidatedBonusReportPDF = async (
     doc.setFontSize(7.5);
     doc.setTextColor(COL_CYAN[0], COL_CYAN[1], COL_CYAN[2]);
     doc.text(
-      sanitizePdf(`FECHAMENTO MENSAL DE BÔNUS DE PRODUÇÃO · CICLO ${selectedCycle}`),
+      sanitizePdf(
+        `FECHAMENTO MENSAL DE BÔNUS · CICLO ${selectedCycle} · ${isNewRulesCycle ? 'MATRIZ 100% (VIG. 01/11/2026+)' : 'REGRA HISTÓRICA PRÉ-NOV/2026'}`
+      ),
       rightTextX,
       27.6,
       { align: 'right' }
@@ -541,7 +545,9 @@ export const generateConsolidatedBonusReportPDF = async (
   addChapterHeader(
     'Capítulo 01',
     'Fechamento Mensal da Folha de Bônus de Produção',
-    `Documento consolidado com a apuração integral de bonificação, abatimentos por meta proporcional, índice de perdas (limite isento de ${wasteLimitStr}%) e ocorrências registradas para os colaboradores listados no ciclo.${activeFiltersSummary ? ` Escopo aplicado: ${activeFiltersSummary}.` : ''}`
+    isNewRulesCycle
+      ? `Documento consolidado com a apuração integral de bonificação pelos 8 Critérios Oficiais (100% · Vigência: a partir de 01/11/2026 — Ciclo Novembro/2026 em diante), contemplando Eco A e Eco B separados (isento até ${wasteLimitStr}%, teto de 10% cada), Paradas de Máquina (0,5%/min >30m até 20%), RH (10%), Segurança (10%), Qualidade (20%), Erro Operacional (10%) e Mau Preenchimento (10%).${activeFiltersSummary ? ` Escopo aplicado: ${activeFiltersSummary}.` : ''}`
+      : `Documento consolidado com a apuração mensal de bonificação pelas regras vigentes antes de 01/11/2026 (Ciclos anteriores a Novembro/2026), contemplando Desconto Linear combinado de refugo acima de ${wasteLimitStr}% (R$ 5,00 por décimo excedente), meta proporcional de produção e ocorrências registradas.${activeFiltersSummary ? ` Escopo aplicado: ${activeFiltersSummary}.` : ''}`
   );
 
   addSubHeading('Resumo Financeiro e Elegibilidade no Ciclo', `Emissão: ${issuedDateStr} ${issuedTimeStr}`);
@@ -581,10 +587,23 @@ export const generateConsolidatedBonusReportPDF = async (
   // @ts-ignore
   y = (doc as any).lastAutoTable.finalY + 4.5;
 
-  addCalloutBox('Consolidado por Setor Produtivo & Critérios Normativos', [
-    ...(sectorLines.length > 0 ? sectorLines : ['• Nenhum colaborador listado para os filtros selecionados.']),
-    `Regra Oficial Aplicada: Desconto Total (%) = mín(100%, % Meta Não Batida + % Perdas > ${wasteLimitStr}% + % Ocorrências).`,
-  ]);
+  addCalloutBox(
+    isNewRulesCycle
+      ? 'Consolidado por Setor Produtivo & Critérios Normativos (Matriz 100% · Vigência: 01/11/2026+)'
+      : 'Consolidado por Setor Produtivo & Regra Aplicada ao Ciclo (Pré-Nov/2026)',
+    isNewRulesCycle
+      ? [
+          ...(sectorLines.length > 0 ? sectorLines : ['• Nenhum colaborador listado para os filtros selecionados.']),
+          `Vigência Oficial: a partir de 01/11/2026 (Ciclo Novembro/2026 em diante). Ciclos anteriores a novembro/2026 preservam automaticamente o modelo histórico anterior.`,
+          `Matriz dos 8 Critérios (Soma = 100%): RH (10%) + Refugo Eco A (${wasteLimitStr}%->10%, teto 10%) + Refugo Eco B (${wasteLimitStr}%->10%, teto 10%) + Paradas de Máquina (>30m 0,5%/min, teto 20%) + Segurança (10%) + Qualidade (20%) + Erro Operacional (10%) + Mau Preenchimento (10%).`,
+          `Regra Eliminatória (-100%): Faltas, atestados, atrasos não justificados, faltas graves de segurança ou medidas disciplinares perdem 100% do bônus.`,
+        ]
+      : [
+          ...(sectorLines.length > 0 ? sectorLines : ['• Nenhum colaborador listado para os filtros selecionados.']),
+          `Regra Linear Histórica (Pré-Novembro/2026): Refugo combinado acima de ${wasteLimitStr}% apurado a R$ 5,00 por décimo excedente (0,10%) sobre a referência de R$ 300,00, somado às ocorrências individuais e meta proporcional.`,
+          `Nota de Vigência: A nova matriz de 8 critérios (100%) e as regras atualizadas de ocorrências aplicam-se exclusivamente a partir de 01/11/2026 (Ciclo Novembro/2026 em diante).`,
+        ]
+  );
 
   drawDivider();
 

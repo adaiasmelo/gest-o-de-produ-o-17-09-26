@@ -23845,31 +23845,58 @@ Atenciosamente,
                                 value={ribbonBonusOccurrenceType && ribbonBonusOccurrenceType !== 'meta_maquina_nao_atingida' ? ribbonBonusOccurrenceType : 'mau_preenchimento'}
                                 onChange={(e) => {
                                   const val = e.target.value;
-                                  let defaultDiscount = 20;
+                                  const isRibbonFromNov2026 = !ribbonDate || ribbonDate >= '2026-11-01';
+                                  let defaultDiscount = isRibbonFromNov2026 ? 10 : 20;
                                   if (val === 'mau_preenchimento') defaultDiscount = 10;
-                                  else if (val === 'parada_limpeza_nao_realizada') defaultDiscount = 50;
+                                  else if (val === 'parada_limpeza_nao_realizada') defaultDiscount = isRibbonFromNov2026 ? 20 : 50;
                                   else if (val === 'informacao_falsa' || val === 'falta_injustificada' || val === 'atestado') defaultDiscount = 100;
-                                  else if (val === 'devolucao_externa' || val === 'reclamacao_interna' || val === 'uso_celular' || val === 'fumar_trabalho' || val === 'nao_uso_epi') defaultDiscount = 20;
+                                  else if (val === 'atraso_injustificado') defaultDiscount = isRibbonFromNov2026 ? 100 : 20;
+                                  else if (val === 'reclamacao_interna') defaultDiscount = 20;
+                                  else if (val === 'devolucao_externa' || val === 'uso_celular' || val === 'fumar_trabalho' || val === 'nao_uso_epi') defaultDiscount = isRibbonFromNov2026 ? 10 : 20;
                                   setRibbonBonusOccurrenceType(val);
                                   setRibbonBonusOccurrenceDiscount(defaultDiscount);
                                 }}
                                 className="w-full bg-white border border-amber-300 rounded-xl px-3 py-2 text-xs sm:text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500 shadow-2xs"
                               >
-                                <optgroup label="1. Qualidade e Apontamentos">
-                                  <option value="mau_preenchimento">📝 Mau Preenchimento de Ficha/Apontamento (-10%)</option>
-                                  <option value="devolucao_externa">📦 Erro Operacional / Bobina Não Conforme (-20%)</option>
-                                  <option value="reclamacao_interna">⚠️ Reclamação Interna / Retrabalho (-20%)</option>
-                                </optgroup>
-                                <optgroup label="2. Disciplina & Operacional">
-                                  <option value="parada_limpeza_nao_realizada">🛑 Limpeza de Máquina Não Realizada (-50%)</option>
-                                  <option value="informacao_falsa">🚨 Informação Falsa / Fraude (Desqualificação 100%)</option>
-                                  <option value="nao_uso_epi">🦺 Não Uso de EPIs (-20%)</option>
-                                  <option value="uso_celular">📱 Uso de Celular Indevido (-20%)</option>
-                                  <option value="fumar_trabalho">🚬 Fumar no Posto de Trabalho (-20%)</option>
-                                  <option value="falta_injustificada">❌ Falta sem Justificativa (-100%)</option>
-                                  <option value="atestado">🏥 Atestado Médico (-100%)</option>
-                                  <option value="outra">📝 Outra Ocorrência Personalizada...</option>
-                                </optgroup>
+                                {(!ribbonDate || ribbonDate >= '2026-11-01') ? (
+                                  <>
+                                    <optgroup label="1. Qualidade (20%), Erro Operacional (10%) &amp; Apontamento (10%)">
+                                      <option value="mau_preenchimento">📝 Mau Preenchimento de Ficha/Apontamento (-10% | Teto 10%)</option>
+                                      <option value="devolucao_externa">📦 Erro Operacional / Bobina Não Conforme (-10% | Teto 10%)</option>
+                                      <option value="reclamacao_interna">⚠️ Qualidade: Reclamação Interna / Retrabalho (-20% | Teto 20%)</option>
+                                    </optgroup>
+                                    <optgroup label="2. Segurança (10%), Paradas (20%) &amp; Eliminatórios (-100%)">
+                                      <option value="parada_limpeza_nao_realizada">🛑 Paradas: Limpeza Não Realizada (-20% Bônus / -50% Ranking)</option>
+                                      <option value="informacao_falsa">🚨 Informação Falsa / Fraude (-100%)</option>
+                                      <option value="nao_uso_epi">🦺 Segurança: Não Uso de EPIs (-10% | Teto 10%)</option>
+                                      <option value="uso_celular">📱 Erro Op.: Uso de Celular Indevido (-10% | Teto 10%)</option>
+                                      <option value="fumar_trabalho">🚬 Segurança: Fumar no Posto (-10% | Teto 10%)</option>
+                                      <option value="atraso_injustificado">⏰ Atraso Não Justificado (-100%)</option>
+                                      <option value="falta_injustificada">❌ Falta sem Justificativa (-100%)</option>
+                                      <option value="atestado">🏥 Atestado Médico (-100%)</option>
+                                      <option value="outra">📝 Outra Ocorrência Personalizada...</option>
+                                    </optgroup>
+                                  </>
+                                ) : (
+                                  <>
+                                    <optgroup label="1. Qualidade e Apontamentos (Pré-Nov/2026)">
+                                      <option value="mau_preenchimento">📝 Mau Preenchimento de Ficha/Apontamento (-10%)</option>
+                                      <option value="devolucao_externa">📦 Erro Operacional / Bobina Não Conforme (-20%)</option>
+                                      <option value="reclamacao_interna">⚠️ Reclamação Interna / Retrabalho (-20%)</option>
+                                    </optgroup>
+                                    <optgroup label="2. Disciplina &amp; Operacional (Pré-Nov/2026)">
+                                      <option value="parada_limpeza_nao_realizada">🛑 Limpeza de Máquina Não Realizada (-50%)</option>
+                                      <option value="informacao_falsa">🚨 Informação Falsa / Fraude (Desqualificação 100%)</option>
+                                      <option value="nao_uso_epi">🦺 Não Uso de EPIs (-20%)</option>
+                                      <option value="uso_celular">📱 Uso de Celular Indevido (-20%)</option>
+                                      <option value="fumar_trabalho">🚬 Fumar no Posto de Trabalho (-20%)</option>
+                                      <option value="atraso_injustificado">⏰ Atraso Sem Justificativa (-20%)</option>
+                                      <option value="falta_injustificada">❌ Falta sem Justificativa (-100%)</option>
+                                      <option value="atestado">🏥 Atestado Médico (-100%)</option>
+                                      <option value="outra">📝 Outra Ocorrência Personalizada...</option>
+                                    </optgroup>
+                                  </>
+                                )}
                               </select>
                             </div>
 
