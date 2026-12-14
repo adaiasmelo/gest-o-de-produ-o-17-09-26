@@ -13288,9 +13288,68 @@ Atenciosamente,
     const doc = new jsPDF();
     const pageWidth = doc.internal.pageSize.getWidth();
     const pageHeight = doc.internal.pageSize.getHeight();
-    const margin = 10;
     const footerH = 15;
     let y = 10;
+
+    // jsPDF standard Helvetica only supports WinAnsi (Latin-1 + Windows-1252 0x80-0x9F).
+    // Characters outside WinAnsi (e.g. '→', emojis, math symbols) trigger UTF-16 encoding in doc.text,
+    // causing garbled glyphs and double-wide character spacing that breaks getTextWidth & overflows margins.
+    const WIN_ANSI_EXTRAS = new Set([
+      0x20AC, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6,
+      0x2030, 0x0160, 0x2039, 0x0152, 0x017D, 0x2018, 0x2019, 0x201C,
+      0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A,
+      0x0153, 0x017E, 0x0178
+    ]);
+
+    const sanitizePdfText = (raw: string | undefined | null): string => {
+      if (!raw) return '';
+      let s = String(raw)
+        .replace(/[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]/g, ' ')
+        .replace(/[\u200B-\u200D\uFEFF\u00AD\uFE0E\uFE0F]/g, '')
+        .replace(/\t/g, '  ')
+        .replace(/[→➔➜➡⇒⟶]/g, '->')
+        .replace(/[←⇐⟵]/g, '<-')
+        .replace(/[↔⇔]/g, '<->')
+        .replace(/↑/g, '^')
+        .replace(/↓/g, 'v')
+        .replace(/≤/g, '<=')
+        .replace(/≥/g, '>=')
+        .replace(/≠/g, '!=')
+        .replace(/≈/g, '~')
+        .replace(/[✓✔]/g, 'OK')
+        .replace(/✅/g, '[OK]')
+        .replace(/[❌✖✗]/g, '[X]')
+        .replace(/⚠/g, '(!)')
+        .replace(/[▪▫‣◦●]/g, '•');
+
+      let out = '';
+      for (const ch of s) {
+        const code = ch.charCodeAt(0);
+        if (
+          ch === '\n' ||
+          ch === '\r' ||
+          (code >= 0x20 && code <= 0x7E) ||
+          (code >= 0xA0 && code <= 0xFF) ||
+          WIN_ANSI_EXTRAS.has(code)
+        ) {
+          out += ch;
+        } else {
+          const stripped = ch.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+          for (const baseCh of stripped) {
+            const bCode = baseCh.charCodeAt(0);
+            if ((bCode >= 0x20 && bCode <= 0x7E) || (bCode >= 0xA0 && bCode <= 0xFF) || WIN_ANSI_EXTRAS.has(bCode)) {
+              out += baseCh;
+            }
+          }
+        }
+      }
+      return out;
+    };
+
+    const boxWidth = pageWidth - 20; // 190mm (x=10..200)
+    const boxLeftMargin = 14;
+    const boxRightMargin = pageWidth - 14; // 196mm (4mm internal right margin)
+    const maxContentLineWidth = boxRightMargin - boxLeftMargin; // 182mm
 
     // Helper to parse HTML rich text into structured blocks with formatting and alignment preserved natively in jsPDF
     const parseHtmlToFormattedBlocks = (html: string) => {
@@ -13326,30 +13385,84 @@ Atenciosamente,
       }
 
       const blocks: RawBlock[] = [];
+      const BLOCK_TAGS = new Set(['p', 'div', 'ul', 'ol', 'li', 'blockquote', 'section', 'article', 'hr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
 
-      const processNode = (node: Node, parentListType?: 'bullet' | 'ordered', listCounter = { val: 1 }) => {
+      const hasBlockChildren = (el: HTMLElement): boolean => {
+        return Array.from(el.children).some(child => {
+          const t = child.tagName.toLowerCase();
+          return BLOCK_TAGS.has(t) || hasBlockChildren(child as HTMLElement);
+        });
+      };
+
+      const resolveAlign = (el: HTMLElement, fallback: 'left' | 'center' | 'right' | 'justify' = 'left'): 'left' | 'center' | 'right' | 'justify' => {
+        const className = el.className || '';
+        const styleAttr = el.getAttribute('style') || '';
+        if (className.includes('ql-align-center') || /text-align\s*:\s*center/i.test(styleAttr)) return 'center';
+        if (className.includes('ql-align-right') || /text-align\s*:\s*right/i.test(styleAttr)) return 'right';
+        if (className.includes('ql-align-justify') || /text-align\s*:\s*justify/i.test(styleAttr)) return 'justify';
+        if (className.includes('ql-align-left') || /text-align\s*:\s*left/i.test(styleAttr)) return 'left';
+        return fallback;
+      };
+
+      const processChildSequence = (
+        nodes: NodeListOf<ChildNode> | ChildNode[],
+        parentListType?: 'bullet' | 'ordered',
+        listCounter = { val: 1 },
+        inheritedAlign: 'left' | 'center' | 'right' | 'justify' = 'left'
+      ) => {
+        let inlineBuffer: Node[] = [];
+        const flushInlineBuffer = () => {
+          if (inlineBuffer.length === 0) return;
+          const combinedText = inlineBuffer.map(n => n.textContent || '').join('').trim();
+          const hasVisibleTag = inlineBuffer.some(n => n.nodeType === Node.ELEMENT_NODE && (n as HTMLElement).tagName.toLowerCase() === 'br');
+          if (combinedText || hasVisibleTag) {
+            const synthP = parsedDoc.createElement('p');
+            inlineBuffer.forEach(n => synthP.appendChild(n.cloneNode(true)));
+            blocks.push({
+              element: synthP,
+              tag: 'p',
+              align: inheritedAlign,
+              headerLevel: 0,
+              isListItem: false
+            });
+          }
+          inlineBuffer = [];
+        };
+
+        Array.from(nodes).forEach(child => {
+          if (child.nodeType === Node.ELEMENT_NODE) {
+            const childTag = (child as HTMLElement).tagName.toLowerCase();
+            if (BLOCK_TAGS.has(childTag)) {
+              flushInlineBuffer();
+              processNode(child, parentListType, listCounter, inheritedAlign);
+              return;
+            }
+          }
+          inlineBuffer.push(child);
+        });
+        flushInlineBuffer();
+      };
+
+      const processNode = (
+        node: Node,
+        parentListType?: 'bullet' | 'ordered',
+        listCounter = { val: 1 },
+        inheritedAlign: 'left' | 'center' | 'right' | 'justify' = 'left'
+      ) => {
         if (node.nodeType !== Node.ELEMENT_NODE) return;
         const el = node as HTMLElement;
         const tag = el.tagName.toLowerCase();
-
-        let align: 'left' | 'center' | 'right' | 'justify' = 'left';
-        const className = el.className || '';
-        const styleAttr = el.getAttribute('style') || '';
-
-        if (className.includes('ql-align-center') || /text-align\s*:\s*center/i.test(styleAttr)) align = 'center';
-        else if (className.includes('ql-align-right') || /text-align\s*:\s*right/i.test(styleAttr)) align = 'right';
-        else if (className.includes('ql-align-justify') || /text-align\s*:\s*justify/i.test(styleAttr)) align = 'justify';
-        else if (className.includes('ql-align-left') || /text-align\s*:\s*left/i.test(styleAttr)) align = 'left';
+        const align = resolveAlign(el, inheritedAlign);
 
         if (tag === 'ul') {
           const counter = { val: 1 };
-          Array.from(el.childNodes).forEach(child => processNode(child, 'bullet', counter));
+          Array.from(el.childNodes).forEach(child => processNode(child, 'bullet', counter, align));
           return;
         }
 
         if (tag === 'ol') {
           const counter = { val: 1 };
-          Array.from(el.childNodes).forEach(child => processNode(child, 'ordered', counter));
+          Array.from(el.childNodes).forEach(child => processNode(child, 'ordered', counter, align));
           return;
         }
 
@@ -13369,10 +13482,36 @@ Atenciosamente,
           return;
         }
 
-        if (tag === 'p' || tag === 'div' || tag === 'blockquote' || /^h[1-6]$/.test(tag)) {
+        if (tag === 'hr') {
+          blocks.push({
+            element: parsedDoc.createElement('p'),
+            tag: 'p',
+            align: 'left',
+            headerLevel: 0,
+            isListItem: false
+          });
+          return;
+        }
+
+        if (tag === 'div' || tag === 'section' || tag === 'article' || tag === 'blockquote') {
+          if (hasBlockChildren(el)) {
+            processChildSequence(el.childNodes, parentListType, listCounter, align);
+            return;
+          }
+          blocks.push({
+            element: el,
+            tag,
+            align,
+            headerLevel: 0,
+            isListItem: false
+          });
+          return;
+        }
+
+        if (tag === 'p' || /^h[1-6]$/.test(tag)) {
           let headerLevel = 0;
           if (/^h[1-6]$/.test(tag)) {
-            headerLevel = parseInt(tag.charAt(1));
+            headerLevel = parseInt(tag.charAt(1), 10);
           }
           blocks.push({
             element: el,
@@ -13384,22 +13523,35 @@ Atenciosamente,
           return;
         }
 
-        Array.from(el.childNodes).forEach(child => processNode(child, parentListType, listCounter));
+        processChildSequence(el.childNodes, parentListType, listCounter, align);
       };
 
-      Array.from(parsedDoc.body.childNodes).forEach(child => processNode(child));
+      processChildSequence(parsedDoc.body.childNodes);
 
       if (blocks.length === 0) {
-        const p = parsedDoc.createElement('p');
-        p.textContent = parsedDoc.body.textContent || html;
-        blocks.push({ element: p, tag: 'p', align: 'left', headerLevel: 0, isListItem: false });
+        const plain = sanitizePdfText(parsedDoc.body.textContent || html);
+        if (plain.trim()) {
+          const p = parsedDoc.createElement('p');
+          p.textContent = plain;
+          blocks.push({ element: p, tag: 'p', align: 'left', headerLevel: 0, isListItem: false });
+        }
       }
 
-      const traverseInline = (node: Node, currentStyle: { isBold: boolean; isItalic: boolean; isUnderline: boolean }, segments: FormattedSegment[]) => {
+      const pushBreakMarker = (segments: FormattedSegment[]) => {
+        if (segments.length === 0 || segments[segments.length - 1].text !== '\n') {
+          segments.push({ text: '\n', isBold: false, isItalic: false, isUnderline: false });
+        }
+      };
+
+      const traverseInline = (
+        node: Node,
+        currentStyle: { isBold: boolean; isItalic: boolean; isUnderline: boolean },
+        segments: FormattedSegment[]
+      ) => {
         if (node.nodeType === Node.TEXT_NODE) {
-          const text = node.textContent || '';
-          if (text) {
-            segments.push({ text, ...currentStyle });
+          const clean = sanitizePdfText(node.textContent || '').replace(/\s+/g, ' ');
+          if (clean) {
+            segments.push({ text: clean, ...currentStyle });
           }
           return;
         }
@@ -13411,8 +13563,13 @@ Atenciosamente,
           // Ignore Quill UI bullet/number spans if present inside li
           if (el.classList.contains('ql-ui')) return;
 
+          if (tag === 'br') {
+            segments.push({ text: '\n', isBold: false, isItalic: false, isUnderline: false });
+            return;
+          }
+
           const style = { ...currentStyle };
-          if (tag === 'b' || tag === 'strong' || el.style.fontWeight === 'bold' || parseInt(el.style.fontWeight) >= 600) {
+          if (tag === 'b' || tag === 'strong' || el.style.fontWeight === 'bold' || parseInt(el.style.fontWeight, 10) >= 600) {
             style.isBold = true;
           }
           if (tag === 'i' || tag === 'em' || el.style.fontStyle === 'italic') {
@@ -13420,6 +13577,16 @@ Atenciosamente,
           }
           if (tag === 'u' || el.style.textDecoration?.includes('underline')) {
             style.isUnderline = true;
+          }
+
+          // Nested block elements inside an <li> or block should cleanly start a new line
+          const isNestedBlock = tag === 'p' || tag === 'div' || tag === 'blockquote' || /^h[1-6]$/.test(tag);
+          if (isNestedBlock) {
+            if (/^h[1-6]$/.test(tag)) style.isBold = true;
+            if (segments.length > 0) pushBreakMarker(segments);
+            Array.from(el.childNodes).forEach(child => traverseInline(child, style, segments));
+            pushBreakMarker(segments);
+            return;
           }
 
           Array.from(el.childNodes).forEach(child => traverseInline(child, style, segments));
@@ -13430,24 +13597,29 @@ Atenciosamente,
 
       blocks.forEach((block) => {
         const rawSegments: FormattedSegment[] = [];
-        traverseInline(block.element, { isBold: block.headerLevel > 0, isItalic: false, isUnderline: false }, rawSegments);
+        traverseInline(
+          block.element,
+          { isBold: block.headerLevel > 0, isItalic: false, isUnderline: false },
+          rawSegments
+        );
 
-        const segments: FormattedSegment[] = [];
-        if (block.isListItem) {
-          const prefix = block.listType === 'ordered' ? `${block.listIndex}. ` : '• ';
-          const fullRawText = rawSegments.map(s => s.text).join('').trimStart();
-          const startsWithNumber = /^\d+[\.\)]\s/.test(fullRawText);
-          const startsWithBullet = /^[\u2022\u25CF\u2218\*\-]\s/.test(fullRawText);
-
-          if (!startsWithNumber && !startsWithBullet) {
-            segments.push({ text: prefix, isBold: false, isItalic: false, isUnderline: false });
-          }
+        // Trim trailing synthetic newline added by closing nested block tags
+        while (rawSegments.length > 0 && rawSegments[rawSegments.length - 1].text === '\n') {
+          rawSegments.pop();
         }
 
-        rawSegments.forEach(s => segments.push(s));
+        // Split rawSegments into logical sub-lines at '\n'
+        const subLines: FormattedSegment[][] = [[]];
+        rawSegments.forEach(seg => {
+          if (seg.text === '\n') {
+            subLines.push([]);
+          } else {
+            subLines[subLines.length - 1].push({ ...seg });
+          }
+        });
 
-        const totalText = segments.map(s => s.text).join('').trim();
-        if (!totalText) {
+        const blockTextJoined = subLines.flat().map(s => s.text).join('').trim();
+        if (!blockTextJoined) {
           formattedLines.push({
             segments: [{ text: '', isBold: false, isItalic: false, isUnderline: false }],
             align: block.align,
@@ -13458,97 +13630,186 @@ Atenciosamente,
           return;
         }
 
-        interface StyledWord {
-          text: string;
-          isBold: boolean;
-          isItalic: boolean;
-          isUnderline: boolean;
-        }
+        const fontSize = block.headerLevel > 0 ? Math.max(9, 12 - block.headerLevel) : 9;
 
-        const words: StyledWord[] = [];
-        segments.forEach(seg => {
-          const parts = seg.text.split(/(\s+)/);
-          parts.forEach(part => {
-            if (part) {
-              words.push({
-                text: part,
-                isBold: seg.isBold,
-                isItalic: seg.isItalic,
-                isUnderline: seg.isUnderline
+        const setSegmentFont = (seg: { isBold: boolean; isItalic: boolean }) => {
+          let fontStyle = 'normal';
+          if (seg.isBold && seg.isItalic) fontStyle = 'bolditalic';
+          else if (seg.isBold) fontStyle = 'bold';
+          else if (seg.isItalic) fontStyle = 'italic';
+          doc.setFont('helvetica', fontStyle);
+          doc.setFontSize(fontSize);
+        };
+
+        subLines.forEach((rawSubSegs, subIdx) => {
+          // Collapse duplicate spaces across inline tag boundaries and trim start/end of sub-line
+          const normalizedSegs: FormattedSegment[] = [];
+          rawSubSegs.forEach(seg => {
+            let txt = seg.text;
+            if (normalizedSegs.length === 0) {
+              txt = txt.replace(/^ +/, '');
+            } else if (normalizedSegs[normalizedSegs.length - 1].text.endsWith(' ')) {
+              txt = txt.replace(/^ +/, '');
+            }
+            if (txt) {
+              normalizedSegs.push({ ...seg, text: txt });
+            }
+          });
+          while (normalizedSegs.length > 0) {
+            const last = normalizedSegs[normalizedSegs.length - 1];
+            last.text = last.text.replace(/ +$/, '');
+            if (!last.text) normalizedSegs.pop();
+            else break;
+          }
+
+          const subText = normalizedSegs.map(s => s.text).join('').trim();
+          if (!subText) {
+            // Preserve intentional blank lines created by explicit <br> inside a block
+            if (subIdx > 0 && subIdx < subLines.length - 1) {
+              formattedLines.push({
+                segments: [{ text: '', isBold: false, isItalic: false, isUnderline: false }],
+                align: block.align,
+                headerLevel: block.headerLevel,
+                isListItem: false
               });
             }
-          });
-        });
+            return;
+          }
 
-        if (words.length === 0) return;
-
-        const maxLineWidth = pageWidth - 30; // 180mm inside 190mm box
-        let currentLineWords: StyledWord[] = [];
-        let isFirstLineOfBlock = true;
-
-        const getWordsWidth = (wordList: StyledWord[]) => {
-          let w = 0;
-          wordList.forEach(item => {
-            let fontStyle = 'normal';
-            if (item.isBold && item.isItalic) fontStyle = 'bolditalic';
-            else if (item.isBold) fontStyle = 'bold';
-            else if (item.isItalic) fontStyle = 'italic';
-
-            doc.setFont('helvetica', fontStyle);
-            doc.setFontSize(block.headerLevel > 0 ? (12 - block.headerLevel) : 9);
-            w += doc.getTextWidth(item.text);
-          });
-          return w;
-        };
-
-        const pushLine = (lineWords: StyledWord[], isFirst: boolean) => {
-          const lineSegments: FormattedSegment[] = [];
-          lineWords.forEach(w => {
-            const last = lineSegments[lineSegments.length - 1];
-            if (last && last.isBold === w.isBold && last.isItalic === w.isItalic && last.isUnderline === w.isUnderline) {
-              last.text += w.text;
-            } else {
-              lineSegments.push({ text: w.text, isBold: w.isBold, isItalic: w.isItalic, isUnderline: w.isUnderline });
-            }
-          });
-
-          formattedLines.push({
-            segments: lineSegments,
-            align: block.align,
-            isListItem: block.isListItem,
-            isFirstLineOfListItem: block.isListItem && isFirst,
-            headerLevel: block.headerLevel
-          });
-        };
-
-        words.forEach(word => {
-          const testLine = [...currentLineWords, word];
-          const allowedWidth = (block.isListItem && !isFirstLineOfBlock) ? (maxLineWidth - 5) : maxLineWidth;
-
-          if (currentLineWords.length === 0 || getWordsWidth(testLine) <= allowedWidth) {
-            currentLineWords.push(word);
-          } else {
-            pushLine(currentLineWords, isFirstLineOfBlock);
-            isFirstLineOfBlock = false;
-            if (word.text.trim() === '' && word.text.length > 0) {
-              currentLineWords = [];
-            } else {
-              currentLineWords = [word];
+          const segments: FormattedSegment[] = [];
+          if (block.isListItem && subIdx === 0) {
+            const prefix = block.listType === 'ordered' ? `${block.listIndex}. ` : '• ';
+            const startsWithNumber = /^\d+[\.\)]\s/.test(subText);
+            const startsWithBullet = /^[\u2022\u25CF\u2218\*\-]\s/.test(subText);
+            if (!startsWithNumber && !startsWithBullet) {
+              segments.push({ text: prefix, isBold: false, isItalic: false, isUnderline: false });
             }
           }
-        });
+          normalizedSegs.forEach(s => segments.push(s));
 
-        if (currentLineWords.length > 0) {
-          pushLine(currentLineWords, isFirstLineOfBlock);
-        }
+          interface StyledWord {
+            text: string;
+            isBold: boolean;
+            isItalic: boolean;
+            isUnderline: boolean;
+          }
+
+          const words: StyledWord[] = [];
+          segments.forEach(seg => {
+            const parts = seg.text.split(/( +)/);
+            parts.forEach(part => {
+              if (part) {
+                words.push({
+                  text: part,
+                  isBold: seg.isBold,
+                  isItalic: seg.isItalic,
+                  isUnderline: seg.isUnderline
+                });
+              }
+            });
+          });
+
+          if (words.length === 0) return;
+
+          const getWordsWidth = (wordList: StyledWord[]) => {
+            let w = 0;
+            wordList.forEach(item => {
+              setSegmentFont(item);
+              w += doc.getTextWidth(item.text);
+            });
+            return w;
+          };
+
+          // Break any single unbreakable word that exceeds max allowed line width
+          const splitOversizedWords: StyledWord[] = [];
+          const minAllowedWidth = block.isListItem ? (maxContentLineWidth - 4) : maxContentLineWidth;
+          words.forEach(word => {
+            setSegmentFont(word);
+            if (word.text.trim() && doc.getTextWidth(word.text) > minAllowedWidth) {
+              let chunk = '';
+              for (const ch of word.text) {
+                if (chunk && doc.getTextWidth(chunk + ch) > minAllowedWidth) {
+                  splitOversizedWords.push({ ...word, text: chunk });
+                  chunk = ch;
+                } else {
+                  chunk += ch;
+                }
+              }
+              if (chunk) splitOversizedWords.push({ ...word, text: chunk });
+            } else {
+              splitOversizedWords.push(word);
+            }
+          });
+
+          let currentLineWords: StyledWord[] = [];
+          let isFirstLineOfBlock = subIdx === 0;
+
+          const pushLine = (lineWords: StyledWord[], isFirst: boolean) => {
+            const trimmedWords = [...lineWords];
+            while (trimmedWords.length > 0 && !trimmedWords[trimmedWords.length - 1].text.trim()) {
+              trimmedWords.pop();
+            }
+            if (trimmedWords.length === 0) return;
+
+            const lineSegments: FormattedSegment[] = [];
+            trimmedWords.forEach(w => {
+              const last = lineSegments[lineSegments.length - 1];
+              if (last && last.isBold === w.isBold && last.isItalic === w.isItalic && last.isUnderline === w.isUnderline) {
+                last.text += w.text;
+              } else {
+                lineSegments.push({ text: w.text, isBold: w.isBold, isItalic: w.isItalic, isUnderline: w.isUnderline });
+              }
+            });
+
+            formattedLines.push({
+              segments: lineSegments,
+              align: block.align,
+              isListItem: block.isListItem,
+              isFirstLineOfListItem: block.isListItem && isFirst,
+              headerLevel: block.headerLevel
+            });
+          };
+
+          splitOversizedWords.forEach(word => {
+            const allowedWidth = (block.isListItem && !isFirstLineOfBlock) ? (maxContentLineWidth - 4) : maxContentLineWidth;
+            const testLine = [...currentLineWords, word];
+
+            if (currentLineWords.length === 0) {
+              if (word.text.trim()) {
+                currentLineWords.push(word);
+              }
+            } else if (getWordsWidth(testLine) <= allowedWidth) {
+              currentLineWords.push(word);
+            } else {
+              pushLine(currentLineWords, isFirstLineOfBlock);
+              isFirstLineOfBlock = false;
+              if (!word.text.trim()) {
+                currentLineWords = [];
+              } else {
+                currentLineWords = [word];
+              }
+            }
+          });
+
+          if (currentLineWords.length > 0) {
+            pushLine(currentLineWords, isFirstLineOfBlock);
+          }
+        });
       });
+
+      const isLineEmpty = (line: FormattedLine) => line.segments.every(s => !s.text.trim());
+      while (formattedLines.length > 0 && isLineEmpty(formattedLines[0])) {
+        formattedLines.shift();
+      }
+      while (formattedLines.length > 0 && isLineEmpty(formattedLines[formattedLines.length - 1])) {
+        formattedLines.pop();
+      }
 
       return formattedLines;
     };
 
     const formattedContentLines = parseHtmlToFormattedBlocks(training.content);
     const contentLineHeight = 5.0;
-    const contentH = Math.max(25, (formattedContentLines.length * contentLineHeight) + 10);
 
     const drawHeader = (startY: number) => {
       doc.setLineWidth(0.4);
@@ -13563,29 +13824,29 @@ Atenciosamente,
         } catch (e) {
           doc.setFont('helvetica', 'bold');
           doc.setFontSize(trainingTemplate.titleFontSize - 4);
-          doc.text(trainingTemplate.companyName, 12, startY + 6);
-          doc.text(trainingTemplate.subCompanyName, 12, startY + 11);
+          doc.text(sanitizePdfText(trainingTemplate.companyName), 12, startY + 6);
+          doc.text(sanitizePdfText(trainingTemplate.subCompanyName), 12, startY + 11);
           doc.setFontSize(trainingTemplate.baseFontSize - 5);
           doc.setFont('helvetica', 'normal');
-          doc.text(trainingTemplate.subtitle, 12, startY + 15);
+          doc.text(sanitizePdfText(trainingTemplate.subtitle), 12, startY + 15);
         }
       } else {
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(trainingTemplate.titleFontSize - 4);
-        doc.text(trainingTemplate.companyName, 12, startY + 6);
-        doc.text(trainingTemplate.subCompanyName, 12, startY + 11);
+        doc.text(sanitizePdfText(trainingTemplate.companyName), 12, startY + 6);
+        doc.text(sanitizePdfText(trainingTemplate.subCompanyName), 12, startY + 11);
         doc.setFontSize(trainingTemplate.baseFontSize - 5);
         doc.setFont('helvetica', 'normal');
-        doc.text(trainingTemplate.subtitle, 12, startY + 15);
+        doc.text(sanitizePdfText(trainingTemplate.subtitle), 12, startY + 15);
       }
 
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(trainingTemplate.titleFontSize);
-      doc.text('LISTA DE PRESENÇA', 110, startY + 11, { align: 'center' }); 
-      
+      doc.text('LISTA DE PRESENÇA', 110, startY + 11, { align: 'center' });
+
       doc.setFontSize(trainingTemplate.baseFontSize + 1);
       doc.setFont('helvetica', 'bold');
-      doc.text(trainingTemplate.formCode, 180, startY + 11, { align: 'center' });
+      doc.text(sanitizePdfText(trainingTemplate.formCode), 180, startY + 11, { align: 'center' });
     };
 
     const drawFooter = () => {
@@ -13594,7 +13855,7 @@ Atenciosamente,
         doc.setPage(i);
         doc.setFontSize(trainingTemplate.baseFontSize - 4);
         doc.setFont('helvetica', 'normal');
-        doc.text(trainingTemplate.footerText, 10, pageHeight - 8);
+        doc.text(sanitizePdfText(trainingTemplate.footerText), 10, pageHeight - 8);
         doc.text(`Página ${i} de ${pageCount}`, pageWidth - 10, pageHeight - 8, { align: 'right' });
       }
     };
@@ -13607,7 +13868,6 @@ Atenciosamente,
           drawHeader(y);
           y += 18;
         }
-        // Always reset to a default state, or caller must re-set
         doc.setFont('helvetica', 'normal');
         return true;
       }
@@ -13619,34 +13879,48 @@ Atenciosamente,
     y += 18;
 
     const rowH = 7;
+    const infoFontSize = trainingTemplate.baseFontSize - 2.5;
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(trainingTemplate.baseFontSize - 2.5);
+    doc.setFontSize(infoFontSize);
 
-    // Info Rows
+    // Info Rows (with automatic multi-line wrapping if text exceeds cell width)
     const infoRows = [
-      { label: 'TREINAMENTO:', val: training.training, cols: [50, 140] },
-      { label: 'DATA:', val: training.date.split('-').reverse().join('/'), label2: 'CARGA HORÁRIA (H):', val2: training.duration, cols: [50, 40, 60, 40] },
-      { label: 'LOCAL:', val: training.location, cols: [50, 140] },
-      { label: 'INSTRUTOR:', val: training.instructor, cols: [50, 140] }
+      { label: 'TREINAMENTO:', val: sanitizePdfText(training.training), cols: [50, 140] },
+      { label: 'DATA:', val: sanitizePdfText(training.date.split('-').reverse().join('/')), label2: 'CARGA HORÁRIA (H):', val2: sanitizePdfText(training.duration), cols: [50, 40, 60, 40] },
+      { label: 'LOCAL:', val: sanitizePdfText(training.location), cols: [50, 140] },
+      { label: 'INSTRUTOR:', val: sanitizePdfText(training.instructor), cols: [50, 140] }
     ];
 
     infoRows.forEach(row => {
-      checkPageBreak(rowH);
-      let xPos = 10;
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(infoFontSize);
       if (row.cols.length === 2) {
-        doc.rect(xPos, y, row.cols[0], rowH);
-        doc.text(row.label, xPos + 2, y + 4.5);
-        doc.rect(xPos + row.cols[0], y, row.cols[1], rowH);
-        doc.setFont('helvetica', 'normal');
-        doc.text(row.val, xPos + row.cols[0] + 2, y + 4.5);
+        const wrappedVal = doc.splitTextToSize(row.val, row.cols[1] - 4) as string[];
+        const actualRowH = Math.max(rowH, wrappedVal.length * 4.2 + 2.8);
+        checkPageBreak(actualRowH);
+        const xPos = 10;
+        doc.setLineWidth(0.4);
+        doc.setDrawColor(0);
+        doc.rect(xPos, y, row.cols[0], actualRowH);
         doc.setFont('helvetica', 'bold');
+        doc.text(row.label, xPos + 2, y + 4.5);
+        doc.rect(xPos + row.cols[0], y, row.cols[1], actualRowH);
+        doc.setFont('helvetica', 'normal');
+        wrappedVal.forEach((lineTxt, lIdx) => {
+          doc.text(lineTxt, xPos + row.cols[0] + 2, y + 4.5 + (lIdx * 4.2));
+        });
+        doc.setFont('helvetica', 'bold');
+        y += actualRowH;
       } else {
-        doc.rect(10, y, 50, rowH); doc.text('DATA:', 12, y + 4.5);
+        checkPageBreak(rowH);
+        doc.setLineWidth(0.4);
+        doc.setDrawColor(0);
+        doc.rect(10, y, 50, rowH); doc.setFont('helvetica', 'bold'); doc.text('DATA:', 12, y + 4.5);
         doc.rect(60, y, 40, rowH); doc.setFont('helvetica', 'normal'); doc.text(row.val, 62, y + 4.5);
         doc.rect(100, y, 60, rowH); doc.setFont('helvetica', 'bold'); doc.text('CARGA HORÁRIA (H):', 102, y + 4.5);
         doc.rect(160, y, 40, rowH); doc.setFont('helvetica', 'normal'); doc.text(row.val2 || '', 162, y + 4.5);
+        y += rowH;
       }
-      y += rowH;
     });
 
     y += 2; // Spacer
@@ -13665,33 +13939,42 @@ Atenciosamente,
     });
     y += rowH;
 
-    // Participants Rows with fixed row height of 9 and font size of 9 (no dynamic scaling)
+    // Participants Rows with fixed row height of 9 and font size of 9 (shrink-to-fit only if name overflows cell)
     const totalRows = Math.max(13, training.participants.length);
-    const participantRowH = 9; 
-    const textOffset = 6.0; // Perfectly centers size 9 font vertically in an 9px row height
+    const participantRowH = 9;
+    const textOffset = 6.0;
 
-    doc.setFont('helvetica', 'normal'); 
+    doc.setFont('helvetica', 'normal');
     doc.setFontSize(9);
     for (let i = 0; i < totalRows; i++) {
-        if (checkPageBreak(participantRowH)) {
-            // Re-apply participant font style after page break
-            doc.setFont('helvetica', 'normal');
-            doc.setFontSize(9);
-        }
-        const participant = training.participants[i];
-        let xPos = 10;
-        colWidths.forEach((w, j) => {
-            doc.rect(xPos, y, w, participantRowH);
-            if (participant) {
-                if (j === 0) doc.text((i + 1).toString().padStart(2, '0'), xPos + w/2, y + textOffset, { align: 'center' });
-                if (j === 1) doc.text(participant.registration, xPos + w/2, y + textOffset, { align: 'center' });
-                if (j === 2) doc.text(participant.name.toUpperCase(), xPos + 2, y + textOffset);
-            } else if (j === 0) {
-              doc.text((i + 1).toString().padStart(2, '0'), xPos + w/2, y + textOffset, { align: 'center' });
+      if (checkPageBreak(participantRowH)) {
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(9);
+      }
+      const participant = training.participants[i];
+      let xPos = 10;
+      colWidths.forEach((w, j) => {
+        doc.rect(xPos, y, w, participantRowH);
+        if (participant) {
+          if (j === 0) doc.text((i + 1).toString().padStart(2, '0'), xPos + w/2, y + textOffset, { align: 'center' });
+          if (j === 1) doc.text(sanitizePdfText(participant.registration), xPos + w/2, y + textOffset, { align: 'center' });
+          if (j === 2) {
+            const nameText = sanitizePdfText(participant.name.toUpperCase());
+            let nameFontSize = 9;
+            doc.setFontSize(nameFontSize);
+            while (nameFontSize > 6.5 && doc.getTextWidth(nameText) > w - 4) {
+              nameFontSize -= 0.5;
+              doc.setFontSize(nameFontSize);
             }
-            xPos += w;
-        });
-        y += participantRowH;
+            doc.text(nameText, xPos + 2, y + textOffset);
+            doc.setFontSize(9);
+          }
+        } else if (j === 0) {
+          doc.text((i + 1).toString().padStart(2, '0'), xPos + w/2, y + textOffset, { align: 'center' });
+        }
+        xPos += w;
+      });
+      y += participantRowH;
     }
 
     // Programming Content Section
@@ -13699,31 +13982,70 @@ Atenciosamente,
     checkPageBreak(16 + 25);
 
     // Programming Content Header
-    doc.rect(10, y, pageWidth - 20, 8);
+    doc.setLineWidth(0.4);
+    doc.setDrawColor(0);
+    doc.rect(10, y, boxWidth, 8);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(9);
     doc.text('Conteúdo Programático', pageWidth/2, y + 5.5, { align: 'center' });
     y += 8;
 
-    doc.rect(10, y, pageWidth - 20, 8);
+    doc.rect(10, y, boxWidth, 8);
     doc.setFontSize(8);
     doc.setFont('helvetica', 'normal');
     doc.text('Obs.: Preencha o conteúdo aplicado no treinamento ou curso', 12, y + 5);
     y += 8;
 
     if (formattedContentLines.length > 0) {
-      const boxLeftMargin = 15;
-      const boxRightMargin = pageWidth - 15;
-      const boxWidth = pageWidth - 20;
-
+      const topPad = 2.5;
+      const bottomPad = 3.5;
       let currentBoxStartY = y;
+      let isFirstContentPage = true;
+      y += topPad;
 
-      formattedContentLines.forEach((lineObj) => {
-        if (checkPageBreak(contentLineHeight)) {
-          currentBoxStartY = y;
+      const isLineEmpty = (line: typeof formattedContentLines[number]) =>
+        line.segments.every(s => !s.text.trim());
+
+      const closeCurrentContentBox = (minH: number) => {
+        const boxH = Math.max((y + bottomPad) - currentBoxStartY, minH);
+        doc.setDrawColor(0);
+        doc.setLineWidth(0.4);
+        doc.rect(10, currentBoxStartY, boxWidth, boxH);
+        return currentBoxStartY + boxH;
+      };
+
+      formattedContentLines.forEach((lineObj, idx) => {
+        if (isLineEmpty(lineObj)) {
+          // Do not insert an empty spacer line if it would fall at the end of a page and force a page break
+          if (y + contentLineHeight + bottomPad <= pageHeight - footerH) {
+            y += contentLineHeight;
+          }
+          return;
         }
 
-        const fontSize = lineObj.headerLevel ? (12 - lineObj.headerLevel) : 9;
+        if (y + contentLineHeight + bottomPad > pageHeight - footerH) {
+          // Close the box on the page we are leaving BEFORE adding the new page
+          closeCurrentContentBox(isFirstContentPage ? 20 : 12);
+          doc.addPage();
+          y = 10;
+          drawHeader(y);
+          y += 18;
+
+          // Draw continuation sub-header bar so every page has clear context and top border
+          doc.setDrawColor(0);
+          doc.setLineWidth(0.4);
+          doc.rect(10, y, boxWidth, 7);
+          doc.setFont('helvetica', 'bold');
+          doc.setFontSize(8.5);
+          doc.text('Conteúdo Programático (continuação)', pageWidth / 2, y + 4.8, { align: 'center' });
+          y += 7;
+
+          currentBoxStartY = y;
+          isFirstContentPage = false;
+          y += topPad;
+        }
+
+        const fontSize = lineObj.headerLevel ? Math.max(9, 12 - lineObj.headerLevel) : 9;
 
         // Calculate total width of all segments in lineObj
         let totalLineWidth = 0;
@@ -13745,12 +14067,12 @@ Atenciosamente,
         }
 
         if (lineObj.align === 'center') {
-          currentX = (pageWidth / 2) - (totalLineWidth / 2);
+          currentX = Math.max(boxLeftMargin, (pageWidth / 2) - (totalLineWidth / 2));
         } else if (lineObj.align === 'right') {
-          currentX = boxRightMargin - totalLineWidth;
+          currentX = Math.max(boxLeftMargin, boxRightMargin - totalLineWidth);
         }
 
-        const lineY = y + 4.5;
+        const lineY = y + 4.2;
 
         // Render each segment in the line
         lineObj.segments.forEach((seg) => {
@@ -13768,30 +14090,30 @@ Atenciosamente,
           if (seg.isUnderline) {
             doc.setLineWidth(0.2);
             doc.line(currentX, lineY + 0.5, currentX + segW, lineY + 0.5);
+            doc.setLineWidth(0.4);
           }
 
           currentX += segW;
         });
 
         y += contentLineHeight;
-        if (lineObj.isExtraSpacingAfter) {
-          y += 2.0;
+        if (lineObj.isExtraSpacingAfter && idx < formattedContentLines.length - 1) {
+          if (y + 2.0 + contentLineHeight + bottomPad <= pageHeight - footerH) {
+            y += 2.0;
+          }
         }
       });
 
-      // Ensure a minimum height for the box if lines were few
-      const renderH = y - currentBoxStartY;
-      const minBoxH = Math.max(renderH, 20);
-      doc.rect(10, currentBoxStartY, boxWidth, minBoxH);
-      if (minBoxH > renderH) {
-        y = currentBoxStartY + minBoxH;
-      }
+      // Close the final page's content box
+      y = closeCurrentContentBox(isFirstContentPage ? 20 : 12);
     } else {
       const emptyBoxH = 25;
-      doc.rect(10, y, pageWidth - 20, emptyBoxH);
+      doc.setLineWidth(0.4);
+      doc.setDrawColor(0);
+      doc.rect(10, y, boxWidth, emptyBoxH);
       doc.setFont('helvetica', 'italic');
       doc.setFontSize(9);
-      doc.text('Obs.: Conteúdo programático não preenchido', 15, y + 6.5);
+      doc.text('Obs.: Conteúdo programático não preenchido', 14, y + 6.5);
       y += emptyBoxH;
     }
 
