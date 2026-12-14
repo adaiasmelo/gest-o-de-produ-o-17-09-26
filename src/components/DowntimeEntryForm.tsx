@@ -47,6 +47,7 @@ export const DowntimeEntryForm: React.FC<DowntimeEntryFormProps> = ({
   const [durationMinutes, setDurationMinutes] = useState<number>(15);
   const [startTime, setStartTime] = useState<string>('');
   const [endTime, setEndTime] = useState<string>('');
+  const [noGoalAbatement, setNoGoalAbatement] = useState<boolean>(false);
 
   // Dropdown e pesquisa de palavras-chave
   const [isDropdownOpen, setIsDropdownOpen] = useState<boolean>(false);
@@ -144,6 +145,7 @@ export const DowntimeEntryForm: React.FC<DowntimeEntryFormProps> = ({
               durationMinutes: Number(durationMinutes),
               de: startTime,
               ate: endTime,
+              noGoalAbatement,
             }
           : r
       );
@@ -164,6 +166,7 @@ export const DowntimeEntryForm: React.FC<DowntimeEntryFormProps> = ({
         machine: machineName,
         operator: operatorName,
         shift: shiftName,
+        noGoalAbatement,
       };
       const updated = [newRecord, ...records];
       setRecords(updated);
@@ -177,6 +180,7 @@ export const DowntimeEntryForm: React.FC<DowntimeEntryFormProps> = ({
     setDurationMinutes(15);
     setStartTime('');
     setEndTime('');
+    setNoGoalAbatement(false);
   };
 
   // Carregar registro para edição
@@ -189,6 +193,7 @@ export const DowntimeEntryForm: React.FC<DowntimeEntryFormProps> = ({
     setDurationMinutes(record.durationMinutes || 0);
     setStartTime(record.de || '');
     setEndTime(record.ate || '');
+    setNoGoalAbatement(Boolean(record.noGoalAbatement));
   };
 
   // Cancelar edição
@@ -200,6 +205,7 @@ export const DowntimeEntryForm: React.FC<DowntimeEntryFormProps> = ({
     setDurationMinutes(15);
     setStartTime('');
     setEndTime('');
+    setNoGoalAbatement(false);
   };
 
   // Remover registro
@@ -562,6 +568,37 @@ export const DowntimeEntryForm: React.FC<DowntimeEntryFormProps> = ({
           </div>
         </div>
 
+        {/* Opção: Não abater tempo da parada na meta (Vacilo / Falha da Produção) */}
+        <label className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border cursor-pointer transition-all select-none ${
+          noGoalAbatement
+            ? 'bg-rose-100/90 border-rose-400 text-rose-950 shadow-2xs'
+            : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+        }`}>
+          <div className="flex items-center gap-2 min-w-0">
+            <input
+              type="checkbox"
+              checked={noGoalAbatement}
+              onChange={(e) => setNoGoalAbatement(e.target.checked)}
+              className="w-4 h-4 rounded border-slate-300 text-rose-600 focus:ring-rose-500 cursor-pointer shrink-0"
+            />
+            <div className="min-w-0">
+              <span className="text-xs font-black uppercase tracking-tight block">
+                Não abater na meta (Vacilo / Falha da Produção)
+              </span>
+              <span className={`text-[10px] font-semibold block ${noGoalAbatement ? 'text-rose-800' : 'text-slate-500'}`}>
+                {noGoalAbatement
+                  ? 'Tempo desta parada NÃO será descontado da meta — turno continua contando normalmente.'
+                  : 'Se marcado, o tempo desta parada não reduz a meta de produção.'}
+              </span>
+            </div>
+          </div>
+          <span className={`px-2 py-0.5 rounded-md text-[10px] font-black uppercase shrink-0 border ${
+            noGoalAbatement ? 'bg-rose-600 text-white border-rose-700' : 'bg-white text-slate-500 border-slate-200'
+          }`}>
+            {noGoalAbatement ? 'Sem Abatimento' : 'Abate Normal'}
+          </span>
+        </label>
+
         {/* Botão de Salvar Apontamento */}
         <div className="pt-2">
           <button
@@ -624,6 +661,13 @@ export const DowntimeEntryForm: React.FC<DowntimeEntryFormProps> = ({
                       {(item.de || item.ate) && (
                         <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-0.5 rounded">
                           {item.de || '--:--'} às {item.ate || '--:--'}
+                        </span>
+                      )}
+
+                      {item.noGoalAbatement && (
+                        <span className="text-[10px] font-black uppercase bg-rose-100 text-rose-800 border border-rose-300 px-2 py-0.5 rounded-md flex items-center gap-1">
+                          <AlertTriangle size={11} />
+                          Sem Abatimento na Meta
                         </span>
                       )}
                     </div>

@@ -308,6 +308,7 @@ export interface ParsedStop {
   de?: string;
   ate?: string;
   isAvulso?: boolean;
+  noGoalAbatement?: boolean;
 }
 
 export const getDiffMinutesBetweenTimes = (startTimeStr: string, endTimeStr: string): number => {
@@ -467,15 +468,21 @@ const getRawStopCombinedText = (item: any): string => {
     .trim();
 };
 
+export const isStopNoGoalAbatement = (item: any): boolean => {
+  return Boolean(item?.noGoalAbatement || item?.excludeFromGoalAbatement);
+};
+
 export interface RibbonStopBreakdownResult {
   totalStopsMin: number;
   deductibleStopsMin: number;
   includedInGoalStopsMin: number;
+  noAbatementFaultStopsMin: number;
 }
 
 /**
- * Calcula separadamente os minutos de paradas que abatem a meta e os minutos
+ * Calcula separadamente os minutos de paradas que abatem a meta, os minutos
  * de Troca de Jumbo / Intervalo / Descanso (já incluídos na meta — contam como máquina rodando)
+ * e os minutos marcados como "Não abater na meta (Falha/Vacilo da Produção)"
  * a partir dos arrays de paradas usados no formulário de Corte de Fita.
  */
 export const calculateRibbonStopBreakdownFromArrays = (
@@ -489,12 +496,17 @@ export const calculateRibbonStopBreakdownFromArrays = (
   let totalStopsMin = 0;
   let deductibleStopsMin = 0;
   let includedInGoalStopsMin = 0;
+  let noAbatementFaultStopsMin = 0;
 
   const classifyArray = (arr: any[], deductBeforeNov: boolean) => {
     (Array.isArray(arr) ? arr : []).forEach((item) => {
       const dur = getRawStopDurationMinutes(item);
       if (dur <= 0) return;
       totalStopsMin += dur;
+      if (isStopNoGoalAbatement(item)) {
+        noAbatementFaultStopsMin += dur;
+        return;
+      }
       const text = getRawStopCombinedText(item);
       const isBreak = isBreakOrMealStoppage(text);
       const isIncluded = isBreak || (isFromNov2026 && isRibbonIncludedInGoalStoppage(text));
@@ -514,6 +526,7 @@ export const calculateRibbonStopBreakdownFromArrays = (
     totalStopsMin,
     deductibleStopsMin,
     includedInGoalStopsMin,
+    noAbatementFaultStopsMin,
   };
 };
 
@@ -579,7 +592,8 @@ export const parseStopsFromField = (motivo: string | undefined, totalMin: number
             durationMinutes: duration,
             de: item.de || '',
             ate: item.ate || '',
-            isAvulso: Boolean(item.isAvulso || (!item.de && !item.ate))
+            isAvulso: Boolean(item.isAvulso || (!item.de && !item.ate)),
+            noGoalAbatement: isStopNoGoalAbatement(item),
           };
         });
       }
@@ -655,6 +669,7 @@ export interface ExtrusionStoppageAbatementResult {
   totalStopMinutes: number;
   breakMinutes: number;
   nonCleaningMinutes: number;
+  nonAbatedFaultMinutes: number;
   cleaningTotalMinutes: number;
   allowedCleaningMinutes: number;
   excessCleaningMinutes: number;
@@ -665,11 +680,13 @@ export interface ExtrusionStoppageAbatementResult {
 
 /**
  * Calcula o tempo útil de produção (sobre jornada de 12h = 720 min) e a avaliação de limpeza:
+ * - Paradas marcadas com `noGoalAbatement` ("Não abater na meta / Falha da Produção") NÃO descontam da jornada de 12h,
+ *   mantendo o tempo normal e a meta integral para identificar quando a meta não foi atingida.
  * - Paradas de INTERVALO / DESCANSO / REFEIÇÃO já estão incluídas na meta e NÃO descontam da jornada de 12h.
  * - Todas as demais paradas que NÃO são de limpeza (Manutenção, Processo, Outros — queda de energia, aquecimento de água, raio, etc.)
  *   descontam 100% dos minutos da jornada de 12h.
  * - Paradas de limpeza (matriz, cabeçote, rosca, rolo, tela, bico):
- *   • Até 30 min por evento individual descontam do tempo de produção.
+ *   • Até 30 min por evento individual descontam do tempo de produção (exceto se marcadas com `noGoalAbatement`).
  *   • O tempo que exceder 30 min em cada limpeza NÃO desconta da meta e aciona desconto no bônus.
  */
 export const evaluateExtrusionStoppageAbatement = (
@@ -677,8 +694,10 @@ export const evaluateExtrusionStoppageAbatement = (
   shiftHours = 12
 ): ExtrusionStoppageAbatementResult => {
   const cleaningEval = evaluateCleaningStoppages(allStops);
+  let totalStopMinutes = 0;
   let breakMinutes = 0;
   let nonCleaningMinutes = 0;
+  let nonAbatedFaultMinutes = 0;
   let cleaningTotalMinutes = 0;
   let allowedCleaningMinutes = 0;
   let excessCleaningMinutes = 0;
@@ -686,20 +705,25 @@ export const evaluateExtrusionStoppageAbatement = (
   allStops.forEach((s) => {
     const dur = Math.max(0, Number(s.durationMinutes) || 0);
     if (dur <= 0) return;
+    totalStopMinutes += dur;
     const stopText = s.rawCombinedText || s.motivo;
     if (isBreakOrMealStoppage(stopText)) {
       breakMinutes += dur;
     } else if (isCleaningStoppageReason(stopText)) {
       cleaningTotalMinutes += dur;
-      const allowed = Math.min(30, dur);
-      allowedCleaningMinutes += allowed;
       excessCleaningMinutes += Math.max(0, dur - 30);
+      if (s.noGoalAbatement) {
+        nonAbatedFaultMinutes += dur;
+      } else {
+        allowedCleaningMinutes += Math.min(30, dur);
+      }
+    } else if (s.noGoalAbatement) {
+      nonAbatedFaultMinutes += dur;
     } else {
       nonCleaningMinutes += dur;
     }
   });
 
-  const totalStopMinutes = breakMinutes + nonCleaningMinutes + cleaningTotalMinutes;
   const totalAbatedMinutes = nonCleaningMinutes + allowedCleaningMinutes;
   const effectiveOperatingHours = Math.max(0, shiftHours - totalAbatedMinutes / 60);
 
@@ -707,6 +731,7 @@ export const evaluateExtrusionStoppageAbatement = (
     totalStopMinutes,
     breakMinutes,
     nonCleaningMinutes,
+    nonAbatedFaultMinutes,
     cleaningTotalMinutes,
     allowedCleaningMinutes,
     excessCleaningMinutes,
@@ -882,6 +907,7 @@ export interface RecalculatedRibbonTargetResult {
   totalStopsMin: number;
   deductibleStopsMin: number;
   includedInGoalStopsMin: number;
+  noAbatementFaultStopsMin: number;
   generalObservationMinutes: number;
   generalObservationDeductedMin: number;
   wasRecalculated: boolean;
@@ -948,13 +974,16 @@ export const recalculateNov2026RibbonTargets = (entry: {
     let total = 0;
     let deductible = 0;
     let included = 0;
+    let faultNoAbate = 0;
 
     if (parsed.length > 0) {
       parsed.forEach((p) => {
         const dur = Math.max(0, Number(p.durationMinutes) || 0);
         if (dur <= 0) return;
         total += dur;
-        if (isFromNov2026 && isRibbonIncludedInGoalStoppage(p.rawCombinedText || p.motivo)) {
+        if (p.noGoalAbatement) {
+          faultNoAbate += dur;
+        } else if (isFromNov2026 && isRibbonIncludedInGoalStoppage(p.rawCombinedText || p.motivo)) {
           included += dur;
         } else {
           deductible += dur;
@@ -981,7 +1010,7 @@ export const recalculateNov2026RibbonTargets = (entry: {
       deductible = storedMin;
     }
 
-    return { total, deductible, included };
+    return { total, deductible, included, faultNoAbate };
   };
 
   const mCat = classifyCategoryStops(entry.manutencaoMotivo, entry.manutencaoMin);
@@ -992,6 +1021,7 @@ export const recalculateNov2026RibbonTargets = (entry: {
   let totalStopsMin = categorizedSum;
   let deductibleStopsMin = mCat.deductible + pCat.deductible + oCat.deductible;
   let includedInGoalStopsMin = mCat.included + pCat.included + oCat.included;
+  const noAbatementFaultStopsMin = mCat.faultNoAbate + pCat.faultNoAbate + oCat.faultNoAbate;
 
   if (categorizedSum === 0 && (Number(entry.stoppedMinutes) || 0) > 0) {
     const legacyMin = Number(entry.stoppedMinutes) || 0;
@@ -1036,7 +1066,8 @@ export const recalculateNov2026RibbonTargets = (entry: {
   const effectiveStoppedMinForGoal = deductibleStopsMin + generalObservationDeductedMin;
 
   if (!isFromNov2026 || entry.isNoWorkDay || entry.isMaintenanceEntry) {
-    const netH = Number(entry.netWorkingHours) || Math.max(0, Number((8.8 - totalStopsMin / 60).toFixed(2)));
+    const legacyDeductible = Math.max(0, totalStopsMin - noAbatementFaultStopsMin);
+    const netH = Number(entry.netWorkingHours) || Math.max(0, Number((8.8 - legacyDeductible / 60).toFixed(2)));
     const avail = Number(entry.availabilityFactor) || (8.8 > 0 ? Math.min(1, Math.max(0, netH / 8.8)) : 1);
     const effective = storedTarget || nominalBase;
     return {
@@ -1046,8 +1077,9 @@ export const recalculateNov2026RibbonTargets = (entry: {
       netWorkingHours: netH,
       availabilityFactor: avail,
       totalStopsMin,
-      deductibleStopsMin: totalStopsMin,
+      deductibleStopsMin: legacyDeductible,
       includedInGoalStopsMin: 0,
+      noAbatementFaultStopsMin,
       generalObservationMinutes: rawObsMinutes,
       generalObservationDeductedMin: 0,
       wasRecalculated: false,
@@ -1071,6 +1103,7 @@ export const recalculateNov2026RibbonTargets = (entry: {
       totalStopsMin,
       deductibleStopsMin,
       includedInGoalStopsMin,
+      noAbatementFaultStopsMin,
       generalObservationMinutes: rawObsMinutes,
       generalObservationDeductedMin,
       wasRecalculated: true,
@@ -1093,6 +1126,7 @@ export const recalculateNov2026RibbonTargets = (entry: {
     totalStopsMin,
     deductibleStopsMin,
     includedInGoalStopsMin,
+    noAbatementFaultStopsMin,
     generalObservationMinutes: rawObsMinutes,
     generalObservationDeductedMin,
     wasRecalculated: true,
@@ -1114,6 +1148,7 @@ export interface EremaProductivityEvaluation {
   totalStopsMin: number;
   deductibleStopsMin: number;
   includedInGoalStopsMin: number;
+  noAbatementFaultStopsMin: number;
   effectiveOperatingHours: number;
   attainmentPercent: number;
   isGoalMet: boolean;
@@ -1158,13 +1193,16 @@ export const evaluateEremaProductivityAndStops = (entry: {
     let total = 0;
     let deductible = 0;
     let included = 0;
+    let faultNoAbate = 0;
 
     if (parsed.length > 0) {
       parsed.forEach((p) => {
         const dur = Math.max(0, Number(p.durationMinutes) || 0);
         if (dur <= 0) return;
         total += dur;
-        if (isExcludedStop(p.rawCombinedText || p.motivo)) {
+        if (p.noGoalAbatement) {
+          faultNoAbate += dur;
+        } else if (isExcludedStop(p.rawCombinedText || p.motivo)) {
           included += dur;
         } else {
           deductible += dur;
@@ -1194,7 +1232,7 @@ export const evaluateEremaProductivityAndStops = (entry: {
       }
     }
 
-    return { total, deductible, included };
+    return { total, deductible, included, faultNoAbate };
   };
 
   const mCat = classifyEremaStops(entry.manutencaoMotivo, entry.manutencaoMin);
@@ -1212,6 +1250,7 @@ export const evaluateEremaProductivityAndStops = (entry: {
   const totalStopsMin = manutMin + procMin + outMin;
   const deductibleStopsMin = deductibleManutMin + deductibleProcMin + deductibleOutMin;
   const includedInGoalStopsMin = mCat.included + pCat.included + oCat.included;
+  const noAbatementFaultStopsMin = mCat.faultNoAbate + pCat.faultNoAbate + oCat.faultNoAbate;
 
   const effectiveOperatingHours = Math.max(0, 12 - deductibleStopsMin / 60);
   const deductedStoppageKg = Math.round(baseGoalKg * (deductibleStopsMin / 720));
@@ -1237,6 +1276,7 @@ export const evaluateEremaProductivityAndStops = (entry: {
     totalStopsMin,
     deductibleStopsMin,
     includedInGoalStopsMin,
+    noAbatementFaultStopsMin,
     effectiveOperatingHours,
     attainmentPercent,
     isGoalMet,
@@ -1250,6 +1290,7 @@ export interface TapeProductivityEvaluation {
   totalStopsMin: number;
   deductibleStopsMin: number;
   includedInGoalStopsMin: number;
+  noAbatementFaultStopsMin: number;
   generalObservationMinutes: number;
   generalObservationDeductedMin: number;
   netWorkingHours: number;
@@ -1358,6 +1399,7 @@ export const evaluateTapeProductivityAndLosses = (entry: {
     totalStopsMin: recalc.totalStopsMin,
     deductibleStopsMin: recalc.deductibleStopsMin,
     includedInGoalStopsMin: recalc.includedInGoalStopsMin,
+    noAbatementFaultStopsMin: recalc.noAbatementFaultStopsMin,
     generalObservationMinutes: recalc.generalObservationMinutes,
     generalObservationDeductedMin: recalc.generalObservationDeductedMin,
     netWorkingHours: recalc.netWorkingHours,
@@ -1440,18 +1482,20 @@ export const evaluateEmployeeDailyGoalEntry = (entry: any): DailyGoalAuditItem =
     const tapeEval = evaluateTapeProductivityAndLosses(entry);
     const deficit = Math.max(0, tapeEval.targetDailyM2 - tapeEval.producedM2);
     const surplus = Math.max(0, tapeEval.producedM2 - tapeEval.targetDailyM2);
-    const baseStopsSummary =
-      tapeEval.deductibleStopsMin > 0 && tapeEval.includedInGoalStopsMin > 0
-        ? `Paradas: ${tapeEval.deductibleStopsMin}m (Abat.) | ${tapeEval.includedInGoalStopsMin}m (Jumbo/Interv. s/ abat.)`
-        : tapeEval.deductibleStopsMin > 0
-          ? `Paradas: ${tapeEval.deductibleStopsMin}m (Abat.)`
-          : tapeEval.includedInGoalStopsMin > 0
-            ? `0m abat. (${tapeEval.includedInGoalStopsMin}m Jumbo/Interv. rodando)`
-            : '';
-    const obsDiscountPart = tapeEval.generalObservationDeductedMin > 0
-      ? `Obs. Gerais: -${tapeEval.generalObservationDeductedMin}m (50% de ${tapeEval.generalObservationMinutes}m)`
-      : '';
-    const stopsSummary = [baseStopsSummary, obsDiscountPart].filter(Boolean).join(' | ') || '0 min';
+    const fitaSummaryParts: string[] = [];
+    if (tapeEval.deductibleStopsMin > 0) {
+      fitaSummaryParts.push(`Paradas: ${tapeEval.deductibleStopsMin}m (Abat.)`);
+    }
+    if (tapeEval.noAbatementFaultStopsMin > 0) {
+      fitaSummaryParts.push(`Falha Prod.: ${tapeEval.noAbatementFaultStopsMin}m (s/ abat.)`);
+    }
+    if (tapeEval.includedInGoalStopsMin > 0) {
+      fitaSummaryParts.push(`${tapeEval.includedInGoalStopsMin}m (Jumbo/Interv. s/ abat.)`);
+    }
+    if (tapeEval.generalObservationDeductedMin > 0) {
+      fitaSummaryParts.push(`Obs. Gerais: -${tapeEval.generalObservationDeductedMin}m (50% de ${tapeEval.generalObservationMinutes}m)`);
+    }
+    const stopsSummary = fitaSummaryParts.join(' | ') || '0 min';
 
     return {
       id: String(entry?.id || `${entryDate}_${entry?.machine || 'Fita'}`),
@@ -1503,6 +1547,9 @@ export const evaluateEmployeeDailyGoalEntry = (entry: any): DailyGoalAuditItem =
     const eStops = eremaEval.deductibleStopsMin;
     const eremaSummaryParts: string[] = [];
     if (eStops > 0) eremaSummaryParts.push(`Paradas: ${eStops}m (Abat.)`);
+    if (eremaEval.noAbatementFaultStopsMin > 0) {
+      eremaSummaryParts.push(`Falha Prod.: ${eremaEval.noAbatementFaultStopsMin}m (s/ abat.)`);
+    }
     if (eremaEval.includedInGoalStopsMin > 0) {
       eremaSummaryParts.push(`Interv.: ${eremaEval.includedInGoalStopsMin}m (s/ abat.)`);
     }
@@ -1569,6 +1616,9 @@ export const evaluateEmployeeDailyGoalEntry = (entry: any): DailyGoalAuditItem =
   }
   if (abatement.nonCleaningMinutes > 0) {
     stopsParts.push(`Paradas: ${abatement.nonCleaningMinutes}m (Abat.)`);
+  }
+  if (abatement.nonAbatedFaultMinutes > 0) {
+    stopsParts.push(`Falha Prod.: ${abatement.nonAbatedFaultMinutes}m (s/ abat.)`);
   }
   if (abatement.breakMinutes > 0) {
     stopsParts.push(`Interv.: ${abatement.breakMinutes}m (s/ abat.)`);

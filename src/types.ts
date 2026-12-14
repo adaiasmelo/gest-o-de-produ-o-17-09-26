@@ -564,6 +564,7 @@ export interface DowntimeRecord {
   machine?: string;
   operator?: string;
   shift?: string;
+  noGoalAbatement?: boolean;
 }
 
 export interface StopItem {
@@ -578,6 +579,7 @@ export interface StopItem {
   justification?: string;
   durationMinutes?: number;
   isAvulso?: boolean;
+  noGoalAbatement?: boolean;
   category?: string;
   component?: string;
   defect?: string;

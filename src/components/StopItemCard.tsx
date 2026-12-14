@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { Trash2, Clock, Zap, Plus } from 'lucide-react';
+import { Trash2, Clock, Zap, Plus, AlertTriangle } from 'lucide-react';
 import { StopItem } from '../types';
 import { ReasonInputWithSave } from './ReasonInputWithSave';
 
@@ -72,9 +72,12 @@ export const StopItemCard: React.FC<StopItemCardProps> = ({
     onUpdate(stop.id, 'durationMinutes', nextVal);
   };
 
-  // Cores de fundo por tipo
-  const typeBadgeColor =
-    type === 'manutencao'
+  const isNoAbatement = Boolean(stop.noGoalAbatement);
+
+  // Cores de fundo por tipo (destaque em vermelho quando marcado para não abater na meta)
+  const typeBadgeColor = isNoAbatement
+    ? 'border-rose-400 bg-rose-50/70'
+    : type === 'manutencao'
       ? 'border-orange-300 bg-orange-50/70'
       : type === 'processo'
       ? 'border-blue-300 bg-blue-50/70'
@@ -226,6 +229,46 @@ export const StopItemCard: React.FC<StopItemCardProps> = ({
           </button>
         </div>
       )}
+
+      {/* Opção: Parada por Vacilo / Falha da Produção (NÃO abater tempo da meta) */}
+      <div className="pt-1">
+        <label
+          className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border cursor-pointer transition-all select-none ${
+            isNoAbatement
+              ? 'bg-rose-100/90 border-rose-400 text-rose-950 shadow-2xs'
+              : 'bg-slate-50/80 border-slate-200 text-slate-700 hover:bg-slate-100'
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <input
+              type="checkbox"
+              checked={isNoAbatement}
+              onChange={(e) => onUpdate(stop.id, 'noGoalAbatement', e.target.checked)}
+              className="w-4 h-4 rounded border-slate-300 text-rose-600 focus:ring-rose-500 cursor-pointer shrink-0"
+            />
+            <div className="min-w-0">
+              <span className="text-[10px] font-black uppercase tracking-tight flex items-center gap-1 flex-wrap">
+                <AlertTriangle size={11} className={isNoAbatement ? 'text-rose-600 shrink-0' : 'text-slate-400 shrink-0'} />
+                <span>Não abater na meta (Vacilo / Falha da Produção)</span>
+              </span>
+              <span className={`block text-[8.5px] font-semibold leading-tight ${isNoAbatement ? 'text-rose-800' : 'text-slate-500'}`}>
+                {isNoAbatement
+                  ? 'Tempo desta parada NÃO será descontado da meta — turno continua contando normalmente.'
+                  : 'Se marcado, o tempo desta parada não reduz a meta de produção.'}
+              </span>
+            </div>
+          </div>
+          <span
+            className={`px-2 py-0.5 rounded-md text-[8px] font-black uppercase shrink-0 border ${
+              isNoAbatement
+                ? 'bg-rose-600 text-white border-rose-700'
+                : 'bg-white text-slate-500 border-slate-200'
+            }`}
+          >
+            {isNoAbatement ? 'Sem Abatimento' : 'Abate Normal'}
+          </span>
+        </label>
+      </div>
 
       {/* Justificativa Detalhada da Parada por Escrito (como e por que aconteceu) */}
       <div className="space-y-1.5 pt-2 border-t border-slate-200/80">

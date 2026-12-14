@@ -6203,7 +6203,8 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
               explicacao: written,
               justification: written,
               isAvulso: Boolean(item.isAvulso || (!item.de && !item.ate && (duration > 0 || min > 0))),
-              durationMinutes: duration > 0 ? duration : (min > 0 && !item.de && !item.ate ? min : 0)
+              durationMinutes: duration > 0 ? duration : (min > 0 && !item.de && !item.ate ? min : 0),
+              noGoalAbatement: Boolean(item.noGoalAbatement || item.excludeFromGoalAbatement),
             };
           });
         }
@@ -6221,7 +6222,8 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
         explicacao: motivo || '',
         justification: motivo || '',
         isAvulso: true,
-        durationMinutes: min
+        durationMinutes: min,
+        noGoalAbatement: false,
       }];
     }
     return [];
@@ -8302,7 +8304,8 @@ Atenciosamente,
       ate,
       motivo,
       explicacao: motivo,
-      durationMinutes: defaultMinutes
+      durationMinutes: defaultMinutes,
+      noGoalAbatement: false,
     };
     if (type === 'manutencao') {
       setRibbonManutencaoStops(prev => [newItem, ...prev]);
@@ -8356,7 +8359,7 @@ Atenciosamente,
     setEditingRibbonId(null);
   };
 
-  const handleUpdateRibbonStop = (type: 'manutencao' | 'processo' | 'outros', id: string, field: keyof StopItem, value: string) => {
+  const handleUpdateRibbonStop = (type: 'manutencao' | 'processo' | 'outros', id: string, field: keyof StopItem, value: any) => {
     const updateFn = (prev: StopItem[]) => prev.map(item => {
       if (item.id !== id) return item;
       const updated: StopItem = { ...item, [field]: value };
@@ -22365,7 +22368,7 @@ Atenciosamente,
                               const isFullPeriod = stop.de === '07:30' && stop.ate === '17:18' && Number(stop.durationMinutes) === 528;
                               const min = isFullPeriod ? 528 : getDiffMinutes(stop.de, stop.ate);
                               return (
-                                <div key={stop.id} className="p-4 bg-white border border-orange-200/80 rounded-2xl space-y-3 shadow-2xs">
+                                <div key={stop.id} className={`p-4 border rounded-2xl space-y-3 shadow-2xs transition-all ${stop.noGoalAbatement ? 'bg-rose-50/70 border-rose-400' : 'bg-white border-orange-200/80'}`}>
                                   <div className="flex flex-wrap items-center justify-between gap-3">
                                     <div className="flex items-center gap-2 flex-wrap">
                                       <span className="text-xs font-black text-slate-500 uppercase">Horário:</span>
@@ -22397,6 +22400,36 @@ Atenciosamente,
                                       </button>
                                     </div>
                                   </div>
+
+                                  <label className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border cursor-pointer transition-all select-none ${
+                                    stop.noGoalAbatement
+                                      ? 'bg-rose-100/90 border-rose-400 text-rose-950 shadow-2xs'
+                                      : 'bg-slate-50/80 border-slate-200 text-slate-700 hover:bg-slate-100'
+                                  }`}>
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      <input
+                                        type="checkbox"
+                                        checked={Boolean(stop.noGoalAbatement)}
+                                        onChange={(e) => handleUpdateRibbonStop('manutencao', stop.id, 'noGoalAbatement', e.target.checked)}
+                                        className="w-4 h-4 rounded border-slate-300 text-rose-600 focus:ring-rose-500 cursor-pointer shrink-0"
+                                      />
+                                      <div className="min-w-0">
+                                        <span className="text-[11px] font-black uppercase tracking-tight block">
+                                          Não abater na meta (Vacilo / Falha da Produção)
+                                        </span>
+                                        <span className={`text-[9.5px] font-semibold block ${stop.noGoalAbatement ? 'text-rose-800' : 'text-slate-500'}`}>
+                                          {stop.noGoalAbatement
+                                            ? 'Tempo desta parada NÃO será descontado da meta — turno continua contando normalmente.'
+                                            : 'Se marcado, esta parada não reduz a meta diária de produção.'}
+                                        </span>
+                                      </div>
+                                    </div>
+                                    <span className={`px-2 py-0.5 rounded-md text-[9px] font-black uppercase shrink-0 border ${
+                                      stop.noGoalAbatement ? 'bg-rose-600 text-white border-rose-700' : 'bg-white text-slate-500 border-slate-200'
+                                    }`}>
+                                      {stop.noGoalAbatement ? 'Sem Abatimento' : 'Abate Normal'}
+                                    </span>
+                                  </label>
 
                                   <div className="space-y-1.5 pt-1">
                                     <ReasonInputWithSave
@@ -22626,8 +22659,8 @@ Atenciosamente,
 
                           </div>
 
-                          {/* Barra de impacto de paradas no horário e na meta (Troca de Jumbo e Intervalo contam como máquina rodando) */}
-                          {(proportionalGoalsResult.stoppedMinutes > 0 || totalRibbonIncludedInGoalStopsMinutes > 0) && (
+                          {/* Barra de impacto de paradas no horário e na meta (Troca de Jumbo, Intervalo e Falha da Produção não abatem a meta) */}
+                          {(proportionalGoalsResult.stoppedMinutes > 0 || totalRibbonIncludedInGoalStopsMinutes > 0 || ribbonStopBreakdown.noAbatementFaultStopsMin > 0) && (
                             <div className="bg-amber-50/90 border border-amber-300 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[10px] animate-in fade-in duration-150">
                               <div className="flex items-center gap-2 font-black text-amber-950">
                                 <Clock className="w-4 h-4 text-amber-600 shrink-0" />
@@ -22642,6 +22675,11 @@ Atenciosamente,
                                   {totalRibbonIncludedInGoalStopsMinutes > 0 && (
                                     <span className="block text-[9px] text-indigo-800 font-bold mt-0.5">
                                       • {totalRibbonIncludedInGoalStopsMinutes} min de Troca de Jumbo / Intervalo já inclusos na meta (contabilizados como máquina rodando, sem abater a meta)
+                                    </span>
+                                  )}
+                                  {ribbonStopBreakdown.noAbatementFaultStopsMin > 0 && (
+                                    <span className="block text-[9px] text-rose-800 font-bold mt-0.5">
+                                      • {ribbonStopBreakdown.noAbatementFaultStopsMin} min marcados como Vacilo / Falha da Produção (NÃO abatem a meta — tempo normal mantido)
                                     </span>
                                   )}
                                 </div>
@@ -23352,7 +23390,12 @@ Atenciosamente,
                                 <span>Abatimento Ativo no Horário Geral & Meta da Fita</span>
                                 {totalRibbonStopsMinutes > 0 && (
                                   <span className="px-2 py-0.5 rounded-full bg-amber-200 text-amber-900 font-black text-[9px] uppercase">
-                                    {totalRibbonStopsMinutes} min parados
+                                    {totalRibbonStopsMinutes} min parados ({totalRibbonDeductibleStopsMinutes} min abatem)
+                                  </span>
+                                )}
+                                {ribbonStopBreakdown.noAbatementFaultStopsMin > 0 && (
+                                  <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-900 border border-rose-300 font-black text-[9px] uppercase">
+                                    {ribbonStopBreakdown.noAbatementFaultStopsMin} min s/ abat. (Falha Prod.)
                                   </span>
                                 )}
                                 {ribbonGeneralObsDeductedMinutes > 0 && (
@@ -23403,7 +23446,7 @@ Atenciosamente,
                               {ribbonManutencaoStops.map((stop) => {
                                 const min = getDiffMinutes(stop.de, stop.ate);
                                 return (
-                                  <div key={stop.id} className="p-4 bg-slate-50/90 border border-slate-200/80 rounded-2xl space-y-3 shadow-2xs">
+                                  <div key={stop.id} className={`p-4 border rounded-2xl space-y-3 shadow-2xs transition-all ${stop.noGoalAbatement ? 'bg-rose-50/70 border-rose-400' : 'bg-slate-50/90 border-slate-200/80'}`}>
                                     <div className="flex flex-wrap items-center justify-between gap-3">
                                       <div className="flex items-center gap-2 flex-wrap">
                                         <span className="text-xs font-black text-slate-500 uppercase">Horário:</span>
@@ -23435,6 +23478,36 @@ Atenciosamente,
                                         </button>
                                       </div>
                                     </div>
+
+                                    <label className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border cursor-pointer transition-all select-none ${
+                                      stop.noGoalAbatement
+                                        ? 'bg-rose-100/90 border-rose-400 text-rose-950 shadow-2xs'
+                                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                                    }`}>
+                                      <div className="flex items-center gap-2 min-w-0">
+                                        <input
+                                          type="checkbox"
+                                          checked={Boolean(stop.noGoalAbatement)}
+                                          onChange={(e) => handleUpdateRibbonStop('manutencao', stop.id, 'noGoalAbatement', e.target.checked)}
+                                          className="w-4 h-4 rounded border-slate-300 text-rose-600 focus:ring-rose-500 cursor-pointer shrink-0"
+                                        />
+                                        <div className="min-w-0">
+                                          <span className="text-[11px] font-black uppercase tracking-tight block">
+                                            Não abater na meta (Vacilo / Falha da Produção)
+                                          </span>
+                                          <span className={`text-[9.5px] font-semibold block ${stop.noGoalAbatement ? 'text-rose-800' : 'text-slate-500'}`}>
+                                            {stop.noGoalAbatement
+                                              ? 'Tempo desta parada NÃO será descontado da meta — turno continua contando normalmente.'
+                                              : 'Se marcado, esta parada não reduz a meta diária de produção.'}
+                                          </span>
+                                        </div>
+                                      </div>
+                                      <span className={`px-2 py-0.5 rounded-md text-[9px] font-black uppercase shrink-0 border ${
+                                        stop.noGoalAbatement ? 'bg-rose-600 text-white border-rose-700' : 'bg-slate-50 text-slate-500 border-slate-200'
+                                      }`}>
+                                        {stop.noGoalAbatement ? 'Sem Abatimento' : 'Abate Normal'}
+                                      </span>
+                                    </label>
 
                                     <div className="space-y-1.5 pt-1">
                                       <ReasonInputWithSave
@@ -23485,7 +23558,7 @@ Atenciosamente,
                               {ribbonProcessoStops.map((stop) => {
                                 const min = getDiffMinutes(stop.de, stop.ate);
                                 return (
-                                  <div key={stop.id} className="p-4 bg-slate-50/90 border border-slate-200/80 rounded-2xl space-y-3 shadow-2xs">
+                                  <div key={stop.id} className={`p-4 border rounded-2xl space-y-3 shadow-2xs transition-all ${stop.noGoalAbatement ? 'bg-rose-50/70 border-rose-400' : 'bg-slate-50/90 border-slate-200/80'}`}>
                                     <div className="flex flex-wrap items-center justify-between gap-3">
                                       <div className="flex items-center gap-2 flex-wrap">
                                         <span className="text-xs font-black text-slate-500 uppercase">Horário:</span>
@@ -23517,6 +23590,36 @@ Atenciosamente,
                                         </button>
                                       </div>
                                     </div>
+
+                                    <label className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border cursor-pointer transition-all select-none ${
+                                      stop.noGoalAbatement
+                                        ? 'bg-rose-100/90 border-rose-400 text-rose-950 shadow-2xs'
+                                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                                    }`}>
+                                      <div className="flex items-center gap-2 min-w-0">
+                                        <input
+                                          type="checkbox"
+                                          checked={Boolean(stop.noGoalAbatement)}
+                                          onChange={(e) => handleUpdateRibbonStop('processo', stop.id, 'noGoalAbatement', e.target.checked)}
+                                          className="w-4 h-4 rounded border-slate-300 text-rose-600 focus:ring-rose-500 cursor-pointer shrink-0"
+                                        />
+                                        <div className="min-w-0">
+                                          <span className="text-[11px] font-black uppercase tracking-tight block">
+                                            Não abater na meta (Vacilo / Falha da Produção)
+                                          </span>
+                                          <span className={`text-[9.5px] font-semibold block ${stop.noGoalAbatement ? 'text-rose-800' : 'text-slate-500'}`}>
+                                            {stop.noGoalAbatement
+                                              ? 'Tempo desta parada NÃO será descontado da meta — turno continua contando normalmente.'
+                                              : 'Se marcado, esta parada não reduz a meta diária de produção.'}
+                                          </span>
+                                        </div>
+                                      </div>
+                                      <span className={`px-2 py-0.5 rounded-md text-[9px] font-black uppercase shrink-0 border ${
+                                        stop.noGoalAbatement ? 'bg-rose-600 text-white border-rose-700' : 'bg-slate-50 text-slate-500 border-slate-200'
+                                      }`}>
+                                        {stop.noGoalAbatement ? 'Sem Abatimento' : 'Abate Normal'}
+                                      </span>
+                                    </label>
 
                                     <div className="space-y-1.5 pt-1">
                                       <ReasonInputWithSave
@@ -23567,7 +23670,7 @@ Atenciosamente,
                               {ribbonOutrosStops.map((stop) => {
                                 const min = getDiffMinutes(stop.de, stop.ate);
                                 return (
-                                  <div key={stop.id} className="p-4 bg-slate-50/90 border border-slate-200/80 rounded-2xl space-y-3 shadow-2xs">
+                                  <div key={stop.id} className={`p-4 border rounded-2xl space-y-3 shadow-2xs transition-all ${stop.noGoalAbatement ? 'bg-rose-50/70 border-rose-400' : 'bg-slate-50/90 border-slate-200/80'}`}>
                                     <div className="flex flex-wrap items-center justify-between gap-3">
                                       <div className="flex items-center gap-2 flex-wrap">
                                         <span className="text-xs font-black text-slate-500 uppercase">Horário:</span>
@@ -23599,6 +23702,36 @@ Atenciosamente,
                                         </button>
                                       </div>
                                     </div>
+
+                                    <label className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border cursor-pointer transition-all select-none ${
+                                      stop.noGoalAbatement
+                                        ? 'bg-rose-100/90 border-rose-400 text-rose-950 shadow-2xs'
+                                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                                    }`}>
+                                      <div className="flex items-center gap-2 min-w-0">
+                                        <input
+                                          type="checkbox"
+                                          checked={Boolean(stop.noGoalAbatement)}
+                                          onChange={(e) => handleUpdateRibbonStop('outros', stop.id, 'noGoalAbatement', e.target.checked)}
+                                          className="w-4 h-4 rounded border-slate-300 text-rose-600 focus:ring-rose-500 cursor-pointer shrink-0"
+                                        />
+                                        <div className="min-w-0">
+                                          <span className="text-[11px] font-black uppercase tracking-tight block">
+                                            Não abater na meta (Vacilo / Falha da Produção)
+                                          </span>
+                                          <span className={`text-[9.5px] font-semibold block ${stop.noGoalAbatement ? 'text-rose-800' : 'text-slate-500'}`}>
+                                            {stop.noGoalAbatement
+                                              ? 'Tempo desta parada NÃO será descontado da meta — turno continua contando normalmente.'
+                                              : 'Se marcado, esta parada não reduz a meta diária de produção.'}
+                                          </span>
+                                        </div>
+                                      </div>
+                                      <span className={`px-2 py-0.5 rounded-md text-[9px] font-black uppercase shrink-0 border ${
+                                        stop.noGoalAbatement ? 'bg-rose-600 text-white border-rose-700' : 'bg-slate-50 text-slate-500 border-slate-200'
+                                      }`}>
+                                        {stop.noGoalAbatement ? 'Sem Abatimento' : 'Abate Normal'}
+                                      </span>
+                                    </label>
 
                                     <div className="space-y-1.5 pt-1">
                                       <ReasonInputWithSave
@@ -23779,9 +23912,14 @@ Atenciosamente,
                               )}
                               {ribbonGeneralObsDeductedMinutes <= 0 && ` (${proportionalGoalsResult.stoppedHours}h)`}
                             </span>
-                            {(totalRibbonStopsMinutes > 0 || ribbonGeneralObsDeductedMinutes > 0) && (
-                              <span className="text-[10px] text-emerald-700 font-extrabold uppercase">
-                                ✓ Abatido da meta de produtividade
+                            {(totalRibbonDeductibleStopsMinutes > 0 || ribbonGeneralObsDeductedMinutes > 0) && (
+                              <span className="text-[10px] text-emerald-700 font-extrabold uppercase block">
+                                ✓ Abatido da meta de produtividade ({totalRibbonDeductibleStopsMinutes + ribbonGeneralObsDeductedMinutes} min)
+                              </span>
+                            )}
+                            {ribbonStopBreakdown.noAbatementFaultStopsMin > 0 && (
+                              <span className="text-[10px] text-rose-700 font-extrabold uppercase block">
+                                ⚠️ {ribbonStopBreakdown.noAbatementFaultStopsMin} min sem abatimento na meta (Falha Produção)
                               </span>
                             )}
                           </div>

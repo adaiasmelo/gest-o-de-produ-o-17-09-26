@@ -127,6 +127,7 @@ interface StopItem {
   justification?: string;
   isAvulso?: boolean;
   durationMinutes?: number;
+  noGoalAbatement?: boolean;
 }
 
 const getYesterdayStr = () => {
@@ -611,7 +612,8 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
               explicacao: written,
               justification: written,
               isAvulso: Boolean(item.isAvulso || (!item.de && !item.ate && (duration > 0 || min > 0))),
-              durationMinutes: duration > 0 ? duration : (min > 0 && !item.de && !item.ate ? min : 0)
+              durationMinutes: duration > 0 ? duration : (min > 0 && !item.de && !item.ate ? min : 0),
+              noGoalAbatement: Boolean(item.noGoalAbatement || item.excludeFromGoalAbatement),
             };
           });
         }
@@ -629,7 +631,8 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
         explicacao: motivo || '',
         justification: motivo || '',
         isAvulso: true,
-        durationMinutes: min
+        durationMinutes: min,
+        noGoalAbatement: false,
       }];
     }
     return [];
@@ -643,7 +646,8 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
       motivo: '',
       explicacao: '',
       isAvulso,
-      durationMinutes: 0
+      durationMinutes: 0,
+      noGoalAbatement: false,
     };
     setSelectedStopCategory(type);
     if (type === 'manutencao') {
@@ -1189,7 +1193,8 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
             motivo: written,
             explicacao: written,
             justification: written,
-            keyword: ''
+            keyword: '',
+            noGoalAbatement: Boolean(s.noGoalAbatement),
           };
         });
       };
@@ -2180,6 +2185,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                 de: s.de,
                 ate: s.ate,
                 isAvulso: s.isAvulso,
+                noGoalAbatement: Boolean(s.noGoalAbatement),
               };
             });
 
@@ -2363,6 +2369,14 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                             title={`Abatido ${totalAbatedStopsMin} min da meta (Paradas de Máquina/Energia/Processo: ${nonCleaningMinutes}m + Limpeza até 30m: ${allowedCleaningMinutes}m). Tempo útil: ${effectiveOperatingHours.toFixed(1)}h`}
                           >
                             -{totalAbatedStopsMin}m ({effectiveOperatingHours.toFixed(1)}h)
+                          </span>
+                        )}
+                        {abatement.nonAbatedFaultMinutes > 0 && (
+                          <span
+                            className="text-[7px] font-black text-rose-700 bg-rose-50 px-1 rounded border border-rose-300"
+                            title={`${abatement.nonAbatedFaultMinutes} min marcados como "Não abater na meta (Vacilo/Falha da Produção)" — o turno continua contando normalmente contra a meta.`}
+                          >
+                            {abatement.nonAbatedFaultMinutes}m Falha Prod. (s/ abat.)
                           </span>
                         )}
                         {abatement.breakMinutes > 0 && (
@@ -2826,6 +2840,14 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                                           <Layers size={10} /> Processo (Troca Filtro/Faca): <strong>{procMin} min</strong> (Pré-Nov)
                                         </span>
                                       )
+                                    )}
+                                    {eremaEval.noAbatementFaultStopsMin > 0 && (
+                                      <span
+                                        className="inline-flex items-center gap-1 font-bold text-rose-800 bg-rose-100 px-2 py-0.5 rounded border border-rose-300"
+                                        title="Parada marcada como Vacilo/Falha da Produção: NÃO abate da meta e o tempo continua contando normalmente."
+                                      >
+                                        <AlertTriangle size={10} /> Falha Produção: <strong>{eremaEval.noAbatementFaultStopsMin} min</strong> (não abate meta)
+                                      </span>
                                     )}
                                     {includedInGoalStopsMin > 0 && (
                                       <span
@@ -3941,7 +3963,8 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                             </div>
                           </div>
                           <p className="text-[8.5px] text-amber-800 font-medium italic">
-                            * Paradas de Intervalo/Refeição já estão contabilizadas na meta e não geram abatimento{eremaPreviewEval.includedInGoalStopsMin > 0 ? ` (${eremaPreviewEval.includedInGoalStopsMin} min s/ abat.)` : ''}. As demais paradas (Manutenção, Processo e Outros/Energia) abatem 100% da meta diária.
+                            * Paradas de Intervalo/Refeição já estão contabilizadas na meta e não geram abatimento{eremaPreviewEval.includedInGoalStopsMin > 0 ? ` (${eremaPreviewEval.includedInGoalStopsMin} min s/ abat.)` : ''}.
+                            {eremaPreviewEval.noAbatementFaultStopsMin > 0 ? ` Paradas por Falha/Vacilo da Produção (${eremaPreviewEval.noAbatementFaultStopsMin} min) também NÃO abatem a meta.` : ''} As demais paradas (Manutenção, Processo e Outros/Energia) abatem 100% da meta diária.
                           </p>
                         </div>
                         );
