@@ -8,7 +8,7 @@ import {
   X, Info, Layers, AlertOctagon, HelpCircle, FileSpreadsheet,
   SlidersHorizontal, HardHat, Briefcase, Palmtree, Download,
   ExternalLink, Check, DollarSign, Activity, Zap,
-  Timer, Gauge, Scale, Sparkles, CheckSquare, Wrench, PlayCircle, LogOut, MonitorPlay, Pencil, BookOpen
+  Timer, Gauge, Scale, Sparkles, CheckSquare, Wrench, PlayCircle, LogOut, MonitorPlay, Pencil, BookOpen, Eye, Package
 } from 'lucide-react';
 import { Employee, RibbonCuttingEntry } from '../types';
 import {
@@ -28,6 +28,8 @@ import {
   evaluateExtrusionStoppageAbatement,
   evaluateEremaProductivityAndStops,
   isCleaningStoppageReason,
+  isBreakOrMealStoppage,
+  isRibbonIncludedInGoalStoppage,
   calculateTapeLostM2,
   evaluateTapeProductivityAndLosses,
   DailyGoalAuditItem,
@@ -439,6 +441,11 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
   const [selectedEmployeeDetail, setSelectedEmployeeDetail] = useState<Employee | null>(null);
   const [selectedEmployeeForIncidents, setSelectedEmployeeForIncidents] = useState<any | null>(null);
   const [selectedEmployeeStatement, setSelectedEmployeeStatement] = useState<any | null>(null);
+  const [selectedDailySummary, setSelectedDailySummary] = useState<{
+    audit: DailyGoalAuditItem;
+    rawEntry: any;
+    employeeItem: any;
+  } | null>(null);
   const [isPresentationOpen, setIsPresentationOpen] = useState(false);
   const [isManualOpen, setIsManualOpen] = useState(false);
   const [isDocsMenuOpen, setIsDocsMenuOpen] = useState(false);
@@ -1354,9 +1361,13 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
         }
       }
 
-      const dailyAudits: DailyGoalAuditItem[] = matchedProdEntries
-        .map(evaluateEmployeeDailyGoalEntry)
-        .sort((a, b) => a.date.localeCompare(b.date));
+      const dailyAuditDetails = matchedProdEntries
+        .map(rawEntry => ({
+          audit: evaluateEmployeeDailyGoalEntry(rawEntry),
+          rawEntry,
+        }))
+        .sort((a, b) => a.audit.date.localeCompare(b.audit.date));
+      const dailyAudits: DailyGoalAuditItem[] = dailyAuditDetails.map(d => d.audit);
 
       let goalPerf: {
         entriesCount: number;
@@ -1692,6 +1703,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
         machineGoalItems,
         machineGoalManualPct,
         dailyAudits,
+        dailyAuditDetails,
         reasonsText: reasonsList.join(' • ') || 'Sem ocorrências (100% da meta)'
       };
     });
@@ -3735,7 +3747,10 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                     <span>Baixar PDF</span>
                   </button>
                   <button
-                    onClick={() => setSelectedEmployeeStatement(null)}
+                    onClick={() => {
+                      setSelectedDailySummary(null);
+                      setSelectedEmployeeStatement(null);
+                    }}
                     className="p-2 text-slate-400 hover:text-slate-600 rounded-xl hover:bg-slate-100 transition-colors cursor-pointer"
                   >
                     <X className="w-5 h-5" />
@@ -3868,10 +3883,15 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
 
               {/* Daily Table */}
               <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-black uppercase tracking-wider text-slate-700">
-                    Acompanhamento Diário — Meta Diária Batida ou Não
-                  </h4>
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <div>
+                    <h4 className="text-xs font-black uppercase tracking-wider text-slate-700">
+                      Acompanhamento Diário — Meta Diária Batida ou Não
+                    </h4>
+                    <p className="text-[11px] font-semibold text-slate-500">
+                      Clique na data para abrir o resumo completo do apontamento (OP, horário, produção líquida, paradas e causas das perdas).
+                    </p>
+                  </div>
                   {gp?.isTeamFallback && (
                     <span className="text-[11px] font-bold text-indigo-700 bg-indigo-50 px-2.5 py-0.5 rounded-full border border-indigo-200">
                       Vinculado à equipe de {currentEmp.machine} ({currentEmp.shift || 'Todos'})
@@ -3896,9 +3916,32 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                       </thead>
                       <tbody className="divide-y divide-slate-100">
                         {audits.length > 0 ? (
-                          audits.map((row, idx) => (
+                          audits.map((row, idx) => {
+                            const matchedDetail = (currentItem.dailyAuditDetails || [])[idx];
+                            const rawEntryForRow = matchedDetail?.rawEntry || null;
+                            const formattedRowDate = /^\d{4}-\d{2}-\d{2}/.test(row.date)
+                              ? row.date.substring(0, 10).split('-').reverse().join('/')
+                              : row.date;
+                            return (
                             <tr key={`${row.id}_${idx}`} className={row.isGoalMet ? 'hover:bg-emerald-50/30' : 'bg-rose-50/30 hover:bg-rose-50/60'}>
-                              <td className="py-2.5 px-3 font-bold text-slate-700 whitespace-nowrap">{row.date}</td>
+                              <td className="py-2.5 px-3 font-bold text-slate-700 whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setSelectedDailySummary({
+                                      audit: row,
+                                      rawEntry: rawEntryForRow,
+                                      employeeItem: currentItem,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200/80 font-black transition-colors cursor-pointer group shadow-2xs"
+                                  title="Clique para ver o resumo geral do apontamento deste dia"
+                                >
+                                  <Calendar className="w-3.5 h-3.5 text-indigo-500 group-hover:text-indigo-700 shrink-0" />
+                                  <span>{formattedRowDate}</span>
+                                  <Eye className="w-3 h-3 text-indigo-400 group-hover:text-indigo-700 shrink-0" />
+                                </button>
+                              </td>
                               <td className="py-2.5 px-3">
                                 <span className="font-bold text-slate-800">{row.machine}</span>
                                 <span className="text-[10px] text-slate-500 block">{row.shift} • {row.effectiveHoursLabel}</span>
@@ -3931,7 +3974,8 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                                 </span>
                               </td>
                             </tr>
-                          ))
+                          );
+                          })
                         ) : (
                           <tr>
                             <td colSpan={8} className="py-8 text-center text-xs text-slate-400 font-semibold">
@@ -3948,6 +3992,757 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
           </div>
         );
       })()}
+
+      {/* ==================================================================== */}
+      {/* MODAL: RESUMO GERAL DO APONTAMENTO DO DIA (SOMENTE LEITURA)          */}
+      {/* ==================================================================== */}
+      {selectedDailySummary && typeof document !== 'undefined' && createPortal(
+        (() => {
+          const { audit, rawEntry, employeeItem } = selectedDailySummary;
+          const emp = employeeItem.employee as Employee & { mergedIds?: string[] };
+          const isFita = audit.sector === 'Corte de Fita';
+          const isErema = audit.sector === 'Reciclagem';
+          const isFromNov2026 = !audit.date || audit.date >= '2026-11-01';
+
+          const formatExactUnit = (val: number, unit: 'Kg' | 'm²') => {
+            const rounded = Math.round(Number(val) || 0);
+            if (unit === 'm²') return `${rounded.toLocaleString('pt-BR')} m²`;
+            return `${rounded.toLocaleString('pt-BR')} Kg`;
+          };
+
+          const dateBr = /^\d{4}-\d{2}-\d{2}/.test(audit.date)
+            ? audit.date.substring(0, 10).split('-').reverse().join('/')
+            : audit.date;
+          const weekdayLabel = /^\d{4}-\d{2}-\d{2}/.test(audit.date)
+            ? new Date(`${audit.date.substring(0, 10)}T12:00:00`).toLocaleDateString('pt-BR', { weekday: 'long' })
+            : '';
+
+          // 1. Paradas detalhadas (Manutenção, Processo, Outros + legado)
+          interface DetailedStopRow {
+            id: string;
+            category: 'Manutenção' | 'Processo' | 'Outros';
+            de: string;
+            ate: string;
+            isAvulso: boolean;
+            durationMinutes: number;
+            motivo: string;
+            impactTag: 'fault' | 'excess_cleaning' | 'included' | 'abated';
+            impactLabel: string;
+            excessMin?: number;
+          }
+
+          const detailedStops: DetailedStopRow[] = [];
+          const pushParsedCategory = (
+            cat: 'Manutenção' | 'Processo' | 'Outros',
+            motivoStr?: string,
+            minVal?: number
+          ) => {
+            const parsed = parseStopsFromField(motivoStr, Number(minVal) || 0);
+            parsed.forEach((p, i) => {
+              const dur = Math.max(0, Number(p.durationMinutes) || 0);
+              if (dur <= 0 && !p.motivo) return;
+              const txt = p.rawCombinedText || p.motivo;
+              let impactTag: DetailedStopRow['impactTag'] = 'abated';
+              let impactLabel = 'Abateu da meta';
+              let excessMin = 0;
+
+              if (p.noGoalAbatement) {
+                impactTag = 'fault';
+                impactLabel = 'Não abateu na meta (Falha/Vacilo Prod.)';
+              } else if (isFita) {
+                if (isBreakOrMealStoppage(txt) || (isFromNov2026 && isRibbonIncludedInGoalStoppage(txt))) {
+                  impactTag = 'included';
+                  impactLabel = 'Já incluída na meta (Intervalo/Jumbo)';
+                }
+              } else if (isErema) {
+                if (isBreakOrMealStoppage(txt) || (isFromNov2026 && isRibbonIncludedInGoalStoppage(txt))) {
+                  impactTag = 'included';
+                  impactLabel = 'Já incluída na meta (Intervalo)';
+                }
+              } else {
+                // Extrusão Cast
+                if (isBreakOrMealStoppage(txt)) {
+                  impactTag = 'included';
+                  impactLabel = 'Já incluída na meta (Intervalo)';
+                } else if (isCleaningStoppageReason(txt) && isFromNov2026 && dur > 30) {
+                  impactTag = 'excess_cleaning';
+                  excessMin = dur - 30;
+                  impactLabel = `Limpeza > 30m (Abateu 30m | +${excessMin}m exc. / -Bônus)`;
+                }
+              }
+
+              detailedStops.push({
+                id: `${cat}_${p.id}_${i}`,
+                category: cat,
+                de: p.de || '',
+                ate: p.ate || '',
+                isAvulso: Boolean(p.isAvulso || (!p.de && !p.ate)),
+                durationMinutes: dur,
+                motivo: p.motivo || 'Parada registrada',
+                impactTag,
+                impactLabel,
+                excessMin,
+              });
+            });
+          };
+
+          if (rawEntry) {
+            pushParsedCategory('Manutenção', rawEntry.manutencaoMotivo, rawEntry.manutencaoMin);
+            pushParsedCategory('Processo', rawEntry.processoMotivo, rawEntry.processoMin);
+            pushParsedCategory('Outros', rawEntry.outrosMotivo, rawEntry.outrosMin);
+            if (detailedStops.length === 0 && Number(rawEntry.stoppedMinutes) > 0) {
+              pushParsedCategory('Outros', rawEntry.stoppedReason || 'Parada registrada', rawEntry.stoppedMinutes);
+            }
+          }
+
+          const totalStopMinutes = detailedStops.reduce((s, st) => s + st.durationMinutes, 0);
+          const faultNoAbateMin = detailedStops.filter(s => s.impactTag === 'fault').reduce((s, st) => s + st.durationMinutes, 0);
+          const includedStopMin = detailedStops.filter(s => s.impactTag === 'included').reduce((s, st) => s + st.durationMinutes, 0);
+          const excessCleaningMin = detailedStops.reduce((acc, st) => acc + (st.excessMin || 0), 0);
+          const abatedStopMin = detailedStops.reduce((acc, st) => {
+            if (st.impactTag === 'abated') return acc + st.durationMinutes;
+            if (st.impactTag === 'excess_cleaning') return acc + Math.min(30, st.durationMinutes);
+            return acc;
+          }, 0);
+
+          // 2. OPs e Horários
+          const jumboItems: any[] = isFita && Array.isArray(rawEntry?.jumboItems) ? rawEntry.jumboItems : [];
+          const extrusionMaterials: any[] = !isFita && Array.isArray(rawEntry?.materials) ? rawEntry.materials : [];
+          const tapeEval = isFita && rawEntry ? evaluateTapeProductivityAndLosses(rawEntry) : null;
+          const eremaEval = isErema && rawEntry ? evaluateEremaProductivityAndStops(rawEntry) : null;
+          const ecoAEval = !isFita && rawEntry ? evaluateEcoAForBonus(rawEntry) : null;
+
+          const getDefaultShiftHoursText = (shiftName?: string) => {
+            const s = (shiftName || '').toLowerCase();
+            if (s.includes('diurn')) return '06:00 às 18:00 (12h)';
+            if (s.includes('noturn')) return '18:00 às 06:00 (12h)';
+            if (s.includes('comerc')) return isFita ? '07:30 às 17:18 (8,8h)' : '07:00 às 17:00';
+            return shiftName || '—';
+          };
+
+          const timedOps = jumboItems.filter(it => it?.startTime && it?.endTime);
+          const overallTimeLabel = rawEntry?.startTime && rawEntry?.endTime
+            ? `${rawEntry.startTime} às ${rawEntry.endTime}`
+            : timedOps.length > 0
+              ? `${timedOps[0].startTime} às ${timedOps[timedOps.length - 1].endTime}`
+              : getDefaultShiftHoursText(audit.shift);
+
+          // 3. Perdas / Refugo detalhado
+          const ecoBItems: any[] = !isFita && Array.isArray(rawEntry?.ecoBItems) ? rawEntry.ecoBItems : [];
+          const ecoBPkg = Number(rawEntry?.ecoBP) || 0;
+          const ecoBMkg = Number(rawEntry?.ecoBM) || 0;
+          const borraKg = Number(rawEntry?.borraTotal) || 0;
+
+          // 4. Ocorrências na data (pessoais + máquina + ocorrências automáticas + bonusOccurrence do apontamento)
+          const dateStr = audit.date.substring(0, 10);
+          const empNameNorm = normalizePersonName(emp.name);
+          const empRegNorm = normalizeRegistration(emp.registration);
+          const machineKey = normalizeMachineKeyForBonus(audit.machine);
+          const shiftNorm = normalizeShiftCategory(audit.shift);
+
+          const matchingIncidentsMap = new Map<string, any>();
+          (employeeItem.personalIncidents || []).forEach((inc: any) => {
+            if (String(inc.date || '').substring(0, 10) === dateStr) {
+              matchingIncidentsMap.set(inc.id, inc);
+            }
+          });
+          cycleIncidents.forEach((inc: any) => {
+            if (String(inc.date || '').substring(0, 10) !== dateStr) return;
+            const sameEmp =
+              (inc.employeeId && emp.mergedIds?.includes(inc.employeeId)) ||
+              (empRegNorm && normalizeRegistration(inc.registration) === empRegNorm) ||
+              (empNameNorm && normalizePersonName(inc.employeeName) === empNameNorm);
+            const sameMachine =
+              inc.targetMachine &&
+              machineKey &&
+              normalizeMachineKeyForBonus(inc.targetMachine) === machineKey &&
+              (!inc.targetShift || inc.targetShift === 'Todos' || normalizeShiftCategory(inc.targetShift) === shiftNorm);
+            if (sameEmp || sameMachine) {
+              matchingIncidentsMap.set(inc.id, inc);
+            }
+          });
+          if (rawEntry?.bonusOccurrence?.enabled) {
+            const boKey = `entry_bo_${audit.id}`;
+            if (!Array.from(matchingIncidentsMap.values()).some(i => i.type === rawEntry.bonusOccurrence.type)) {
+              matchingIncidentsMap.set(boKey, {
+                id: boKey,
+                type: rawEntry.bonusOccurrence.type || 'informacao_falsa',
+                date: dateStr,
+                description: rawEntry.bonusOccurrence.description || rawEntry.bonusOccurrence.reason || 'Ocorrência vinculada diretamente ao apontamento.',
+                penaltyRatePercent: rawEntry.bonusOccurrence.penaltyRatePercent,
+              });
+            }
+          }
+          const incidentsOnDate = Array.from(matchingIncidentsMap.values());
+
+          // 5. Diagnóstico objetivo do dia (Por que bateu/não bateu a meta + Causa das perdas)
+          const diagnosticReasons: Array<{ tone: 'rose' | 'amber' | 'emerald' | 'indigo'; text: string }> = [];
+          if (!audit.isGoalMet) {
+            diagnosticReasons.push({
+              tone: 'rose',
+              text: `Faltou ${formatExactUnit(audit.deficit, audit.unit)} para atingir a meta ajustada de ${formatExactUnit(audit.adjustedTarget, audit.unit)} (produzido ${formatExactUnit(audit.produced, audit.unit)} — ${audit.attainmentPercent.toFixed(1)}%).`,
+            });
+          } else {
+            diagnosticReasons.push({
+              tone: 'emerald',
+              text: `Meta diária atingida com ${audit.attainmentPercent.toFixed(1)}% (${formatExactUnit(audit.produced, audit.unit)} produzidos sobre meta de ${formatExactUnit(audit.adjustedTarget, audit.unit)}${audit.surplus > 0 ? ` — saldo de +${formatExactUnit(audit.surplus, audit.unit)}` : ''}).`,
+            });
+          }
+
+          if (faultNoAbateMin > 0) {
+            const estMissingPerMin = audit.nominalTarget > 0
+              ? Math.round((audit.nominalTarget / (isFita ? 528 : 720)) * faultNoAbateMin)
+              : 0;
+            diagnosticReasons.push({
+              tone: 'rose',
+              text: `${faultNoAbateMin} min de parada foram marcados como "Falha/Vacilo da Produção" e NÃO abateram a meta${estMissingPerMin > 0 ? ` (equivalente a ~${formatExactUnit(estMissingPerMin, audit.unit)} mantidos na meta)` : ''}.`,
+            });
+          }
+
+          if (excessCleaningMin > 0) {
+            const cleanPct = calculateCleaningExcessPenaltyPct(excessCleaningMin);
+            diagnosticReasons.push({
+              tone: 'amber',
+              text: `Limpeza ultrapassou o limite de 30 min em +${excessCleaningMin} min: o excedente não abateu da meta e gerou desconto de -${cleanPct}% no bônus.`,
+            });
+          }
+
+          if (abatedStopMin > 0) {
+            const deductedAmt = Math.max(0, audit.nominalTarget - audit.adjustedTarget);
+            diagnosticReasons.push({
+              tone: 'indigo',
+              text: `${abatedStopMin} min de paradas válidas foram descontados da jornada (tempo útil: ${audit.effectiveHoursLabel}), reduzindo a meta de ${formatExactUnit(audit.nominalTarget, audit.unit)} para ${formatExactUnit(audit.adjustedTarget, audit.unit)}${deductedAmt > 0 ? ` (-${formatExactUnit(deductedAmt, audit.unit)})` : ''}.`,
+            });
+          }
+
+          if (includedStopMin > 0) {
+            diagnosticReasons.push({
+              tone: 'indigo',
+              text: `${includedStopMin} min de ${isFita ? 'Troca de Jumbo / Intervalo' : 'Intervalo / Refeição'} já estão embutidos na meta padrão e contaram como máquina rodando.`,
+            });
+          }
+
+          if (!isFita && rawEntry) {
+            const totalDayScrap = (ecoAEval?.rawEcoAKg || 0) + ecoBPkg + borraKg;
+            if (totalDayScrap > 0) {
+              const parts: string[] = [];
+              if ((ecoAEval?.rawEcoAKg || 0) > 0) {
+                parts.push(`Eco A: ${ecoAEval!.rawEcoAKg.toLocaleString('pt-BR')} Kg (${ecoAEval!.ecoAPct.toFixed(1)}%${ecoAEval!.isEcoAExempt ? ' - isento' : ' - excedeu tolerância'})`);
+              }
+              if (ecoBPkg > 0) parts.push(`Eco B Prod.: ${ecoBPkg.toLocaleString('pt-BR')} Kg`);
+              if (borraKg > 0) parts.push(`Borra: ${borraKg.toLocaleString('pt-BR')} Kg`);
+              diagnosticReasons.push({
+                tone: ecoAEval && !ecoAEval.isEcoAExempt ? 'rose' : 'amber',
+                text: `Perdas de produção no dia: ${parts.join(' • ')}.`,
+              });
+            }
+            if (ecoBMkg > 0) {
+              diagnosticReasons.push({
+                tone: 'indigo',
+                text: `Eco B Manutenção (Eco BM): ${ecoBMkg.toLocaleString('pt-BR')} Kg registrados (isento de desconto ao colaborador e abatido da meta líquida).`,
+              });
+            }
+          } else if (isFita && tapeEval && tapeEval.totalLossM2 > 0) {
+            diagnosticReasons.push({
+              tone: 'amber',
+              text: `Perdas no dia: ${Math.round(tapeEval.totalLossM2).toLocaleString('pt-BR')} m² (Tipo 1: ${Math.round(tapeEval.lossTipo1M2).toLocaleString('pt-BR')} m² • Tipo 2: ${Math.round(tapeEval.lossTipo2M2).toLocaleString('pt-BR')} m² • Lixo: ${tapeEval.lossWasteKg.toFixed(1)} Kg / ${Math.round(tapeEval.lossWasteM2).toLocaleString('pt-BR')} m²).`,
+            });
+          }
+
+          if (incidentsOnDate.length > 0) {
+            diagnosticReasons.push({
+              tone: 'rose',
+              text: `${incidentsOnDate.length} ocorrência(s) registrada(s) nesta data impactando o bônus do colaborador.`,
+            });
+          }
+
+          return (
+            <div
+              className="fixed inset-0 z-[75] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 animate-in fade-in duration-150"
+              onClick={() => setSelectedDailySummary(null)}
+            >
+              <div
+                className="bg-white rounded-3xl shadow-2xl max-w-4xl w-full p-5 sm:p-6 space-y-5 border border-slate-200 max-h-[92vh] overflow-y-auto"
+                onClick={(e) => e.stopPropagation()}
+              >
+                {/* Header */}
+                <div className="flex items-start justify-between gap-4 border-b border-slate-100 pb-4">
+                  <div className="flex items-start gap-3">
+                    <div className={`p-2.5 rounded-2xl shrink-0 ${audit.isGoalMet ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}`}>
+                      <Calendar className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h3 className="text-lg font-black text-slate-900 tracking-tight">
+                          Resumo do Dia — {dateBr}
+                        </h3>
+                        {weekdayLabel && (
+                          <span className="text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
+                            {weekdayLabel}
+                          </span>
+                        )}
+                        <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-black border ${
+                          audit.isGoalMet
+                            ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                            : 'bg-rose-100 text-rose-800 border-rose-200'
+                        }`}>
+                          {audit.isGoalMet
+                            ? `Meta Batida ✅ (${audit.attainmentPercent.toFixed(1)}%)`
+                            : `Não Bateu ❌ (Faltou ${formatExactUnit(audit.deficit, audit.unit)})`}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-500 font-semibold mt-1">
+                        {emp.name} ({emp.role}) • Setor: <strong className="text-slate-700">{audit.sector}</strong> • Máquina: <strong className="text-slate-700">{audit.machine}</strong> • Turno: <strong className="text-slate-700">{audit.shift}</strong>
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDailySummary(null)}
+                    className="p-2 text-slate-400 hover:text-slate-600 rounded-xl hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+
+                {/* Diagnóstico Rápido: Por que bateu ou não bateu / Causas das Perdas */}
+                <div className={`rounded-2xl border p-4 space-y-2 ${audit.isGoalMet ? 'bg-emerald-50/60 border-emerald-200' : 'bg-rose-50/70 border-rose-200'}`}>
+                  <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-slate-800">
+                    <Info className={`w-4 h-4 ${audit.isGoalMet ? 'text-emerald-600' : 'text-rose-600'}`} />
+                    <span>Diagnóstico do Apontamento (Meta &amp; Causas das Perdas)</span>
+                  </div>
+                  <ul className="space-y-1.5 text-xs">
+                    {diagnosticReasons.map((d, i) => (
+                      <li key={i} className="flex items-start gap-2 font-semibold text-slate-700 leading-snug">
+                        <span className={`mt-1 w-2 h-2 rounded-full shrink-0 ${
+                          d.tone === 'rose'
+                            ? 'bg-rose-500'
+                            : d.tone === 'amber'
+                              ? 'bg-amber-500'
+                              : d.tone === 'emerald'
+                                ? 'bg-emerald-500'
+                                : 'bg-indigo-500'
+                        }`} />
+                        <span>{d.text}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                {/* Cards de Produção Líquida & Meta */}
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-1">
+                    <div className="text-[10px] font-black uppercase tracking-wider text-slate-400">Meta Nominal Base</div>
+                    <div className="text-lg font-black text-slate-800">{formatExactUnit(audit.nominalTarget, audit.unit)}</div>
+                    <div className="text-[11px] font-semibold text-slate-500">Ritmo: {audit.speedLabel}</div>
+                  </div>
+
+                  <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-1">
+                    <div className="text-[10px] font-black uppercase tracking-wider text-slate-400">Meta Ajustada do Dia</div>
+                    <div className="text-lg font-black text-slate-800">{formatExactUnit(audit.adjustedTarget, audit.unit)}</div>
+                    <div className="text-[11px] font-semibold text-slate-500">Tempo útil: {audit.effectiveHoursLabel}</div>
+                  </div>
+
+                  <div className="bg-indigo-50/70 border border-indigo-200 rounded-2xl p-3.5 space-y-1">
+                    <div className="text-[10px] font-black uppercase tracking-wider text-indigo-600">
+                      {isFita ? 'Total Produzido' : 'Produzido Líquido'}
+                    </div>
+                    <div className="text-lg font-black text-indigo-800">{formatExactUnit(audit.produced, audit.unit)}</div>
+                    <div className="text-[11px] font-semibold text-indigo-700">
+                      {!isFita && rawEntry
+                        ? `Bruto: ${formatExactUnit(rawEntry.grossWeight || 0, 'Kg')} • Tara: ${formatExactUnit(rawEntry.tara || 0, 'Kg')}`
+                        : isFita && rawEntry
+                          ? `Atingimento: ${audit.attainmentPercent.toFixed(1)}%`
+                          : '—'}
+                    </div>
+                  </div>
+
+                  <div className={`border rounded-2xl p-3.5 space-y-1 ${audit.deficit > 0 ? 'bg-rose-50 border-rose-200' : 'bg-emerald-50 border-emerald-200'}`}>
+                    <div className={`text-[10px] font-black uppercase tracking-wider ${audit.deficit > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
+                      {audit.deficit > 0 ? 'Faltou para a Meta' : 'Saldo Acima da Meta'}
+                    </div>
+                    <div className={`text-lg font-black ${audit.deficit > 0 ? 'text-rose-700' : 'text-emerald-700'}`}>
+                      {audit.deficit > 0
+                        ? `Falta ${formatExactUnit(audit.deficit, audit.unit)}`
+                        : `+${formatExactUnit(audit.surplus, audit.unit)}`}
+                    </div>
+                    <div className={`text-[11px] font-bold ${audit.deficit > 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
+                      Atingimento: {audit.attainmentPercent.toFixed(1)}%
+                    </div>
+                  </div>
+                </div>
+
+                {/* Horário de Produção, OPs e Produtos */}
+                <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-slate-700">
+                      <Clock className="w-4 h-4 text-indigo-600" />
+                      <span>Horário de Produção, OPs &amp; Volumes</span>
+                    </div>
+                    <span className="text-xs font-bold text-slate-700 bg-slate-100 px-3 py-1 rounded-full">
+                      Horário: {overallTimeLabel} • Útil: {audit.effectiveHoursLabel}
+                    </span>
+                  </div>
+
+                  {!rawEntry ? (
+                    <p className="text-xs text-slate-400 font-semibold">Detalhes brutos do lançamento não encontrados.</p>
+                  ) : isFita ? (
+                    <div className="space-y-3">
+                      {jumboItems.length > 0 ? (
+                        <div className="border border-slate-200 rounded-xl overflow-x-auto">
+                          <table className="w-full text-left border-collapse text-xs">
+                            <thead>
+                              <tr className="bg-slate-100 text-slate-600 text-[10px] font-black uppercase">
+                                <th className="py-2 px-3">OP</th>
+                                <th className="py-2 px-3">Jumbo / Formato</th>
+                                <th className="py-2 px-3">Horário</th>
+                                <th className="py-2 px-3 text-right">Meta Prop.</th>
+                                <th className="py-2 px-3 text-right">Produzido</th>
+                                <th className="py-2 px-3 text-right">Rolos / Dim.</th>
+                                <th className="py-2 px-3 text-right">Perdas</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {jumboItems.map((it: any, idx: number) => {
+                                const itTime = it.startTime && it.endTime
+                                  ? `${it.startTime} às ${it.endTime}${it.durationHours ? ` (${Number(it.durationHours).toFixed(1)}h)` : ''}`
+                                  : (it.durationHours ? `${Number(it.durationHours).toFixed(1)}h` : overallTimeLabel);
+                                const itWasteM2 = calculateTapeLostM2(Number(it.wasteWeight) || 0, it.jumboType || rawEntry.jumboType);
+                                const itTotalLoss = (Number(it.m2Tipo1) || 0) + (Number(it.m2Tipo2) || 0) + itWasteM2;
+                                return (
+                                  <tr key={it.id || idx} className="hover:bg-slate-50">
+                                    <td className="py-2 px-3 font-black text-indigo-700 whitespace-nowrap">
+                                      {it.orderNumber ? `OP #${it.orderNumber}` : `Item ${idx + 1}`}
+                                    </td>
+                                    <td className="py-2 px-3 font-semibold text-slate-800">
+                                      {it.jumboType || rawEntry.jumboType || '—'}
+                                      {it.formatLabel && <span className="block text-[10px] text-slate-500">{it.formatLabel}</span>}
+                                    </td>
+                                    <td className="py-2 px-3 text-slate-600 whitespace-nowrap">{itTime}</td>
+                                    <td className="py-2 px-3 text-right font-semibold text-slate-700 whitespace-nowrap">
+                                      {it.proportionalTargetM2 ? formatExactUnit(it.proportionalTargetM2, 'm²') : '—'}
+                                    </td>
+                                    <td className="py-2 px-3 text-right font-black text-slate-900 whitespace-nowrap">
+                                      {formatExactUnit(it.producedM2 || 0, 'm²')}
+                                    </td>
+                                    <td className="py-2 px-3 text-right text-slate-600 whitespace-nowrap">
+                                      {it.rollsCount ? `${it.rollsCount} rolos` : '—'}
+                                      {it.rollWidth && it.rollLength ? ` (${it.rollWidth}mm x ${it.rollLength}m)` : ''}
+                                    </td>
+                                    <td className="py-2 px-3 text-right text-rose-600 font-bold whitespace-nowrap">
+                                      {itTotalLoss > 0 ? `${Math.round(itTotalLoss).toLocaleString('pt-BR')} m²` : '0 m²'}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                          <div className="bg-slate-50 rounded-xl p-2.5 border border-slate-200">
+                            <span className="text-[10px] font-bold uppercase text-slate-400 block">OP</span>
+                            <span className="font-black text-indigo-700">{rawEntry.orderNumber ? `#${rawEntry.orderNumber}` : 'Não informada'}</span>
+                          </div>
+                          <div className="bg-slate-50 rounded-xl p-2.5 border border-slate-200">
+                            <span className="text-[10px] font-bold uppercase text-slate-400 block">Tipo de Jumbo</span>
+                            <span className="font-bold text-slate-800">{rawEntry.jumboType || '—'} ({(Number(rawEntry.jumboM2) || 0).toLocaleString('pt-BR')} m²)</span>
+                          </div>
+                          <div className="bg-slate-50 rounded-xl p-2.5 border border-slate-200">
+                            <span className="text-[10px] font-bold uppercase text-slate-400 block">Rolos / Medida</span>
+                            <span className="font-bold text-slate-800">
+                              {rawEntry.rollsCount || 0} rolos
+                              {rawEntry.rollWidth && rawEntry.rollLength ? ` (${rawEntry.rollWidth}x${rawEntry.rollLength})` : ''}
+                            </span>
+                          </div>
+                          <div className="bg-slate-50 rounded-xl p-2.5 border border-slate-200">
+                            <span className="text-[10px] font-bold uppercase text-slate-400 block">Disponibilidade</span>
+                            <span className="font-bold text-slate-800">
+                              {tapeEval ? `${(tapeEval.netWorkingHours / 8.8 * 100).toFixed(1)}% (${tapeEval.netWorkingHours.toFixed(1)}h)` : '—'}
+                            </span>
+                          </div>
+                        </div>
+                      )}
+
+                      {rawEntry.generalObservation && (
+                        <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-3 text-xs text-amber-900">
+                          <span className="font-black uppercase text-[10px] block mb-0.5">
+                            Observação Geral {rawEntry.generalObservationDe && rawEntry.generalObservationAte ? `(${rawEntry.generalObservationDe} às ${rawEntry.generalObservationAte})` : ''}
+                          </span>
+                          <p className="font-semibold">{rawEntry.generalObservation}</p>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                        <div className="bg-slate-50 rounded-xl p-2.5 border border-slate-200">
+                          <span className="text-[10px] font-bold uppercase text-slate-400 block">OP / Material</span>
+                          <span className="font-black text-slate-800">
+                            {rawEntry.orderNumber ? `OP #${rawEntry.orderNumber} • ` : ''}
+                            {rawEntry.materialType || (isErema ? 'Recuperado Erema' : 'Stretch')}
+                          </span>
+                        </div>
+                        <div className="bg-slate-50 rounded-xl p-2.5 border border-slate-200">
+                          <span className="text-[10px] font-bold uppercase text-slate-400 block">Volumes / Bobinas</span>
+                          <span className="font-black text-slate-800">
+                            {Number(rawEntry.volumes || 0).toLocaleString('pt-BR')} vol.
+                          </span>
+                        </div>
+                        <div className="bg-slate-50 rounded-xl p-2.5 border border-slate-200">
+                          <span className="text-[10px] font-bold uppercase text-slate-400 block">Tubetes (Prod. / Eco B)</span>
+                          <span className="font-bold text-slate-800">
+                            {Number(rawEntry.tubetes || 0).toLocaleString('pt-BR')} / {Number(rawEntry.tubetesEcoB || 0).toLocaleString('pt-BR')}
+                          </span>
+                        </div>
+                        <div className="bg-slate-50 rounded-xl p-2.5 border border-slate-200">
+                          <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                            {isErema ? 'Reciclado / Bags' : 'Velocidade Nominal'}
+                          </span>
+                          <span className="font-bold text-slate-800">
+                            {isErema
+                              ? `${Number(rawEntry.recycledUsed || 0).toLocaleString('pt-BR')} Kg • ${Number(rawEntry.recycledBags || 0)} bags`
+                              : audit.speedLabel}
+                          </span>
+                        </div>
+                      </div>
+
+                      {extrusionMaterials.length > 0 && (
+                        <div className="flex flex-wrap gap-2">
+                          {extrusionMaterials.map((m: any, idx: number) => (
+                            <span key={m.id || idx} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-100 border border-slate-200 text-[11px] font-bold text-slate-700">
+                              <Package className="w-3.5 h-3.5 text-slate-500" />
+                              {m.materialType}: {m.volumes || 0} vol • {m.tubetes || 0} tubetes{m.tubetesEcoB ? ` (${m.tubetesEcoB} Eco B)` : ''}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {isErema && eremaEval && (rawEntry.eremaWeight1 || rawEntry.eremaWeight2 || rawEntry.eremaWeight3 || rawEntry.eremaWeight4) ? (
+                        <div className="flex flex-wrap gap-2 text-[11px] font-bold text-slate-600">
+                          {rawEntry.eremaWeight1 ? <span className="px-2.5 py-1 bg-slate-100 rounded-lg">Pesagem 1: {Number(rawEntry.eremaWeight1).toLocaleString('pt-BR')} Kg</span> : null}
+                          {rawEntry.eremaWeight2 ? <span className="px-2.5 py-1 bg-slate-100 rounded-lg">Pesagem 2: {Number(rawEntry.eremaWeight2).toLocaleString('pt-BR')} Kg</span> : null}
+                          {rawEntry.eremaWeight3 ? <span className="px-2.5 py-1 bg-slate-100 rounded-lg">Pesagem 3: {Number(rawEntry.eremaWeight3).toLocaleString('pt-BR')} Kg</span> : null}
+                          {rawEntry.eremaWeight4 ? <span className="px-2.5 py-1 bg-slate-100 rounded-lg">Pesagem 4: {Number(rawEntry.eremaWeight4).toLocaleString('pt-BR')} Kg</span> : null}
+                        </div>
+                      ) : null}
+                    </div>
+                  )}
+                </div>
+
+                {/* Paradas de Máquina */}
+                <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-slate-700">
+                      <Wrench className="w-4 h-4 text-amber-600" />
+                      <span>Paradas de Máquina Registradas ({detailedStops.length})</span>
+                    </div>
+                    <span className="text-xs font-bold text-slate-600">
+                      Total: <strong className="text-slate-900">{totalStopMinutes} min</strong>
+                      {abatedStopMin > 0 ? ` • Abatidas: ${abatedStopMin} min` : ''}
+                      {faultNoAbateMin > 0 ? ` • Sem abatimento (Falha Prod.): ${faultNoAbateMin} min` : ''}
+                    </span>
+                  </div>
+
+                  {detailedStops.length > 0 ? (
+                    <div className="space-y-2">
+                      {detailedStops.map((st) => (
+                        <div
+                          key={st.id}
+                          className={`p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs ${
+                            st.impactTag === 'fault'
+                              ? 'bg-rose-50/70 border-rose-200'
+                              : st.impactTag === 'excess_cleaning'
+                                ? 'bg-amber-50/70 border-amber-200'
+                                : 'bg-slate-50 border-slate-200'
+                          }`}
+                        >
+                          <div className="space-y-0.5">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="px-2 py-0.5 rounded-md bg-slate-800 text-white text-[10px] font-black uppercase">
+                                {st.category}
+                              </span>
+                              <span className="font-black text-slate-800">
+                                {st.durationMinutes} min
+                              </span>
+                              <span className="text-[11px] font-semibold text-slate-500">
+                                {!st.isAvulso && st.de && st.ate ? `(${st.de} às ${st.ate})` : '(Tempo avulso)'}
+                              </span>
+                            </div>
+                            <p className="font-semibold text-slate-700 leading-snug">{st.motivo}</p>
+                          </div>
+                          <span className={`px-2.5 py-1 rounded-full text-[10px] font-black shrink-0 self-start sm:self-center border ${
+                            st.impactTag === 'fault'
+                              ? 'bg-rose-100 text-rose-800 border-rose-300'
+                              : st.impactTag === 'excess_cleaning'
+                                ? 'bg-amber-100 text-amber-800 border-amber-300'
+                                : st.impactTag === 'included'
+                                  ? 'bg-slate-100 text-slate-700 border-slate-300'
+                                  : 'bg-indigo-100 text-indigo-800 border-indigo-200'
+                          }`}>
+                            {st.impactLabel}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="py-4 text-center text-xs text-slate-400 font-semibold bg-slate-50 rounded-xl border border-dashed border-slate-200">
+                      Nenhuma parada de máquina registrada neste apontamento.
+                    </div>
+                  )}
+                </div>
+
+                {/* Refugo / Perdas e Ocorrências do Dia */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  {/* Card Perdas / Refugo */}
+                  <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
+                    <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-slate-700">
+                      <Scale className="w-4 h-4 text-rose-600" />
+                      <span>Detalhamento de Perdas &amp; Refugo</span>
+                    </div>
+
+                    {isFita && tapeEval ? (
+                      <div className="space-y-2 text-xs">
+                        <div className="flex items-center justify-between p-2.5 bg-slate-50 rounded-xl border border-slate-200">
+                          <span className="font-semibold text-slate-600">Não Conforme Tipo 1</span>
+                          <span className="font-black text-slate-800">{formatExactUnit(tapeEval.lossTipo1M2, 'm²')}</span>
+                        </div>
+                        <div className="flex items-center justify-between p-2.5 bg-slate-50 rounded-xl border border-slate-200">
+                          <span className="font-semibold text-slate-600">Não Conforme Tipo 2</span>
+                          <span className="font-black text-slate-800">{formatExactUnit(tapeEval.lossTipo2M2, 'm²')}</span>
+                        </div>
+                        <div className="flex items-center justify-between p-2.5 bg-slate-50 rounded-xl border border-slate-200">
+                          <span className="font-semibold text-slate-600">Lixo / Apara ({tapeEval.lossWasteKg.toFixed(1)} Kg)</span>
+                          <span className="font-black text-slate-800">{formatExactUnit(tapeEval.lossWasteM2, 'm²')}</span>
+                        </div>
+                        <div className="flex items-center justify-between p-2.5 bg-rose-50 rounded-xl border border-rose-200">
+                          <span className="font-black text-rose-800">Total de Perdas</span>
+                          <span className="font-black text-rose-700">{formatExactUnit(tapeEval.totalLossM2, 'm²')} ({tapeEval.lossPercentOfTarget.toFixed(1)}% da meta)</span>
+                        </div>
+                      </div>
+                    ) : rawEntry ? (
+                      <div className="space-y-2 text-xs">
+                        <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200 space-y-1">
+                          <div className="flex items-center justify-between">
+                            <span className="font-bold text-slate-700">Eco A (Sede / Apara)</span>
+                            <span className="font-black text-slate-900">
+                              {formatExactUnit(ecoAEval?.rawEcoAKg || 0, 'Kg')} ({ecoAEval ? `${ecoAEval.ecoAPct.toFixed(2)}%` : '0%'})
+                            </span>
+                          </div>
+                          {(rawEntry.ecoAMotivo || rawEntry.ecoACategory || (ecoAEval && ecoAEval.rawEcoAKg > 0)) && (
+                            <div className="text-[11px] text-slate-500 font-semibold">
+                              {rawEntry.ecoACategory ? `[${rawEntry.ecoACategory}] ` : ''}
+                              {rawEntry.ecoAMotivo || (ecoAEval?.isEcoAExempt ? 'Dentro da tolerância (isento até 8%).' : 'Excedeu a tolerância de refugo.')}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200 space-y-1">
+                          <div className="flex items-center justify-between">
+                            <span className="font-bold text-slate-700">Eco B Produção (Eco BP)</span>
+                            <span className="font-black text-slate-900">{formatExactUnit(ecoBPkg, 'Kg')}</span>
+                          </div>
+                          {ecoBItems.filter(i => i.type === 'producao' || !i.type).length > 0 ? (
+                            <ul className="space-y-1 pt-1 border-t border-slate-200/70">
+                              {ecoBItems
+                                .filter(i => i.type === 'producao' || !i.type)
+                                .map((it: any, idx: number) => (
+                                  <li key={it.id || idx} className="text-[11px] text-slate-600 font-semibold flex items-start justify-between gap-2">
+                                    <span>
+                                      • {it.motivo || 'Eco B Produção'}{it.explicacao ? ` (${it.explicacao})` : ''}
+                                      {it.countForBonusDiscount === false ? ' [Isento]' : ''}
+                                    </span>
+                                    <span className="font-bold text-slate-800 shrink-0">{Number(it.weightKg || 0)} Kg</span>
+                                  </li>
+                                ))}
+                            </ul>
+                          ) : rawEntry.ecoBPMotivo ? (
+                            <div className="text-[11px] text-slate-500 font-semibold">{rawEntry.ecoBPMotivo}</div>
+                          ) : null}
+                        </div>
+
+                        <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200 space-y-1">
+                          <div className="flex items-center justify-between">
+                            <span className="font-bold text-slate-700">Borra Total</span>
+                            <span className="font-black text-slate-900">{formatExactUnit(borraKg, 'Kg')}</span>
+                          </div>
+                          {(rawEntry.borraTotalMotivo || rawEntry.borraCategory) && (
+                            <div className="text-[11px] text-slate-500 font-semibold">
+                              {rawEntry.borraCategory ? `[${rawEntry.borraCategory}] ` : ''}{rawEntry.borraTotalMotivo}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="p-2.5 bg-indigo-50/60 rounded-xl border border-indigo-200 space-y-1">
+                          <div className="flex items-center justify-between">
+                            <span className="font-bold text-indigo-800">Eco B Manutenção (Eco BM — Isento)</span>
+                            <span className="font-black text-indigo-900">{formatExactUnit(ecoBMkg, 'Kg')}</span>
+                          </div>
+                          {rawEntry.ecoBMMotivo && (
+                            <div className="text-[11px] text-indigo-700 font-semibold">{rawEntry.ecoBMMotivo}</div>
+                          )}
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-xs text-slate-400 font-semibold">Sem dados de refugo para este dia.</p>
+                    )}
+                  </div>
+
+                  {/* Card Ocorrências da Data */}
+                  <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
+                    <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-slate-700">
+                      <ShieldAlert className="w-4 h-4 text-rose-600" />
+                      <span>Ocorrências &amp; Descontos nesta Data ({incidentsOnDate.length})</span>
+                    </div>
+
+                    {incidentsOnDate.length > 0 ? (
+                      <div className="space-y-2">
+                        {incidentsOnDate.map((inc: any, idx: number) => {
+                          const pct = getIncidentEffectivePenaltyPercent(inc, selectedCycle);
+                          return (
+                            <div key={inc.id || idx} className="p-3 rounded-xl bg-rose-50/70 border border-rose-200 space-y-1 text-xs">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-black text-rose-800">
+                                  {getIncidentTypeLabel(inc.type, inc.date || selectedCycle)}
+                                </span>
+                                <span className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black shrink-0">
+                                  -{pct}%
+                                </span>
+                              </div>
+                              {inc.description && (
+                                <p className="text-[11px] font-semibold text-slate-700 leading-snug">{inc.description}</p>
+                              )}
+                              {inc.documentDetails && (
+                                <p className="text-[10px] font-semibold text-slate-500">{inc.documentDetails}</p>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="py-8 text-center text-xs text-emerald-700 font-semibold bg-emerald-50/50 rounded-xl border border-emerald-200">
+                        Nenhuma ocorrência disciplinar, RH ou de limpeza excedente lançada nesta data.
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Footer */}
+                <div className="flex items-center justify-end pt-3 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDailySummary(null)}
+                    className="px-5 py-2.5 bg-slate-800 hover:bg-slate-900 text-white rounded-xl font-bold text-xs transition-colors cursor-pointer"
+                  >
+                    Fechar Resumo
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })(),
+        document.body
+      )}
 
       {/* Menu Dropdown Portal: Apresentação, Relatório, CSV e Manual Técnico */}
       {isDocsMenuOpen && docsMenuPos && typeof document !== 'undefined' && createPortal(
