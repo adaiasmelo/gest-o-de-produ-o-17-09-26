@@ -23,6 +23,7 @@ import {
 } from '../utils/plantAvailabilityUtils';
 import { CompanyNoticeModal } from './CompanyNoticeModal';
 import { WeeklyProductionSummaryModal } from './WeeklyProductionSummaryModal';
+import { QualityProjectionSlide } from './QualityProjectionSlide';
 import { Plus, Megaphone, CheckCircle2, FileText, Camera, Upload, Trash2, Presentation } from 'lucide-react';
 
 interface ProjectionDashboardProps {
@@ -53,13 +54,15 @@ interface ProjectionDashboardProps {
   isTvMode?: boolean;
   isStandaloneTv?: boolean;
   canViewWeeklySummary?: boolean;
+  canManageRhNotices?: boolean;
+  canManageSafetyNotices?: boolean;
   slideOrder?: number[];
   onChangeSlideOrder?: (nextOrder: number[]) => void;
   archivedSlides?: number[];
   onChangeArchivedSlides?: (nextArchived: number[]) => void;
 }
 
-const DEFAULT_SLIDE_ORDER = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+const DEFAULT_SLIDE_ORDER = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 const SLIDE_ORDER_STORAGE_KEY = 'manupackaging_projection_slide_order';
 const SLIDE_ARCHIVED_STORAGE_KEY = 'manupackaging_projection_archived_slides';
 
@@ -74,6 +77,7 @@ const SLIDE_TITLES_BY_ID: Record<number, string> = {
   7: 'Ranking de Operadores',
   8: 'Avisos de RH',
   9: 'Avisos de Segurança (SST)',
+  10: 'Gestão da Qualidade',
 };
 
 const normalizeSlideOrder = (raw: unknown): number[] => {
@@ -111,104 +115,6 @@ const normalizeArchivedSlides = (raw: unknown): number[] => {
   return cleaned;
 };
 
-const ContinuousConfettiOverlay: React.FC = () => {
-  const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
-
-  React.useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    let animationFrameId: number;
-    let width = (canvas.width = canvas.parentElement?.clientWidth || 300);
-    let height = (canvas.height = canvas.parentElement?.clientHeight || 200);
-
-    const handleResize = () => {
-      if (!canvas || !canvas.parentElement) return;
-      width = canvas.width = canvas.parentElement.clientWidth;
-      height = canvas.height = canvas.parentElement.clientHeight;
-    };
-
-    window.addEventListener('resize', handleResize);
-
-    const colors = ['#005A7D', '#A8D419', '#0077A3', '#C5F028', '#0284C7', '#84CC16', '#38BDF8', '#D9F99D'];
-    const particleCount = 40;
-
-    interface Particle {
-      x: number;
-      y: number;
-      size: number;
-      color: string;
-      speedY: number;
-      speedX: number;
-      angle: number;
-      angularSpeed: number;
-      shape: 'rect' | 'circle';
-    }
-
-    const particles: Particle[] = Array.from({ length: particleCount }, () => ({
-      x: Math.random() * width,
-      y: Math.random() * height,
-      size: Math.random() * 7 + 4,
-      color: colors[Math.floor(Math.random() * colors.length)],
-      speedY: Math.random() * 1.8 + 0.8,
-      speedX: (Math.random() - 0.5) * 0.9,
-      angle: Math.random() * Math.PI * 2,
-      angularSpeed: (Math.random() - 0.5) * 0.08,
-      shape: Math.random() > 0.35 ? 'rect' : 'circle',
-    }));
-
-    const render = () => {
-      ctx.clearRect(0, 0, width, height);
-
-      particles.forEach((p) => {
-        p.y += p.speedY;
-        p.x += Math.sin(p.angle) * 0.6 + p.speedX;
-        p.angle += p.angularSpeed;
-
-        if (p.y > height + 10) {
-          p.y = -10;
-          p.x = Math.random() * width;
-        }
-        if (p.x < -10) p.x = width + 10;
-        if (p.x > width + 10) p.x = -10;
-
-        ctx.save();
-        ctx.translate(p.x, p.y);
-        ctx.rotate(p.angle);
-        ctx.fillStyle = p.color;
-
-        if (p.shape === 'rect') {
-          ctx.fillRect(-p.size / 2, -p.size / 2, p.size, p.size * 0.6);
-        } else {
-          ctx.beginPath();
-          ctx.arc(0, 0, p.size / 2, 0, Math.PI * 2);
-          ctx.fill();
-        }
-
-        ctx.restore();
-      });
-
-      animationFrameId = requestAnimationFrame(render);
-    };
-
-    render();
-
-    return () => {
-      window.removeEventListener('resize', handleResize);
-      cancelAnimationFrame(animationFrameId);
-    };
-  }, []);
-
-  return (
-    <canvas
-      ref={canvasRef}
-      className="absolute inset-0 pointer-events-none w-full h-full z-0 opacity-85"
-    />
-  );
-};
-
 export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
   productionData,
   ribbonEntries,
@@ -237,12 +143,16 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
   isTvMode = false,
   isStandaloneTv = false,
   canViewWeeklySummary = false,
+  canManageRhNotices = false,
+  canManageSafetyNotices = false,
   slideOrder: propSlideOrder,
   onChangeSlideOrder,
   archivedSlides: propArchivedSlides,
   onChangeArchivedSlides,
 }) => {
   const effectiveTvMode = isTvMode || isStandaloneTv;
+  const allowManageRhNotices = !effectiveTvMode && !isReadOnly && !!canManageRhNotices;
+  const allowManageSafetyNotices = !effectiveTvMode && !isReadOnly && !!canManageSafetyNotices;
 
   // Auto Tela Cheia contínua para Gestão Visual externa (Smart TVs / Telões industriais)
   useEffect(() => {
@@ -531,6 +441,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
   // Notice rotation states for full-screen display without scrollbars
   const [activeRhIndex, setActiveRhIndex] = useState<number>(0);
   const [activeSafetyIndex, setActiveSafetyIndex] = useState<number>(0);
+  const [activeQualityPage, setActiveQualityPage] = useState<0 | 1>(0);
 
   // Auto-rotate RH notices within Slide 8 if multiple notices exist
   useEffect(() => {
@@ -551,6 +462,15 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
     }, intervalSeconds * 1000);
     return () => clearInterval(timer);
   }, [activeSlideId, safetyNotices.length, slideDuration]);
+
+  // Alterna automaticamente entre Extrusão (0) e Conversão (1) dentro do Slide 10 na metade exata do tempo
+  useEffect(() => {
+    if (activeSlideId !== 10 || !isAutoPlay || viewMode === 'grid') return;
+    const halfPoint = Math.max(1, Math.floor(slideDuration / 2));
+    if (timeRemaining === halfPoint) {
+      setActiveQualityPage((prev) => (prev === 0 ? 1 : 0));
+    }
+  }, [activeSlideId, isAutoPlay, viewMode, slideDuration, timeRemaining]);
 
   // Keep notice indices within valid bounds
   useEffect(() => {
@@ -629,20 +549,26 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
     }
   };
 
-  // Auto-play slides logic (respeita a ordem personalizada e ignora telas arquivadas)
+  // Auto-play slides logic (respeita a ordem personalizada, ignora telas arquivadas e alterna sub-telas do Slide 10)
   useEffect(() => {
-    if (!isAutoPlay || viewMode === 'grid' || visibleSlideOrder.length <= 1) return;
+    if (!isAutoPlay || viewMode === 'grid') return;
+    if (visibleSlideOrder.length <= 1 && activeSlideId !== 10) return;
 
     const interval = setInterval(() => {
       setTimeRemaining((prev) => {
         if (prev <= 1) {
-          setCurrentSlide((slide) => {
-            const nextPos = (slide + 1) % visibleSlideOrder.length;
-            const nextId = visibleSlideOrder[nextPos];
-            if (nextId === 8) setActiveRhIndex(0);
-            if (nextId === 9) setActiveSafetyIndex(0);
-            return nextPos;
-          });
+          if (visibleSlideOrder.length > 1) {
+            setCurrentSlide((slide) => {
+              const nextPos = (slide + 1) % visibleSlideOrder.length;
+              const nextId = visibleSlideOrder[nextPos];
+              if (nextId === 8) setActiveRhIndex(0);
+              if (nextId === 9) setActiveSafetyIndex(0);
+              if (nextId === 10) setActiveQualityPage(0);
+              return nextPos;
+            });
+          } else if (activeSlideId === 10) {
+            setActiveQualityPage((p) => (p === 0 ? 1 : 0));
+          }
           return slideDuration;
         }
         return prev - 1;
@@ -650,7 +576,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [isAutoPlay, slideDuration, viewMode, visibleSlideOrder]);
+  }, [isAutoPlay, slideDuration, viewMode, visibleSlideOrder, activeSlideId]);
 
   // Reset timer on manual slide change or duration change
   const handleSlideChange = (newSlidePos: number) => {
@@ -661,6 +587,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
     const targetId = visibleSlideOrder[safePos];
     if (targetId === 8) setActiveRhIndex(0);
     if (targetId === 9) setActiveSafetyIndex(0);
+    if (targetId === 10) setActiveQualityPage(0);
   };
 
   const handleDurationChange = (newDuration: number) => {
@@ -2469,7 +2396,6 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5 shrink-0">
                       {/* Líder Extrusão */}
                       <div className="bg-white border-2 border-[#005A7D] rounded-xl shadow-xs px-4 py-2 flex items-center justify-between gap-3 relative overflow-hidden">
-                        <ContinuousConfettiOverlay />
                         <div className="relative z-10 flex items-center gap-3 min-w-0">
                           <div className="w-12 h-12 xl:w-14 xl:h-14 bg-gradient-to-br from-[#003E58] to-[#005A7D] rounded-xl flex items-center justify-center text-2xl shrink-0 border-2 border-[#A8D419] shadow-xs">
                             🥇
@@ -3872,8 +3798,6 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                                         : 'border border-[#005A7D]/20'
                                     }`}
                                   >
-                                    {index === 0 && <ContinuousConfettiOverlay />}
-
                                     <div className={`relative z-10 px-3.5 py-1.5 flex items-center justify-between border-b-2 shrink-0 ${
                                       index === 0
                                         ? 'bg-gradient-to-r from-[#003E58] to-[#005A7D] border-[#A8D419] text-[#C5F028]'
@@ -4062,7 +3986,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                             </button>
                           </div>
                         )}
-                        {!isTvMode && (
+                        {allowManageRhNotices && (
                           <button
                             onClick={() => setNoticeModalCategory('rh')}
                             className="px-3 py-1.5 bg-[#A8D419] hover:bg-[#C5F028] text-[#003E58] rounded-lg text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 shadow-sm transition-all active:scale-95 shrink-0 cursor-pointer"
@@ -4084,10 +4008,10 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                           <div>
                             <h3 className="text-base sm:text-lg font-black text-[#003E58] uppercase tracking-tight">Nenhum aviso de RH no momento</h3>
                             <p className="text-xs font-medium text-slate-600 max-w-md mx-auto mt-1">
-                              {!isTvMode ? 'Clique no botão acima "Gerenciar Avisos" para publicar novos comunicados para a equipe.' : 'Nenhum comunicado institucional cadastrado.'}
+                              {allowManageRhNotices ? 'Clique no botão acima "Gerenciar Avisos" para publicar novos comunicados para a equipe.' : 'Nenhum comunicado institucional cadastrado.'}
                             </p>
                           </div>
-                          {!isTvMode && (
+                          {allowManageRhNotices && (
                             <button
                               onClick={() => setNoticeModalCategory('rh')}
                               className="px-4 py-2 bg-[#005A7D] hover:bg-[#007399] text-[#C5F028] rounded-lg text-xs font-black uppercase tracking-wider shadow-sm transition-all active:scale-95 flex items-center gap-2 cursor-pointer"
@@ -4129,7 +4053,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                                       {notice.date}
                                     </span>
                                   )}
-                                  {!isTvMode && (
+                                  {allowManageRhNotices && (
                                     <button
                                       onClick={() => {
                                         if (isReadOnly) {
@@ -4270,7 +4194,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                             </button>
                           </div>
                         )}
-                        {!isTvMode && (
+                        {allowManageSafetyNotices && (
                           <button
                             onClick={() => setNoticeModalCategory('safety')}
                             className="px-3 py-1.5 bg-[#A8D419] hover:bg-[#C5F028] text-[#003E58] rounded-lg text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 shadow-sm transition-all active:scale-95 shrink-0 cursor-pointer"
@@ -4292,10 +4216,10 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                           <div>
                             <h3 className="text-base sm:text-lg font-black text-[#003E58] uppercase tracking-tight">Nenhum aviso de Segurança no momento</h3>
                             <p className="text-xs font-medium text-slate-600 max-w-md mx-auto mt-1">
-                              {!isTvMode ? 'Clique no botão acima "Gerenciar Avisos" para publicar alertas de segurança e SST.' : 'Nenhum alerta de segurança cadastrado.'}
+                              {allowManageSafetyNotices ? 'Clique no botão acima "Gerenciar Avisos" para publicar alertas de segurança e SST.' : 'Nenhum alerta de segurança cadastrado.'}
                             </p>
                           </div>
-                          {!isTvMode && (
+                          {allowManageSafetyNotices && (
                             <button
                               onClick={() => setNoticeModalCategory('safety')}
                               className="px-4 py-2 bg-[#005A7D] hover:bg-[#007399] text-[#C5F028] rounded-lg text-xs font-black uppercase tracking-wider shadow-sm transition-all active:scale-95 flex items-center gap-2 cursor-pointer"
@@ -4335,7 +4259,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                                       {notice.date}
                                     </span>
                                   )}
-                                  {!isTvMode && (
+                                  {allowManageSafetyNotices && (
                                     <button
                                       onClick={() => {
                                         if (isReadOnly) {
@@ -4433,6 +4357,22 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                       )}
                     </div>
                   </div>
+                )}
+
+                {/* SLIDE 10: GESTÃO DA QUALIDADE - INDICADORES DE PRODUÇÃO (EXTRUSÃO & CONVERSÃO) */}
+                {activeSlideId === 10 && (
+                  <QualityProjectionSlide
+                    productionData={productionData}
+                    ribbonEntries={ribbonEntries}
+                    goals={goals}
+                    ribbonGoals={ribbonGoals}
+                    dashboardMonth={dashboardMonth}
+                    systemName={systemName}
+                    systemLogo={systemLogo}
+                    activeSubView={activeQualityPage}
+                    onChangeSubView={(v) => setActiveQualityPage(v)}
+                    isTvMode={effectiveTvMode}
+                  />
                 )}
               </motion.div>
             </AnimatePresence>
@@ -4576,7 +4516,6 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
 
               {/* Best Operator Card */}
               <div className="bg-white border-2 border-[#A8D419] rounded-2xl shadow-md flex flex-col justify-between relative overflow-hidden">
-                <ContinuousConfettiOverlay />
                 <div className="relative z-10 flex flex-col justify-between h-full">
                   <div className="bg-gradient-to-r from-[#003E58] to-[#005A7D] border-b-2 border-[#A8D419] px-4 py-2.5 flex items-center justify-between">
                     <span className="text-xs md:text-sm font-black text-white uppercase tracking-wider flex items-center gap-2">
@@ -4619,7 +4558,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
       </main>
 
       {/* Modal de Gestão de Avisos de RH / Segurança */}
-      {noticeModalCategory && (
+      {((noticeModalCategory === 'rh' && allowManageRhNotices) || (noticeModalCategory === 'safety' && allowManageSafetyNotices)) && (
         <CompanyNoticeModal
           isOpen={!!noticeModalCategory}
           onClose={() => setNoticeModalCategory(null)}

@@ -11,6 +11,7 @@ import {
   PersonnelPermissions, 
   MaintenancePermissions, 
   QualityPermissions,
+  ProjectionPermissions,
   SettingsPermissions 
 } from '../types';
 import { normalizeUserPermissions, createPresetPermissions } from '../utils/userPermissions';
@@ -410,14 +411,48 @@ export const GranularPermissionsEditor: React.FC<GranularPermissionsEditorProps>
     updatePerms({ quality: updated });
   };
 
-  // --- Handlers de Projeção ---
-  const handleProjectionToggle = () => {
+  // --- Handlers de Projeção / Gestão Visual ---
+  const handleProjectionMasterToggle = () => {
     if (disabled) return;
-    updatePerms({
-      projection: {
-        enabled: !norm.projection?.enabled
-      }
-    });
+    const allActive =
+      !!norm.projection?.enabled &&
+      !!norm.projection?.manageRhNotices &&
+      !!norm.projection?.manageSafetyNotices;
+    const newVal = !allActive;
+    const newProj: ProjectionPermissions = {
+      enabled: newVal,
+      manageRhNotices: newVal,
+      manageSafetyNotices: newVal
+    };
+    updatePerms({ projection: newProj });
+  };
+
+  const handleProjectionSubToggle = (key: 'enabled' | 'manageRhNotices' | 'manageSafetyNotices') => {
+    if (disabled) return;
+    const current = norm.projection || {
+      enabled: false,
+      manageRhNotices: false,
+      manageSafetyNotices: false
+    };
+    if (key === 'enabled') {
+      const nextEnabled = !current.enabled;
+      updatePerms({
+        projection: {
+          enabled: nextEnabled,
+          manageRhNotices: nextEnabled ? !!current.manageRhNotices : false,
+          manageSafetyNotices: nextEnabled ? !!current.manageSafetyNotices : false
+        }
+      });
+      return;
+    }
+    const nextVal = !current[key];
+    const updated: ProjectionPermissions = {
+      enabled: nextVal ? true : !!current.enabled,
+      manageRhNotices: !!current.manageRhNotices,
+      manageSafetyNotices: !!current.manageSafetyNotices,
+      [key]: nextVal
+    };
+    updatePerms({ projection: updated });
   };
 
   // --- Handlers de Seção Configurações ---
@@ -529,6 +564,12 @@ export const GranularPermissionsEditor: React.FC<GranularPermissionsEditorProps>
     norm.quality?.editEntry,
     norm.quality?.deleteEntry,
     norm.quality?.exportExcel
+  ].filter(Boolean).length;
+
+  const countProjection = [
+    norm.projection?.enabled,
+    norm.projection?.manageRhNotices,
+    norm.projection?.manageSafetyNotices
   ].filter(Boolean).length;
 
   const countSettings = [
@@ -1163,8 +1204,8 @@ export const GranularPermissionsEditor: React.FC<GranularPermissionsEditorProps>
       <div className={`rounded-2xl border transition-all overflow-hidden ${
         norm.projection?.enabled ? 'bg-white border-[#005A7D]/30 shadow-xs' : 'bg-slate-50/60 border-slate-200'
       }`}>
-        <div className="flex items-center justify-between p-3 sm:p-3.5 bg-slate-50/80 gap-2">
-          <div className="flex items-center gap-2.5 cursor-pointer select-none" onClick={handleProjectionToggle}>
+        <div className="flex items-center justify-between p-3 sm:p-3.5 bg-slate-50/80 border-b border-slate-100 gap-2">
+          <div className="flex items-center gap-2.5 cursor-pointer select-none" onClick={() => toggleSection('projection')}>
             <div className={`w-8 h-8 rounded-xl flex items-center justify-center ${
               norm.projection?.enabled ? 'bg-[#005A7D] text-[#C5F028] shadow-xs' : 'bg-slate-200 text-slate-500'
             }`}>
@@ -1174,27 +1215,84 @@ export const GranularPermissionsEditor: React.FC<GranularPermissionsEditorProps>
               <div className="flex items-center gap-2">
                 <span className="text-xs font-black uppercase text-slate-800 tracking-tight">Gestão Visual</span>
                 <span className={`text-[9px] font-black px-1.5 py-0.5 rounded-md ${
-                  norm.projection?.enabled ? 'bg-[#E7F3F8] text-[#005A7D]' : 'bg-slate-200 text-slate-500'
+                  countProjection > 0 ? 'bg-[#E7F3F8] text-[#005A7D]' : 'bg-slate-200 text-slate-500'
                 }`}>
-                  {norm.projection?.enabled ? 'Ativo' : 'Inativo'}
+                  {countProjection}/3 ativas
                 </span>
               </div>
-              <p className="text-[8.5px] font-medium text-slate-400">Painel de Gestão Visual e transmissão contínua em Smart TVs e telões da fábrica</p>
+              <p className="text-[8.5px] font-medium text-slate-400">Painel de Gestão Visual, TVs e autorização para gerenciar Avisos de RH e Segurança (SST)</p>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleProjectionToggle}
-            className={`px-4 py-2 rounded-xl text-[9px] font-black uppercase tracking-wider transition-all cursor-pointer active:scale-95 ${
-              norm.projection?.enabled
-                ? 'bg-[#005A7D] text-[#C5F028] shadow-xs'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-            }`}
-          >
-            {norm.projection?.enabled ? 'Ativado' : 'Desativado'}
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleProjectionMasterToggle}
+              className={`px-3 py-1.5 rounded-xl text-[9px] font-black uppercase tracking-wider transition-all cursor-pointer active:scale-95 ${
+                countProjection === 3
+                  ? 'bg-[#005A7D] text-[#C5F028] shadow-xs'
+                  : countProjection > 0
+                    ? 'bg-[#E7F3F8] text-[#005A7D] hover:bg-[#CBE7F2]'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              }`}
+            >
+              {countProjection === 3 ? 'Desmarcar Tudo' : 'Selecionar Tudo'}
+            </button>
+            <button
+              type="button"
+              onClick={() => toggleSection('projection')}
+              className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg"
+            >
+              {expandedSections.projection ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+            </button>
+          </div>
         </div>
+
+        {expandedSections.projection && (
+          <div className="p-3 sm:p-4 grid grid-cols-1 sm:grid-cols-3 gap-2">
+            {[
+              {
+                key: 'enabled' as const,
+                label: 'Visualizar Painel (Gestão Visual)',
+                desc: 'Acesso à apresentação industrial e Smart TVs (sem editar avisos)'
+              },
+              {
+                key: 'manageRhNotices' as const,
+                label: 'Gerenciar Avisos de RH',
+                desc: 'Libera criar, editar e excluir comunicados na tela Avisos de RH'
+              },
+              {
+                key: 'manageSafetyNotices' as const,
+                label: 'Gerenciar Avisos de Segurança (SST)',
+                desc: 'Libera criar, editar e excluir alertas na tela Segurança SST & CIPA'
+              }
+            ].map(item => {
+              const active = !!norm.projection?.[item.key];
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => handleProjectionSubToggle(item.key)}
+                  className={`flex items-start gap-2.5 p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                    active
+                      ? 'bg-[#E7F3F8]/80 border-[#005A7D]/40 text-[#003E58] ring-1 ring-[#005A7D]/15 shadow-xs'
+                      : 'bg-white border-slate-200 text-slate-500 hover:bg-slate-50'
+                  }`}
+                >
+                  <div className={`w-4 h-4 mt-0.5 rounded-md border flex items-center justify-center shrink-0 transition-all ${
+                    active ? 'bg-[#005A7D] border-[#005A7D]' : 'bg-white border-slate-300'
+                  }`}>
+                    {active && <Check size={12} className="text-[#C5F028]" />}
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-black uppercase tracking-tight block leading-tight">{item.label}</span>
+                    <span className="text-[8px] opacity-75 block mt-0.5">{item.desc}</span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* 6. MÓDULO CONFIGURAÇÕES */}

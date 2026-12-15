@@ -84,7 +84,9 @@ export const DEFAULT_QUALITY_PERMISSIONS: QualityPermissions = {
 };
 
 export const DEFAULT_PROJECTION_PERMISSIONS: ProjectionPermissions = {
-  enabled: true
+  enabled: true,
+  manageRhNotices: false,
+  manageSafetyNotices: false
 };
 
 export const DEFAULT_SETTINGS_PERMISSIONS: SettingsPermissions = {
@@ -195,7 +197,9 @@ export function createPresetPermissions(preset: 'readOnly' | 'operator' | 'super
         exportExcel: false
       },
       projection: {
-        enabled: false
+        enabled: false,
+        manageRhNotices: false,
+        manageSafetyNotices: false
       },
       settings: {
         enabled: false,
@@ -287,7 +291,9 @@ export function createPresetPermissions(preset: 'readOnly' | 'operator' | 'super
         exportExcel: true
       },
       projection: {
-        enabled: true
+        enabled: true,
+        manageRhNotices: false,
+        manageSafetyNotices: false
       },
       settings: {
         enabled: false,
@@ -379,7 +385,9 @@ export function createPresetPermissions(preset: 'readOnly' | 'operator' | 'super
         exportExcel: false
       },
       projection: {
-        enabled: true
+        enabled: true,
+        manageRhNotices: false,
+        manageSafetyNotices: false
       },
       settings: {
         enabled: false,
@@ -471,7 +479,9 @@ export function createPresetPermissions(preset: 'readOnly' | 'operator' | 'super
         exportExcel: true
       },
       projection: {
-        enabled: true
+        enabled: true,
+        manageRhNotices: false,
+        manageSafetyNotices: false
       },
       settings: {
         enabled: true,
@@ -553,7 +563,9 @@ export function createPresetPermissions(preset: 'readOnly' | 'operator' | 'super
       exportExcel: true
     },
     projection: {
-      enabled: true
+      enabled: true,
+      manageRhNotices: true,
+      manageSafetyNotices: true
     },
     settings: {
       enabled: true,
@@ -642,7 +654,9 @@ export function normalizeUserPermissions(perms?: UserPermissions | null, role?: 
         exportExcel: true
       },
       projection: {
-        enabled: true
+        enabled: true,
+        manageRhNotices: true,
+        manageSafetyNotices: true
       },
       settings: {
         enabled: true,
@@ -791,9 +805,13 @@ export function normalizeUserPermissions(perms?: UserPermissions | null, role?: 
   const qualHasAny = qualView || qualNewEntry || qualEditEntry || qualDeleteEntry || qualExportExcel;
   const qualEnabled = qualHasAny || (rawQual?.enabled === true);
 
-  // Projeção
+  // Projeção (Gestão Visual e permissões estritas de gerenciamento de avisos RH / SST)
   const rawProj = perms?.projection;
-  const projEnabled = rawProj ? !!rawProj.enabled : (hasGranular ? false : legacyDash);
+  const projManageRh = !isReadOnly && (rawProj?.manageRhNotices === true);
+  const projManageSafety = !isReadOnly && (rawProj?.manageSafetyNotices === true);
+  const projEnabled = rawProj
+    ? (!!rawProj.enabled || projManageRh || projManageSafety)
+    : (hasGranular ? false : legacyDash);
 
   // Configurações
   const rawSet = perms?.settings;
@@ -893,7 +911,9 @@ export function normalizeUserPermissions(perms?: UserPermissions | null, role?: 
       exportExcel: qualExportExcel
     },
     projection: {
-      enabled: projEnabled
+      enabled: projEnabled,
+      manageRhNotices: projManageRh,
+      manageSafetyNotices: projManageSafety
     },
     settings: {
       enabled: setEnabled,

@@ -348,7 +348,9 @@ export interface MaintenancePermissions {
 }
 
 export interface ProjectionPermissions {
-  enabled: boolean;      // Projeção TV Industrial (Smart TV)
+  enabled: boolean;               // Projeção TV Industrial (Smart TV)
+  manageRhNotices?: boolean;      // Gerenciar Avisos de RH na Gestão Visual
+  manageSafetyNotices?: boolean;  // Gerenciar Avisos de Segurança (SST) na Gestão Visual
 }
 
 export interface SettingsPermissions {

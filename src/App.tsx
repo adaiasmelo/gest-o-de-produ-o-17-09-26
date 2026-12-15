@@ -1850,7 +1850,7 @@ export const App: React.FC = () => {
         if (Array.isArray(parsed) && parsed.length > 0) return parsed;
       }
     } catch {}
-    return [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+    return [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
   });
 
   const handleChangeProjectionSlideOrder = useCallback((nextOrder: number[]) => {
@@ -2208,6 +2208,20 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       handleBlockedReadOnlyAction('Gravação Bloqueada', 'A gravação de comunicados não é permitida no Modo de Leitura.');
       return;
     }
+    const canManageCategory = isAdmin || (
+      notice.category === 'rh'
+        ? !!userPerms.projection?.manageRhNotices
+        : !!userPerms.projection?.manageSafetyNotices
+    );
+    if (!canManageCategory) {
+      handleBlockedReadOnlyAction(
+        'Acesso Não Autorizado',
+        notice.category === 'rh'
+          ? 'Seu usuário não possui autorização para gerenciar Avisos de RH na Gestão Visual.'
+          : 'Seu usuário não possui autorização para gerenciar Avisos de Segurança (SST) na Gestão Visual.'
+      );
+      return;
+    }
     noticesModifiedRef.current = true;
     saveCompanyNoticeToSupabase(notice).catch((e) => {
       console.warn('Supabase notice save warning, mantendo estado local:', e);
@@ -2233,6 +2247,23 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
   const handleDeleteNotice = async (id: string) => {
     if (isReadOnlyAccount) {
       handleBlockedReadOnlyAction('Exclusão Bloqueada', 'A exclusão de comunicados não é permitida no Modo de Leitura.');
+      return;
+    }
+    const targetNotice = (companyNoticesRef.current || []).find((n) => n.id === id);
+    const canDeleteCategory = isAdmin || (
+      targetNotice
+        ? (targetNotice.category === 'rh'
+            ? !!userPerms.projection?.manageRhNotices
+            : !!userPerms.projection?.manageSafetyNotices)
+        : (!!userPerms.projection?.manageRhNotices || !!userPerms.projection?.manageSafetyNotices)
+    );
+    if (!canDeleteCategory) {
+      handleBlockedReadOnlyAction(
+        'Exclusão Não Autorizada',
+        targetNotice?.category === 'rh'
+          ? 'Seu usuário não possui autorização para excluir Avisos de RH.'
+          : 'Seu usuário não possui autorização para excluir Avisos de Segurança (SST).'
+      );
       return;
     }
     noticesModifiedRef.current = true;
@@ -15688,6 +15719,8 @@ Atenciosamente,
           companyNotices={companyNotices}
           isTvMode={true}
           isStandaloneTv={true}
+          canManageRhNotices={false}
+          canManageSafetyNotices={false}
           slideOrder={projectionSlideOrder}
           onChangeSlideOrder={handleChangeProjectionSlideOrder}
           archivedSlides={projectionArchivedSlides}
@@ -28570,6 +28603,8 @@ Atenciosamente,
             systemName={systemName}
             systemLogo={systemLogo || undefined}
             canViewWeeklySummary={canViewWeeklySummary}
+            canManageRhNotices={isAdmin || (!isReadOnlyAccount && !!userPerms.projection?.manageRhNotices)}
+            canManageSafetyNotices={isAdmin || (!isReadOnlyAccount && !!userPerms.projection?.manageSafetyNotices)}
             onClose={() => {
               if (isScreensaverActive) {
                 setIsScreensaverActive(false);
@@ -32399,6 +32434,12 @@ const UserManagementModal: React.FC<{
                                 )}
                                 {userNorm.projection?.enabled && (
                                   <span className="text-cyan-600 bg-cyan-50 px-1.5 py-0.5 rounded border border-cyan-100">Projeção</span>
+                                )}
+                                {userNorm.projection?.manageRhNotices && (
+                                  <span className="text-sky-700 bg-sky-50 px-1.5 py-0.5 rounded border border-sky-200">Avisos RH</span>
+                                )}
+                                {userNorm.projection?.manageSafetyNotices && (
+                                  <span className="text-lime-800 bg-lime-50 px-1.5 py-0.5 rounded border border-lime-200">Avisos SST</span>
                                 )}
                                 {userNorm.settings?.enabled && (
                                   <span className="text-purple-600 bg-purple-50 px-1.5 py-0.5 rounded border border-purple-100">Config</span>
