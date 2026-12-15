@@ -6807,14 +6807,15 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
   const canViewPersonnel = isAdmin || userPerms.personnel.enabled;
   const canManageSettings = isAdmin || (userPerms.settings.enabled && !isReadOnlyAccount);
   const canEditProduction = isAdmin || ((userPerms.extrusion.newEntry || userPerms.ribbon.newEntry) && !isReadOnlyAccount);
+  const canOpenAnyLaunch = canEditProduction || (!isReadOnlyAccount && !!userPerms.quality?.newEntry);
   const canManagePersonnel = isAdmin || (userPerms.personnel.manage && !isReadOnlyAccount);
   const canViewHome = isAdmin || !!userPerms.canViewDashboard;
 
   const handleOpenSectorLaunchModal = () => {
-    if (isReadOnlyAccount || !canEditProduction) {
+    if (isReadOnlyAccount || !canOpenAnyLaunch) {
       handleBlockedReadOnlyAction(
         'Lançamento Bloqueado',
-        'O Modo de Leitura é exclusivo para consulta. Não é permitido criar ou salvar lançamentos de produção.'
+        'Seu perfil não possui permissão para criar ou salvar novos lançamentos.'
       );
       return;
     }
@@ -6871,7 +6872,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       (activeTab === 'ribbon' && userPerms.ribbon.enabled) ||
       (activeTab === 'personnel' && userPerms.personnel.enabled) ||
       (activeTab === 'maintenance' && userPerms.maintenance.enabled) ||
-      (activeTab === 'quality' && userPerms.quality?.enabled !== false) ||
+      (activeTab === 'quality' && (!!userPerms.quality?.enabled || !!userPerms.quality?.view || !!userPerms.quality?.newEntry || !!userPerms.quality?.editEntry || !!userPerms.quality?.deleteEntry || !!userPerms.quality?.exportExcel)) ||
       (activeTab === 'projection' && userPerms.projection.enabled);
 
     if (!isTabAllowed) {
@@ -17374,7 +17375,7 @@ Atenciosamente,
                     )}
 
                     {/* Gestão de Qualidade */}
-                    {(isAdmin || userPerms.quality?.enabled !== false) && (
+                    {(isAdmin || !!userPerms.quality?.enabled || !!userPerms.quality?.view || !!userPerms.quality?.newEntry || !!userPerms.quality?.editEntry || !!userPerms.quality?.deleteEntry || !!userPerms.quality?.exportExcel) && (
                       <button
                         type="button"
                         onClick={() => {
@@ -28517,38 +28518,39 @@ Atenciosamente,
           <QualityManagementTab
             entries={qualityOccurrences}
             onOpenNewLaunch={() => {
-              if (isReadOnlyAccount) {
+              if (isReadOnlyAccount || (!isAdmin && !userPerms.quality?.newEntry)) {
                 handleBlockedReadOnlyAction(
                   'Lançamento Bloqueado',
-                  'O Modo de Leitura é exclusivo para consulta. Não é permitido criar lançamentos de qualidade.'
+                  'Seu perfil não possui permissão para criar lançamentos de qualidade.'
                 );
                 return;
               }
               handleOpenQualityNewLaunch();
             }}
             onEditEntry={(entry) => {
-              if (isReadOnlyAccount) {
+              if (isReadOnlyAccount || (!isAdmin && !userPerms.quality?.editEntry)) {
                 handleBlockedReadOnlyAction(
                   'Edição Bloqueada',
-                  'O Modo de Leitura é exclusivo para consulta. Não é permitido editar lançamentos de qualidade.'
+                  'Seu perfil não possui permissão para editar lançamentos de qualidade.'
                 );
                 return;
               }
               handleEditQualityOccurrence(entry);
             }}
             onDeleteEntry={(id) => {
-              if (isReadOnlyAccount) {
+              if (isReadOnlyAccount || (!isAdmin && !userPerms.quality?.deleteEntry)) {
                 handleBlockedReadOnlyAction(
                   'Exclusão Bloqueada',
-                  'O Modo de Leitura é exclusivo para consulta. Não é permitido excluir lançamentos de qualidade.'
+                  'Seu perfil não possui permissão para excluir lançamentos de qualidade.'
                 );
                 return;
               }
               handleDeleteQualityOccurrence(id);
             }}
-            canCreate={isAdmin || (userPerms.quality?.newEntry !== false && !isReadOnlyAccount)}
-            canEdit={isAdmin || (userPerms.quality?.editEntry !== false && !isReadOnlyAccount)}
-            canDelete={isAdmin || (userPerms.quality?.deleteEntry !== false && !isReadOnlyAccount)}
+            canCreate={isAdmin || (!!userPerms.quality?.newEntry && !isReadOnlyAccount)}
+            canEdit={isAdmin || (!!userPerms.quality?.editEntry && !isReadOnlyAccount)}
+            canDelete={isAdmin || (!!userPerms.quality?.deleteEntry && !isReadOnlyAccount)}
+            canExport={isAdmin || !!userPerms.quality?.exportExcel}
             isReadOnly={isReadOnlyAccount}
           />
         )}
@@ -28971,82 +28973,88 @@ Atenciosamente,
 
               <div className="p-5 sm:p-6 space-y-3.5">
                 {/* 1. EXTRUSÃO */}
-                <button
-                  type="button"
-                  onClick={() => handleSelectLaunchSector('extrusion')}
-                  className="w-full group p-4 rounded-2xl border-2 border-slate-200 hover:border-blue-500 bg-slate-50/60 hover:bg-blue-50/50 transition-all text-left flex items-start gap-4 active:scale-[0.98] cursor-pointer shadow-xs"
-                >
-                  <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-500 to-indigo-600 text-white flex items-center justify-center shrink-0 shadow-md shadow-blue-500/20 group-hover:scale-105 transition-transform">
-                    <Factory size={24} />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between gap-2">
-                      <h4 className="text-sm font-black text-slate-900 uppercase tracking-wide group-hover:text-blue-600 transition-colors">
-                        Extrusão
-                      </h4>
-                      <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-md bg-blue-100 text-blue-700 border border-blue-200">
-                        Cast 1 & 2
-                      </span>
+                {(isAdmin || !!userPerms.extrusion?.newEntry) && (
+                  <button
+                    type="button"
+                    onClick={() => handleSelectLaunchSector('extrusion')}
+                    className="w-full group p-4 rounded-2xl border-2 border-slate-200 hover:border-blue-500 bg-slate-50/60 hover:bg-blue-50/50 transition-all text-left flex items-start gap-4 active:scale-[0.98] cursor-pointer shadow-xs"
+                  >
+                    <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-500 to-indigo-600 text-white flex items-center justify-center shrink-0 shadow-md shadow-blue-500/20 group-hover:scale-105 transition-transform">
+                      <Factory size={24} />
                     </div>
-                    <p className="text-xs text-slate-500 font-medium mt-1 leading-snug">
-                      Máquinas <strong className="text-slate-700">Cast 1</strong> e <strong className="text-slate-700">Cast 2</strong> com operadores exclusivos da extrusão
-                    </p>
-                  </div>
-                  <ChevronRight size={18} className="text-slate-300 group-hover:text-blue-600 group-hover:translate-x-0.5 transition-all self-center shrink-0" />
-                </button>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <h4 className="text-sm font-black text-slate-900 uppercase tracking-wide group-hover:text-blue-600 transition-colors">
+                          Extrusão
+                        </h4>
+                        <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-md bg-blue-100 text-blue-700 border border-blue-200">
+                          Cast 1 & 2
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-500 font-medium mt-1 leading-snug">
+                        Máquinas <strong className="text-slate-700">Cast 1</strong> e <strong className="text-slate-700">Cast 2</strong> com operadores exclusivos da extrusão
+                      </p>
+                    </div>
+                    <ChevronRight size={18} className="text-slate-300 group-hover:text-blue-600 group-hover:translate-x-0.5 transition-all self-center shrink-0" />
+                  </button>
+                )}
 
                 {/* 2. EREMA */}
-                <button
-                  type="button"
-                  onClick={() => handleSelectLaunchSector('erema')}
-                  className="w-full group p-4 rounded-2xl border-2 border-slate-200 hover:border-teal-500 bg-slate-50/60 hover:bg-teal-50/50 transition-all text-left flex items-start gap-4 active:scale-[0.98] cursor-pointer shadow-xs"
-                >
-                  <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-teal-500 to-emerald-600 text-white flex items-center justify-center shrink-0 shadow-md shadow-teal-500/20 group-hover:scale-105 transition-transform">
-                    <RefreshCw size={24} />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between gap-2">
-                      <h4 className="text-sm font-black text-slate-900 uppercase tracking-wide group-hover:text-teal-600 transition-colors">
-                        Erema
-                      </h4>
-                      <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-md bg-teal-100 text-teal-800 border border-teal-200">
-                        Reciclagem
-                      </span>
+                {(isAdmin || !!userPerms.extrusion?.newEntry) && (
+                  <button
+                    type="button"
+                    onClick={() => handleSelectLaunchSector('erema')}
+                    className="w-full group p-4 rounded-2xl border-2 border-slate-200 hover:border-teal-500 bg-slate-50/60 hover:bg-teal-50/50 transition-all text-left flex items-start gap-4 active:scale-[0.98] cursor-pointer shadow-xs"
+                  >
+                    <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-teal-500 to-emerald-600 text-white flex items-center justify-center shrink-0 shadow-md shadow-teal-500/20 group-hover:scale-105 transition-transform">
+                      <RefreshCw size={24} />
                     </div>
-                    <p className="text-xs text-slate-500 font-medium mt-1 leading-snug">
-                      Máquina <strong className="text-slate-700">Erema</strong> com pesagens e apenas operadores designados para a recuperação
-                    </p>
-                  </div>
-                  <ChevronRight size={18} className="text-slate-300 group-hover:text-teal-600 group-hover:translate-x-0.5 transition-all self-center shrink-0" />
-                </button>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <h4 className="text-sm font-black text-slate-900 uppercase tracking-wide group-hover:text-teal-600 transition-colors">
+                          Erema
+                        </h4>
+                        <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-md bg-teal-100 text-teal-800 border border-teal-200">
+                          Reciclagem
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-500 font-medium mt-1 leading-snug">
+                        Máquina <strong className="text-slate-700">Erema</strong> com pesagens e apenas operadores designados para a recuperação
+                      </p>
+                    </div>
+                    <ChevronRight size={18} className="text-slate-300 group-hover:text-teal-600 group-hover:translate-x-0.5 transition-all self-center shrink-0" />
+                  </button>
+                )}
 
                 {/* 3. CORTE DE FITA */}
-                <button
-                  type="button"
-                  onClick={() => handleSelectLaunchSector('ribbon')}
-                  className="w-full group p-4 rounded-2xl border-2 border-slate-200 hover:border-purple-500 bg-slate-50/60 hover:bg-purple-50/50 transition-all text-left flex items-start gap-4 active:scale-[0.98] cursor-pointer shadow-xs"
-                >
-                  <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-purple-500 to-indigo-600 text-white flex items-center justify-center shrink-0 shadow-md shadow-purple-500/20 group-hover:scale-105 transition-transform">
-                    <Scissors size={24} />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between gap-2">
-                      <h4 className="text-sm font-black text-slate-900 uppercase tracking-wide group-hover:text-purple-600 transition-colors">
-                        Corte de Fita
-                      </h4>
-                      <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-md bg-purple-100 text-purple-700 border border-purple-200">
-                        3 Máquinas
-                      </span>
+                {(isAdmin || !!userPerms.ribbon?.newEntry) && (
+                  <button
+                    type="button"
+                    onClick={() => handleSelectLaunchSector('ribbon')}
+                    className="w-full group p-4 rounded-2xl border-2 border-slate-200 hover:border-purple-500 bg-slate-50/60 hover:bg-purple-50/50 transition-all text-left flex items-start gap-4 active:scale-[0.98] cursor-pointer shadow-xs"
+                  >
+                    <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-purple-500 to-indigo-600 text-white flex items-center justify-center shrink-0 shadow-md shadow-purple-500/20 group-hover:scale-105 transition-transform">
+                      <Scissors size={24} />
                     </div>
-                    <p className="text-xs text-slate-500 font-medium mt-1 leading-snug">
-                      Máquinas <strong className="text-slate-700">Ghezzi, Lintech e Wultec</strong> com operadores exclusivos do corte
-                    </p>
-                  </div>
-                  <ChevronRight size={18} className="text-slate-300 group-hover:text-purple-600 group-hover:translate-x-0.5 transition-all self-center shrink-0" />
-                </button>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <h4 className="text-sm font-black text-slate-900 uppercase tracking-wide group-hover:text-purple-600 transition-colors">
+                          Corte de Fita
+                        </h4>
+                        <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-md bg-purple-100 text-purple-700 border border-purple-200">
+                          3 Máquinas
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-500 font-medium mt-1 leading-snug">
+                        Máquinas <strong className="text-slate-700">Ghezzi, Lintech e Wultec</strong> com operadores exclusivos do corte
+                      </p>
+                    </div>
+                    <ChevronRight size={18} className="text-slate-300 group-hover:text-purple-600 group-hover:translate-x-0.5 transition-all self-center shrink-0" />
+                  </button>
+                )}
 
                 {/* 4. DADOS DE QUALIDADE */}
-                {(isAdmin || userPerms.quality?.enabled !== false) && (
+                {(isAdmin || !!userPerms.quality?.newEntry) && (
                   <button
                     type="button"
                     onClick={() => handleSelectLaunchSector('quality')}
@@ -29090,10 +29098,11 @@ Atenciosamente,
           setEditingQualityEntry(null);
         }}
         onSave={(entry) => {
-          if (isReadOnlyAccount) {
+          const canSaveThisQuality = isAdmin || (!isReadOnlyAccount && (editingQualityEntry ? !!userPerms.quality?.editEntry : !!userPerms.quality?.newEntry));
+          if (!canSaveThisQuality) {
             handleBlockedReadOnlyAction(
               'Lançamento Bloqueado',
-              'O Modo de Leitura é exclusivo para consulta. Não é permitido salvar dados de qualidade.'
+              'Seu perfil não possui permissão para salvar dados de qualidade.'
             );
             setIsQualityModalOpen(false);
             setEditingQualityEntry(null);
@@ -30446,7 +30455,7 @@ Atenciosamente,
         onOpenAuditTrail={(isAdmin || userPerms.settings?.auditTrail) ? () => setIsAuditTrailOpen(true) : undefined}
         isOnline={isOnline}
         isSyncing={productionSyncStatus.isSyncing}
-        canCreateEntry={canEditProduction && !isReadOnlyAccount}
+        canCreateEntry={canOpenAnyLaunch && !isReadOnlyAccount}
         canCreateOvertime={!isReadOnlyAccount && !!userPerms.personnel.overtime}
         isReadOnly={isReadOnlyAccount}
       />
@@ -32384,6 +32393,9 @@ const UserManagementModal: React.FC<{
                                 )}
                                 {userNorm.maintenance?.enabled && (
                                   <span className="text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-100">Manut.</span>
+                                )}
+                                {userNorm.quality?.enabled && (
+                                  <span className="text-teal-600 bg-teal-50 px-1.5 py-0.5 rounded border border-teal-100">Qualidade</span>
                                 )}
                                 {userNorm.projection?.enabled && (
                                   <span className="text-cyan-600 bg-cyan-50 px-1.5 py-0.5 rounded border border-cyan-100">Projeção</span>

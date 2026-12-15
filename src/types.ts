@@ -806,6 +806,7 @@ export interface MaintenanceInventoryTransaction {
 
 export interface QualityPermissions {
   enabled: boolean;
+  view?: boolean;
   newEntry?: boolean;
   editEntry?: boolean;
   deleteEntry?: boolean;

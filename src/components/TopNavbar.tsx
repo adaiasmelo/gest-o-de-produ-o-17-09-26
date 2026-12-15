@@ -239,7 +239,7 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
   const hasRibbonAccess = isAdmin || !!userPerms.ribbon?.enabled || !!userPerms.ribbon?.summary || !!userPerms.ribbon?.charts || !!userPerms.ribbon?.comparison || !!userPerms.ribbon?.reports || !!userPerms.ribbon?.goals || !!userPerms.ribbon?.monthlyReport || !!userPerms.ribbon?.exportExcel || !!userPerms.ribbon?.productivity;
   const hasPersonnelAccess = isAdmin || !!userPerms.personnel?.enabled || !!userPerms.personnel?.board || !!userPerms.personnel?.vacations || !!userPerms.personnel?.lunch || !!userPerms.personnel?.overtime || !!userPerms.personnel?.overtimeEntries || !!userPerms.personnel?.evaluations || !!userPerms.personnel?.bonus;
   const hasMaintenanceAccess = isAdmin || !!userPerms.maintenance?.enabled || !!userPerms.maintenance?.requests || !!userPerms.maintenance?.analytics || !!userPerms.maintenance?.inventory || !!userPerms.maintenance?.counter || !!userPerms.maintenance?.newRequest || !!userPerms.maintenance?.machineStops || !!userPerms.maintenance?.exportPdf || !!userPerms.maintenance?.sendOutlook;
-  const hasQualityAccess = isAdmin || userPerms.quality?.enabled !== false;
+  const hasQualityAccess = isAdmin || !!userPerms.quality?.enabled || !!userPerms.quality?.view || !!userPerms.quality?.newEntry || !!userPerms.quality?.editEntry || !!userPerms.quality?.deleteEntry || !!userPerms.quality?.exportExcel;
   const hasProjectionAccess = isAdmin || !!userPerms.projection?.enabled;
 
   return (

@@ -27,6 +27,7 @@ export interface QualityManagementTabProps {
   canCreate?: boolean;
   canEdit?: boolean;
   canDelete?: boolean;
+  canExport?: boolean;
   isReadOnly?: boolean;
 }
 
@@ -56,6 +57,7 @@ export const QualityManagementTab: React.FC<QualityManagementTabProps> = ({
   canCreate = true,
   canEdit = true,
   canDelete = true,
+  canExport = true,
   isReadOnly = false,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
@@ -265,7 +267,7 @@ export const QualityManagementTab: React.FC<QualityManagementTabProps> = ({
         </div>
 
         <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
-          {entries.length > 0 && (
+          {canExport && entries.length > 0 && (
             <button
               type="button"
               onClick={handleExportCsv}

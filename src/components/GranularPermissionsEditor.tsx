@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { 
   Factory, BarChart3, Users, Wrench, Tv, Settings, 
-  Check, ChevronDown, ChevronRight, ShieldAlert, Sparkles, X, LayoutDashboard, LayoutGrid
+  Check, ChevronDown, ChevronRight, ShieldAlert, Sparkles, X, LayoutDashboard, LayoutGrid, ClipboardCheck
 } from 'lucide-react';
 import { 
   UserPermissions, 
@@ -10,6 +10,7 @@ import {
   RibbonPermissions, 
   PersonnelPermissions, 
   MaintenancePermissions, 
+  QualityPermissions,
   SettingsPermissions 
 } from '../types';
 import { normalizeUserPermissions, createPresetPermissions } from '../utils/userPermissions';
@@ -34,6 +35,7 @@ export const GranularPermissionsEditor: React.FC<GranularPermissionsEditorProps>
     ribbon: true,
     personnel: true,
     maintenance: true,
+    quality: true,
     projection: true,
     settings: true,
     security: true
@@ -348,6 +350,66 @@ export const GranularPermissionsEditor: React.FC<GranularPermissionsEditorProps>
     updatePerms({ maintenance: updated });
   };
 
+  // --- Handlers de Seção Gestão de Qualidade ---
+  const handleQualityMasterToggle = () => {
+    if (disabled) return;
+    const allActive =
+      norm.quality?.view &&
+      norm.quality?.newEntry &&
+      norm.quality?.editEntry &&
+      norm.quality?.deleteEntry &&
+      norm.quality?.exportExcel;
+
+    const newVal = !allActive;
+    const newQual: QualityPermissions = {
+      enabled: newVal,
+      view: newVal,
+      newEntry: newVal,
+      editEntry: newVal,
+      deleteEntry: newVal,
+      exportExcel: newVal
+    };
+    updatePerms({ quality: newQual });
+  };
+
+  const handleQualitySubToggle = (
+    key: 'view' | 'newEntry' | 'editEntry' | 'deleteEntry' | 'exportExcel'
+  ) => {
+    if (disabled) return;
+    const current = norm.quality || {
+      enabled: false,
+      view: false,
+      newEntry: false,
+      editEntry: false,
+      deleteEntry: false,
+      exportExcel: false
+    };
+    const nextValue = !current[key];
+    const updated: QualityPermissions = {
+      enabled: false,
+      view: !!current.view,
+      newEntry: !!current.newEntry,
+      editEntry: !!current.editEntry,
+      deleteEntry: !!current.deleteEntry,
+      exportExcel: !!current.exportExcel,
+      [key]: nextValue
+    };
+    // Ao marcar "Novo Lançamento", habilita automaticamente Visualizar, Editar e Excluir
+    if (key === 'newEntry' && nextValue) {
+      updated.view = true;
+      updated.editEntry = true;
+      updated.deleteEntry = true;
+    }
+    const anyActive =
+      updated.view ||
+      updated.newEntry ||
+      updated.editEntry ||
+      updated.deleteEntry ||
+      updated.exportExcel;
+    updated.enabled = !!anyActive;
+    updatePerms({ quality: updated });
+  };
+
   // --- Handlers de Projeção ---
   const handleProjectionToggle = () => {
     if (disabled) return;
@@ -459,6 +521,14 @@ export const GranularPermissionsEditor: React.FC<GranularPermissionsEditorProps>
     norm.maintenance?.machineStops,
     norm.maintenance?.exportPdf,
     norm.maintenance?.sendOutlook
+  ].filter(Boolean).length;
+
+  const countQuality = [
+    norm.quality?.view,
+    norm.quality?.newEntry,
+    norm.quality?.editEntry,
+    norm.quality?.deleteEntry,
+    norm.quality?.exportExcel
   ].filter(Boolean).length;
 
   const countSettings = [
@@ -1004,7 +1074,92 @@ export const GranularPermissionsEditor: React.FC<GranularPermissionsEditorProps>
         )}
       </div>
 
-      {/* 5. MÓDULO GESTÃO VISUAL */}
+      {/* 5. MÓDULO GESTÃO DE QUALIDADE */}
+      <div className={`rounded-2xl border transition-all overflow-hidden ${
+        norm.quality?.enabled ? 'bg-white border-teal-200 shadow-xs' : 'bg-slate-50/60 border-slate-200'
+      }`}>
+        <div className="flex items-center justify-between p-3 sm:p-3.5 bg-slate-50/80 border-b border-slate-100 gap-2">
+          <div className="flex items-center gap-2.5 cursor-pointer select-none" onClick={() => toggleSection('quality')}>
+            <div className={`w-8 h-8 rounded-xl flex items-center justify-center ${
+              norm.quality?.enabled ? 'bg-teal-600 text-white shadow-xs' : 'bg-slate-200 text-slate-500'
+            }`}>
+              <ClipboardCheck size={16} />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-black uppercase text-slate-800 tracking-tight">Gestão de Qualidade</span>
+                <span className={`text-[9px] font-black px-1.5 py-0.5 rounded-md ${
+                  countQuality > 0 ? 'bg-teal-100 text-teal-800' : 'bg-slate-200 text-slate-500'
+                }`}>
+                  {countQuality}/5 ativas
+                </span>
+              </div>
+              <p className="text-[8.5px] font-medium text-slate-400">Ocorrências, dados de qualidade, edição, exclusão e exportação</p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleQualityMasterToggle}
+              className={`px-3 py-1.5 rounded-xl text-[9px] font-black uppercase tracking-wider transition-all cursor-pointer active:scale-95 ${
+                countQuality === 5
+                  ? 'bg-teal-600 text-white shadow-xs'
+                  : countQuality > 0
+                    ? 'bg-teal-100 text-teal-800 hover:bg-teal-200'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              }`}
+            >
+              {countQuality === 5 ? 'Desmarcar Tudo' : 'Selecionar Tudo'}
+            </button>
+            <button
+              type="button"
+              onClick={() => toggleSection('quality')}
+              className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg"
+            >
+              {expandedSections.quality ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+            </button>
+          </div>
+        </div>
+
+        {expandedSections.quality && (
+          <div className="p-3 sm:p-4 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+            {[
+              { key: 'view' as const, label: 'Visualizar Tela & Ocorrências', desc: 'Acesso à tela Gestão de Qualidade, indicadores e histórico' },
+              { key: 'newEntry' as const, label: 'Novo Lançamento (Qualidade)', desc: 'Opção Dados de Qualidade no botão + Lançar (habilita Editar/Excluir)' },
+              { key: 'editEntry' as const, label: 'Editar Lançamentos', desc: 'Alterar ocorrências, análise técnica, causa raiz e resposta' },
+              { key: 'deleteEntry' as const, label: 'Excluir Lançamentos', desc: 'Remover registros de ocorrências de qualidade' },
+              { key: 'exportExcel' as const, label: 'Exportar Excel (CSV)', desc: 'Baixar planilha completa com todas as colunas de qualidade' }
+            ].map(item => {
+              const active = !!norm.quality?.[item.key];
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => handleQualitySubToggle(item.key)}
+                  className={`flex items-start gap-2.5 p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                    active
+                      ? 'bg-teal-50/80 border-teal-300 text-teal-950 ring-1 ring-teal-100 shadow-xs'
+                      : 'bg-white border-slate-200 text-slate-500 hover:bg-slate-50'
+                  }`}
+                >
+                  <div className={`w-4 h-4 mt-0.5 rounded-md border flex items-center justify-center shrink-0 transition-all ${
+                    active ? 'bg-teal-600 border-teal-600' : 'bg-white border-slate-300'
+                  }`}>
+                    {active && <Check size={12} className="text-white" />}
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-black uppercase tracking-tight block leading-tight">{item.label}</span>
+                    <span className="text-[8px] opacity-70 block mt-0.5">{item.desc}</span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* 6. MÓDULO GESTÃO VISUAL */}
       <div className={`rounded-2xl border transition-all overflow-hidden ${
         norm.projection?.enabled ? 'bg-white border-[#005A7D]/30 shadow-xs' : 'bg-slate-50/60 border-slate-200'
       }`}>

@@ -5,6 +5,7 @@ import {
   RibbonPermissions, 
   PersonnelPermissions, 
   MaintenancePermissions, 
+  QualityPermissions,
   ProjectionPermissions, 
   SettingsPermissions 
 } from '../types';
@@ -73,6 +74,15 @@ export const DEFAULT_MAINTENANCE_PERMISSIONS: MaintenancePermissions = {
   sendOutlook: true
 };
 
+export const DEFAULT_QUALITY_PERMISSIONS: QualityPermissions = {
+  enabled: true,
+  view: true,
+  newEntry: true,
+  editEntry: true,
+  deleteEntry: true,
+  exportExcel: true
+};
+
 export const DEFAULT_PROJECTION_PERMISSIONS: ProjectionPermissions = {
   enabled: true
 };
@@ -101,6 +111,7 @@ export const DEFAULT_FULL_PERMISSIONS: UserPermissions = {
   ribbon: { ...DEFAULT_RIBBON_PERMISSIONS },
   personnel: { ...DEFAULT_PERSONNEL_PERMISSIONS },
   maintenance: { ...DEFAULT_MAINTENANCE_PERMISSIONS },
+  quality: { ...DEFAULT_QUALITY_PERMISSIONS },
   projection: { ...DEFAULT_PROJECTION_PERMISSIONS },
   settings: { ...DEFAULT_SETTINGS_PERMISSIONS }
 };
@@ -174,6 +185,14 @@ export function createPresetPermissions(preset: 'readOnly' | 'operator' | 'super
         machineStops: false,
         exportPdf: false,
         sendOutlook: false
+      },
+      quality: {
+        enabled: false,
+        view: false,
+        newEntry: false,
+        editEntry: false,
+        deleteEntry: false,
+        exportExcel: false
       },
       projection: {
         enabled: false
@@ -259,6 +278,14 @@ export function createPresetPermissions(preset: 'readOnly' | 'operator' | 'super
         exportPdf: true,
         sendOutlook: false
       },
+      quality: {
+        enabled: true,
+        view: true,
+        newEntry: false,
+        editEntry: false,
+        deleteEntry: false,
+        exportExcel: true
+      },
       projection: {
         enabled: true
       },
@@ -342,6 +369,14 @@ export function createPresetPermissions(preset: 'readOnly' | 'operator' | 'super
         machineStops: true,
         exportPdf: true,
         sendOutlook: true
+      },
+      quality: {
+        enabled: true,
+        view: true,
+        newEntry: true,
+        editEntry: true,
+        deleteEntry: false,
+        exportExcel: false
       },
       projection: {
         enabled: true
@@ -427,6 +462,14 @@ export function createPresetPermissions(preset: 'readOnly' | 'operator' | 'super
         exportPdf: true,
         sendOutlook: true
       },
+      quality: {
+        enabled: true,
+        view: true,
+        newEntry: true,
+        editEntry: true,
+        deleteEntry: true,
+        exportExcel: true
+      },
       projection: {
         enabled: true
       },
@@ -500,6 +543,14 @@ export function createPresetPermissions(preset: 'readOnly' | 'operator' | 'super
       machineStops: true,
       exportPdf: true,
       sendOutlook: true
+    },
+    quality: {
+      enabled: true,
+      view: true,
+      newEntry: true,
+      editEntry: true,
+      deleteEntry: true,
+      exportExcel: true
     },
     projection: {
       enabled: true
@@ -582,6 +633,14 @@ export function normalizeUserPermissions(perms?: UserPermissions | null, role?: 
         exportPdf: true,
         sendOutlook: true
       },
+      quality: {
+        enabled: true,
+        view: true,
+        newEntry: true,
+        editEntry: true,
+        deleteEntry: true,
+        exportExcel: true
+      },
       projection: {
         enabled: true
       },
@@ -617,6 +676,7 @@ export function normalizeUserPermissions(perms?: UserPermissions | null, role?: 
     perms.ribbon !== undefined || 
     perms.personnel !== undefined || 
     perms.maintenance !== undefined || 
+    perms.quality !== undefined ||
     perms.settings !== undefined ||
     perms.homeCards !== undefined
   );
@@ -711,6 +771,26 @@ export function normalizeUserPermissions(perms?: UserPermissions | null, role?: 
   const maintHasAny = maintRequests || maintAnalytics || maintInventory || maintCounter || maintNewRequest || maintEditRequest || maintDeleteRequest || maintMachineStops || maintExportPdf || maintSendOutlook;
   const maintEnabled = maintHasAny || (rawMaint?.enabled === true);
 
+  // Gestão de Qualidade
+  const rawQual = perms?.quality;
+  const qualView = rawQual
+    ? (rawQual.view !== undefined ? !!rawQual.view : !!rawQual.enabled)
+    : (hasGranular ? false : true);
+  const qualNewEntry = !isReadOnly && (rawQual
+    ? !!rawQual.newEntry
+    : (hasGranular ? false : legacyEdit));
+  const qualEditEntry = !isReadOnly && (rawQual
+    ? (rawQual.editEntry !== undefined ? !!rawQual.editEntry : qualNewEntry)
+    : (hasGranular ? false : legacyEdit));
+  const qualDeleteEntry = !isReadOnly && (rawQual
+    ? (rawQual.deleteEntry !== undefined ? !!rawQual.deleteEntry : qualNewEntry)
+    : (hasGranular ? false : legacyEdit));
+  const qualExportExcel = rawQual
+    ? (rawQual.exportExcel !== undefined ? !!rawQual.exportExcel : qualView)
+    : (hasGranular ? false : legacyReports);
+  const qualHasAny = qualView || qualNewEntry || qualEditEntry || qualDeleteEntry || qualExportExcel;
+  const qualEnabled = qualHasAny || (rawQual?.enabled === true);
+
   // Projeção
   const rawProj = perms?.projection;
   const projEnabled = rawProj ? !!rawProj.enabled : (hasGranular ? false : legacyDash);
@@ -804,6 +884,14 @@ export function normalizeUserPermissions(perms?: UserPermissions | null, role?: 
       exportPdf: maintExportPdf,
       sendOutlook: maintSendOutlook
     },
+    quality: {
+      enabled: qualEnabled,
+      view: qualView,
+      newEntry: qualNewEntry,
+      editEntry: qualEditEntry,
+      deleteEntry: qualDeleteEntry,
+      exportExcel: qualExportExcel
+    },
     projection: {
       enabled: projEnabled
     },
@@ -845,10 +933,11 @@ export function isExclusiveCounterUser(permissions?: UserPermissions | null, isA
   const hasRequests = !!p.maintenance?.requests;
   const hasAnalytics = !!p.maintenance?.analytics;
   const hasManagerInv = !!p.maintenance?.inventory;
+  const hasQuality = !!p.quality?.enabled;
   const hasProjection = !!p.projection?.enabled;
   const hasSettings = !!p.settings?.enabled;
 
-  return !hasDashboard && !hasExtrusion && !hasRibbon && !hasPersonnel && !hasRequests && !hasAnalytics && !hasManagerInv && !hasProjection && !hasSettings;
+  return !hasDashboard && !hasExtrusion && !hasRibbon && !hasPersonnel && !hasRequests && !hasAnalytics && !hasManagerInv && !hasQuality && !hasProjection && !hasSettings;
 }
 
 /**
@@ -866,6 +955,7 @@ export function getInitialUserLanding(permissions?: UserPermissions | null, isAd
   const hasExtrusion = !!perms.extrusion?.enabled;
   const hasRibbon = !!perms.ribbon?.enabled;
   const hasMaintenance = !!perms.maintenance?.enabled;
+  const hasQuality = !!perms.quality?.enabled;
   const hasProjection = !!perms.projection?.enabled;
 
   const canViewHome = !!perms.canViewDashboard;
@@ -934,7 +1024,12 @@ export function getInitialUserLanding(permissions?: UserPermissions | null, isAd
     return { tab: 'maintenance', maintenanceSubTab: 'causes' };
   }
 
-  // 7. Se o usuário tem acesso à Projeção
+  // 7. Se o usuário tem acesso à Gestão de Qualidade
+  if (hasQuality) {
+    return { tab: 'quality' };
+  }
+
+  // 8. Se o usuário tem acesso à Projeção
   if (hasProjection) {
     return { tab: 'projection' };
   }
