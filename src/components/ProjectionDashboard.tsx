@@ -3428,179 +3428,215 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                 )}
 
                 {/* SLIDE 7: RANKING DE OPERADORES (EXTRUSÃO + CORTE DE FITA) */}
-                {currentSlide === 7 && (
-                  <div className="w-full flex-1 flex flex-col justify-between gap-2.5 md:gap-3 h-full min-h-0 overflow-hidden">
-                    <div className="flex items-center justify-between border-b-2 border-[#005A7D]/20 pb-2 shrink-0 flex-wrap gap-2 relative">
-                      <div className="flex items-center gap-3">
-                        <span className="w-2 h-7 bg-gradient-to-b from-[#005A7D] to-[#A8D419] rounded-xs shrink-0" />
-                        <h2 className="text-lg md:text-2xl lg:text-3xl font-black text-[#003E58] uppercase tracking-tight flex items-center gap-2.5">
-                          <Award className="w-6 h-6 md:w-7 md:h-7 text-[#84B800]" /> Ranking de Melhores Operadores do Mês
-                        </h2>
-                      </div>
-                      <span className="text-xs md:text-sm font-mono font-black text-[#005A7D] uppercase tracking-widest">
-                        Extrusão &amp; Corte de Fita · Líderes de Produtividade
-                      </span>
-                      <div className="absolute bottom-[-2px] left-0 w-40 h-[3px] bg-[#A8D419]" />
-                    </div>
+                {currentSlide === 7 && (() => {
+                  const operationalMessages = [
+                    'Disciplina no turno, foco na qualidade e atenção contínua aos processos sustentam o desempenho de toda a planta.',
+                    'Constância operacional, redução de desperdícios e trabalho em equipe transformam o esforço diário em grandes resultados.',
+                    'Organização no posto de trabalho, agilidade nos ajustes e compromisso com as metas mantêm a produção em alto nível.',
+                    'Operação segura, controle de processo e foco no resultado garantem eficiência e regularidade do início ao fim do turno.',
+                  ];
+                  const operationalMessage = operationalMessages[new Date().getDate() % operationalMessages.length];
 
-                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 flex-1 min-h-0 items-stretch">
-                      {/* LEFT 8 COLS: Extrusão Top 6 */}
-                      <div className="lg:col-span-8 flex flex-col min-h-0 gap-2">
-                        <div className="flex items-center justify-between px-1 shrink-0">
-                          <span className="text-[11px] font-black text-[#005A7D] uppercase tracking-widest flex items-center gap-1.5">
-                            <span className="w-2 h-2 rounded-full bg-[#005A7D]" /> Setor Extrusão (Top 6)
-                          </span>
-                          <span className="text-[10px] font-bold text-[#2B596E] uppercase">Cast 1 &amp; Cast 2</span>
+                  return (
+                    <div className="w-full flex-1 flex flex-col justify-between gap-2.5 h-full min-h-0 overflow-y-auto lg:overflow-hidden">
+                      <div className="flex items-center justify-between border-b-2 border-[#005A7D]/20 pb-1.5 shrink-0 flex-wrap gap-2 relative">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="w-1.5 h-6 bg-gradient-to-b from-[#005A7D] to-[#A8D419] rounded-xs shrink-0" />
+                          <h2 className="text-base sm:text-xl md:text-2xl lg:text-2xl xl:text-3xl font-black text-[#003E58] uppercase tracking-tight leading-none flex items-center gap-2 truncate">
+                            <Award className="w-5 h-5 md:w-6 md:h-6 text-[#84B800] shrink-0" />
+                            <span className="truncate">Ranking de Melhores Operadores do Mês</span>
+                          </h2>
                         </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 flex-1 min-h-0">
-                          {metrics.topOperators.slice(0, 6).map((op, index) => {
-                            const medal = index === 0 ? '🥇' : index === 1 ? '🥈' : index === 2 ? '🥉' : `#${index + 1}`;
-                            const isTop3 = index < 3;
-
-                            return (
-                              <div
-                                key={index}
-                                className={`bg-white rounded-2xl shadow-sm flex flex-col justify-between relative overflow-hidden transition-all ${
-                                  op.isDisqualified
-                                    ? 'border-2 border-rose-400 bg-rose-50/30'
-                                    : index === 0
-                                    ? 'border-2 border-[#A8D419] shadow-md'
-                                    : isTop3
-                                    ? 'border border-[#005A7D]/35'
-                                    : 'border border-[#005A7D]/20'
-                                }`}
-                              >
-                                {index === 0 && !op.isDisqualified && <ContinuousConfettiOverlay />}
-
-                                <div className={`relative z-10 px-3.5 py-1 flex items-center justify-between border-b-2 ${
-                                  op.isDisqualified
-                                    ? 'bg-rose-700 border-rose-400 text-white'
-                                    : index === 0
-                                    ? 'bg-gradient-to-r from-[#003E58] to-[#005A7D] border-[#A8D419] text-[#C5F028]'
-                                    : isTop3
-                                    ? 'bg-[#005A7D] border-[#A8D419]/80 text-white'
-                                    : 'bg-[#E7F3F8] border-[#005A7D]/20 text-[#003E58]'
-                                }`}>
-                                  <span className="text-[10px] font-black uppercase tracking-widest">
-                                    {op.isDisqualified ? 'Desqualificado' : `${index + 1}º Lugar · ${op.machine || 'Extrusão'}`}
-                                  </span>
-                                  <span className="text-sm leading-none">{op.isDisqualified ? '⛔' : medal}</span>
-                                </div>
-
-                                <div className="relative z-10 flex items-center gap-3 px-3.5 py-2.5 my-auto w-full">
-                                  <div className={`text-xl lg:text-2xl font-black w-11 h-11 flex items-center justify-center rounded-xl shrink-0 border-2 ${
-                                    op.isDisqualified
-                                      ? 'bg-rose-100 text-rose-700 border-rose-300'
-                                      : index === 0
-                                      ? 'bg-[#A8D419] text-[#003E58] border-[#005A7D] shadow-sm'
-                                      : isTop3
-                                      ? 'bg-[#E7F3F8] text-[#005A7D] border-[#005A7D]/30'
-                                      : 'bg-[#F3F9FC] text-[#007399] border-[#005A7D]/20'
-                                  }`}>
-                                    {op.isDisqualified ? '⛔' : medal}
-                                  </div>
-
-                                  <div className="min-w-0 flex-1">
-                                    <div className="flex items-center justify-between gap-1">
-                                      <h3 className="text-sm md:text-base xl:text-lg font-black text-[#042838] leading-tight line-clamp-1">{op.name}</h3>
-                                      {op.penaltiesCount > 0 && (
-                                        <span className={`text-[9px] font-black px-1.5 py-0.5 rounded shrink-0 ${op.isDisqualified ? 'bg-rose-600 text-white' : 'bg-amber-100 text-amber-900 border border-amber-300'}`}>
-                                          {op.isDisqualified ? 'Desq.' : `-${op.totalKgDeduction > 0 ? op.totalKgDeduction + 'kg' : op.totalPercentDeduction + '%'}`}
-                                        </span>
-                                      )}
-                                    </div>
-
-                                    <div className="text-xl lg:text-2xl font-mono tabular-nums font-black text-[#005A7D] mt-1 flex items-baseline justify-between leading-none">
-                                      <span>{renderWeight(op.adjustedTotalNet ?? op.totalNet)}</span>
-                                      {op.rawTotalNet !== op.adjustedTotalNet && !op.isDisqualified && (
-                                        <span className="text-[10px] font-bold text-slate-400 line-through">
-                                          {renderWeight(op.rawTotalNet)}
-                                        </span>
-                                      )}
-                                    </div>
-
-                                    {op.penalties && op.penalties.length > 0 && (
-                                      <p className="text-[9px] text-rose-700 font-bold truncate mt-1 bg-rose-50 px-1.5 py-0.5 rounded border border-rose-200">
-                                        {op.penalties[0].infractionType}
-                                      </p>
-                                    )}
-                                  </div>
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
+                        <span className="text-xs md:text-sm font-mono font-black text-[#005A7D] uppercase tracking-widest whitespace-nowrap shrink-0">
+                          Extrusão &amp; Corte de Fita · Líderes de Produtividade
+                        </span>
+                        <div className="absolute bottom-[-2px] left-0 w-40 h-[3px] bg-[#A8D419]" />
                       </div>
 
-                      {/* RIGHT 4 COLS: Setor Corte de Fita Top Operadores */}
-                      <div className="lg:col-span-4 bg-white border-2 border-[#A8D419] rounded-2xl shadow-sm flex flex-col overflow-hidden min-h-0">
-                        <div className="bg-gradient-to-r from-[#003E58] via-[#005A7D] to-[#007399] border-b-2 border-[#A8D419] px-4 py-2 flex items-center justify-between shrink-0">
-                          <span className="text-xs font-black text-white uppercase tracking-wider flex items-center gap-1.5">
-                            <Trophy className="w-4 h-4 text-[#C5F028]" /> Setor Corte de Fita
-                          </span>
-                          <span className="text-[10px] font-black text-[#003E58] bg-[#A8D419] px-2 py-0.5 rounded uppercase">
-                            Top Operadores
-                          </span>
-                        </div>
+                      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 flex-1 min-h-0 items-stretch">
+                        {/* LEFT 7 COLS: Extrusão Top 6 (Limpo, sem ocorrências ou alertas disciplinares) */}
+                        <div className="lg:col-span-7 flex flex-col min-h-0 gap-2">
+                          <div className="flex items-center justify-between px-1 shrink-0">
+                            <span className="text-xs font-black text-[#005A7D] uppercase tracking-widest">
+                              Setor Extrusão · Top 6
+                            </span>
+                            <span className="text-[11px] font-bold text-[#2B596E] uppercase">
+                              Cast 1 &amp; Cast 2
+                            </span>
+                          </div>
 
-                        <div className="flex-1 p-3 flex flex-col justify-start gap-2 overflow-y-auto">
-                          {metrics.topRibbonOperators.length === 0 ? (
-                            <div className="flex-1 flex flex-col items-center justify-center text-center p-4">
-                              <span className="text-xs font-bold text-[#2B596E]">
-                                Sem lançamentos no setor de Corte de Fita neste mês.
+                          {metrics.topOperators.length === 0 ? (
+                            <div className="flex-1 bg-white border border-[#005A7D]/20 rounded-2xl flex items-center justify-center p-6 text-center">
+                              <span className="text-sm font-bold text-[#2B596E]">
+                                Sem lançamentos de operadores da Extrusão neste mês.
                               </span>
                             </div>
                           ) : (
-                            metrics.topRibbonOperators.slice(0, 5).map((op, i) => {
-                              const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `#${i + 1}`;
-                              return (
-                                <div
-                                  key={`${op.name}-${i}`}
-                                  className={`rounded-xl px-3 py-2.5 border flex items-center justify-between gap-2.5 ${
-                                    i === 0
-                                      ? 'bg-[#F3FBE3] border-[#A8D419] shadow-xs'
-                                      : 'bg-[#F3F9FC] border-[#005A7D]/15'
-                                  }`}
-                                >
-                                  <div className="flex items-center gap-2.5 min-w-0">
-                                    <span className={`w-9 h-9 rounded-lg flex items-center justify-center text-sm font-black shrink-0 ${
-                                      i === 0
-                                        ? 'bg-[#005A7D] text-[#C5F028]'
-                                        : 'bg-white text-[#005A7D] border border-[#005A7D]/25'
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:auto-rows-fr gap-2.5 flex-1 min-h-0">
+                              {metrics.topOperators.slice(0, 6).map((op, index) => {
+                                const medal = index === 0 ? '🥇' : index === 1 ? '🥈' : index === 2 ? '🥉' : `#${index + 1}`;
+                                const isTop3 = index < 3;
+                                const displayWeight = op.adjustedTotalNet ?? op.totalNet;
+
+                                return (
+                                  <div
+                                    key={`${op.name}-${index}`}
+                                    className={`bg-white rounded-2xl shadow-sm flex flex-col justify-between relative overflow-hidden h-full min-h-[104px] lg:min-h-0 transition-all ${
+                                      index === 0
+                                        ? 'border-2 border-[#A8D419] shadow-md'
+                                        : isTop3
+                                        ? 'border border-[#005A7D]/35'
+                                        : 'border border-[#005A7D]/20'
+                                    }`}
+                                  >
+                                    {index === 0 && <ContinuousConfettiOverlay />}
+
+                                    <div className={`relative z-10 px-3.5 py-1.5 flex items-center justify-between border-b-2 shrink-0 ${
+                                      index === 0
+                                        ? 'bg-gradient-to-r from-[#003E58] to-[#005A7D] border-[#A8D419] text-[#C5F028]'
+                                        : isTop3
+                                        ? 'bg-[#005A7D] border-[#A8D419]/80 text-white'
+                                        : 'bg-[#E7F3F8] border-[#005A7D]/20 text-[#003E58]'
                                     }`}>
-                                      {medal}
-                                    </span>
-                                    <div className="min-w-0">
-                                      <p className="text-xs lg:text-sm font-black text-[#042838] leading-tight line-clamp-1">{op.name}</p>
-                                      <p className="text-[10px] font-extrabold text-[#007399] uppercase tracking-wider">{op.machine}</p>
+                                      <span className="text-[11px] font-black uppercase tracking-widest">
+                                        {index + 1}º Lugar
+                                      </span>
+                                      <span className="text-[11px] font-bold uppercase tracking-wider opacity-90">
+                                        {op.machine || 'Extrusão'}
+                                      </span>
+                                    </div>
+
+                                    <div className="relative z-10 flex items-center justify-between gap-3 px-4 py-2.5 flex-1 min-h-0">
+                                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                                        <div className={`text-xl xl:text-2xl font-black w-11 h-11 xl:w-12 xl:h-12 flex items-center justify-center rounded-xl shrink-0 border-2 ${
+                                          index === 0
+                                            ? 'bg-[#A8D419] text-[#003E58] border-[#005A7D] shadow-sm'
+                                            : isTop3
+                                            ? 'bg-[#E7F3F8] text-[#005A7D] border-[#005A7D]/30'
+                                            : 'bg-[#F3F9FC] text-[#007399] border-[#005A7D]/20'
+                                        }`}>
+                                          {medal}
+                                        </div>
+
+                                        <div className="min-w-0 flex-1">
+                                          <h3 className="text-sm sm:text-base xl:text-lg font-black text-[#042838] leading-tight truncate">
+                                            {op.name}
+                                          </h3>
+                                          <p className="text-[11px] font-bold text-[#2B596E] mt-0.5 tabular-nums">
+                                            {op.count} {op.count === 1 ? 'turno no mês' : 'turnos no mês'}
+                                          </p>
+                                        </div>
+                                      </div>
+
+                                      <div className="text-right shrink-0">
+                                        <div className="text-lg sm:text-xl xl:text-2xl 2xl:text-[26px] font-mono tabular-nums font-black text-[#005A7D] leading-none">
+                                          {renderWeight(displayWeight)}
+                                        </div>
+                                      </div>
                                     </div>
                                   </div>
-                                  <div className="text-right shrink-0">
-                                    <span className="text-base lg:text-lg font-mono tabular-nums font-black text-[#003E58] block leading-none">
-                                      {renderM2(op.totalM2, 'text-[0.65em] ml-0.5 text-[#007399]')}
-                                    </span>
-                                    {op.rolls > 0 && (
-                                      <span className="text-[9px] font-bold text-[#2B596E]">
-                                        {op.rolls.toLocaleString('pt-BR')} rolos
-                                      </span>
-                                    )}
-                                  </div>
-                                </div>
-                              );
-                            })
+                                );
+                              })}
+                            </div>
                           )}
                         </div>
 
-                        <div className="bg-[#E7F3F8] border-t border-[#005A7D]/15 px-3.5 py-2 flex items-center justify-between text-xs font-extrabold text-[#003E58] shrink-0">
-                          <span>Total Fita Mês:</span>
-                          <span className="font-mono tabular-nums font-black text-[#005A7D]">
-                            {renderM2(metrics.ribbonMonthM2, 'text-[0.75em] ml-0.5')}
-                          </span>
+                        {/* RIGHT 5 COLS: Setor Corte de Fita Top Operadores + Motivação Operacional preenchendo todo o espaço */}
+                        <div className="lg:col-span-5 bg-white border-2 border-[#A8D419] rounded-2xl shadow-sm flex flex-col overflow-hidden min-h-0">
+                          <div className="bg-gradient-to-r from-[#003E58] via-[#005A7D] to-[#007399] border-b-2 border-[#A8D419] px-4 py-2 flex items-center justify-between shrink-0">
+                            <span className="text-xs xl:text-sm font-black text-white uppercase tracking-wider flex items-center gap-1.5">
+                              <Trophy className="w-4 h-4 text-[#C5F028]" /> Setor Corte de Fita
+                            </span>
+                            <span className="text-[10px] xl:text-xs font-black text-[#003E58] bg-[#A8D419] px-2.5 py-0.5 rounded uppercase">
+                              Top Operadores
+                            </span>
+                          </div>
+
+                          <div className="flex-1 min-h-0 flex flex-col overflow-y-auto">
+                            <div className="p-3.5 flex flex-col gap-2.5 shrink-0">
+                              {metrics.topRibbonOperators.length === 0 ? (
+                                <div className="py-6 flex flex-col items-center justify-center text-center px-4">
+                                  <span className="text-sm font-bold text-[#2B596E]">
+                                    Sem lançamentos no setor de Corte de Fita neste mês.
+                                  </span>
+                                </div>
+                              ) : (
+                                metrics.topRibbonOperators.slice(0, 5).map((op, i) => {
+                                  const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `#${i + 1}`;
+                                  return (
+                                    <div
+                                      key={`${op.name}-${i}`}
+                                      className={`rounded-xl px-4 py-3 border flex items-center justify-between gap-3 ${
+                                        i === 0
+                                          ? 'bg-[#F3FBE3] border-[#A8D419] shadow-xs'
+                                          : 'bg-[#F3F9FC] border-[#005A7D]/15'
+                                      }`}
+                                    >
+                                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                                        <span className={`w-11 h-11 xl:w-12 xl:h-12 rounded-xl flex items-center justify-center text-lg xl:text-xl font-black shrink-0 ${
+                                          i === 0
+                                            ? 'bg-[#005A7D] text-[#C5F028]'
+                                            : 'bg-white text-[#005A7D] border border-[#005A7D]/25'
+                                        }`}>
+                                          {medal}
+                                        </span>
+                                        <div className="min-w-0 flex-1">
+                                          <p className="text-sm lg:text-base xl:text-lg font-black text-[#042838] leading-tight truncate">
+                                            {op.name}
+                                          </p>
+                                          <p className="text-[11px] xl:text-xs font-extrabold text-[#007399] uppercase tracking-wider mt-0.5 truncate">
+                                            {op.machine} · {op.count} {op.count === 1 ? 'turno' : 'turnos'}
+                                          </p>
+                                        </div>
+                                      </div>
+                                      <div className="text-right shrink-0">
+                                        <span className="text-lg lg:text-xl xl:text-2xl font-mono tabular-nums font-black text-[#003E58] block leading-none">
+                                          {renderM2(op.totalM2, 'text-[0.62em] ml-0.5 text-[#007399]')}
+                                        </span>
+                                        {op.rolls > 0 && (
+                                          <span className="text-[11px] font-bold text-[#2B596E] mt-0.5 block tabular-nums">
+                                            {op.rolls.toLocaleString('pt-BR')} rolos
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
+                                  );
+                                })
+                              )}
+                            </div>
+
+                            {/* Mensagem Motivacional Operacional Geral ocupando todo o espaço restante */}
+                            <div className="flex-1 min-h-[110px] border-t border-[#005A7D]/15 bg-gradient-to-br from-[#F3FBE3] via-[#F7FBFD] to-[#E7F3F8] px-5 py-4 flex flex-col justify-center">
+                              <div className="flex items-center gap-2 text-xs font-black uppercase tracking-widest text-[#005A7D]">
+                                <Target className="w-4 h-4 text-[#5C8F00] shrink-0" />
+                                <span>Foco Operacional</span>
+                              </div>
+                              <p className="text-sm sm:text-base lg:text-lg xl:text-xl font-extrabold text-[#003E58] leading-snug mt-2">
+                                {operationalMessage}
+                              </p>
+                              <div className="w-16 h-1 rounded-full bg-[#A8D419] mt-3" />
+                            </div>
+                          </div>
+
+                          <div className="bg-[#E7F3F8] border-t border-[#005A7D]/15 px-4 py-2 flex items-center justify-between text-xs xl:text-sm font-extrabold text-[#003E58] shrink-0 tabular-nums">
+                            <span>
+                              Meta Setor:{' '}
+                              <strong className="font-mono font-black text-[#005A7D]">
+                                {metrics.ribbonGoalPercent.toFixed(1).replace('.', ',')}%
+                              </strong>
+                            </span>
+                            <span>
+                              Total Fita Mês:{' '}
+                              <strong className="font-mono font-black text-[#005A7D]">
+                                {renderM2(metrics.ribbonMonthM2, 'text-[0.75em] ml-0.5')}
+                              </strong>
+                            </span>
+                          </div>
                         </div>
                       </div>
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
 
                 {/* SLIDE 8: AVISOS DE RECURSOS HUMANOS (RH) */}
                 {currentSlide === 8 && (
