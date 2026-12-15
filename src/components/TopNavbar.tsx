@@ -24,7 +24,8 @@ import {
   Utensils,
   Award,
   Package,
-  ShoppingBag
+  ShoppingBag,
+  ClipboardCheck
 } from 'lucide-react';
 import { UserPermissions } from '../types';
 
@@ -41,6 +42,7 @@ export interface TopNavbarProps {
   onNavigateRibbon: (subTab: string, dashSubTab?: string) => void;
   onNavigatePersonnel: (subView: string) => void;
   onNavigateMaintenance: (subTab: string) => void;
+  onNavigateQuality?: () => void;
   onNavigateProjection: () => void;
   onOpenRibbonGoals?: () => void;
   onExportRibbonPDF?: () => void;
@@ -66,6 +68,7 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
   onNavigateRibbon,
   onNavigatePersonnel,
   onNavigateMaintenance,
+  onNavigateQuality,
   onNavigateProjection,
   onOpenRibbonGoals,
   onExportRibbonPDF,
@@ -236,6 +239,7 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
   const hasRibbonAccess = isAdmin || !!userPerms.ribbon?.enabled || !!userPerms.ribbon?.summary || !!userPerms.ribbon?.charts || !!userPerms.ribbon?.comparison || !!userPerms.ribbon?.reports || !!userPerms.ribbon?.goals || !!userPerms.ribbon?.monthlyReport || !!userPerms.ribbon?.exportExcel || !!userPerms.ribbon?.productivity;
   const hasPersonnelAccess = isAdmin || !!userPerms.personnel?.enabled || !!userPerms.personnel?.board || !!userPerms.personnel?.vacations || !!userPerms.personnel?.lunch || !!userPerms.personnel?.overtime || !!userPerms.personnel?.overtimeEntries || !!userPerms.personnel?.evaluations || !!userPerms.personnel?.bonus;
   const hasMaintenanceAccess = isAdmin || !!userPerms.maintenance?.enabled || !!userPerms.maintenance?.requests || !!userPerms.maintenance?.analytics || !!userPerms.maintenance?.inventory || !!userPerms.maintenance?.counter || !!userPerms.maintenance?.newRequest || !!userPerms.maintenance?.machineStops || !!userPerms.maintenance?.exportPdf || !!userPerms.maintenance?.sendOutlook;
+  const hasQualityAccess = isAdmin || userPerms.quality?.enabled !== false;
   const hasProjectionAccess = isAdmin || !!userPerms.projection?.enabled;
 
   return (
@@ -395,7 +399,36 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
             </div>
           )}
 
-          {/* 5. GESTÃO VISUAL */}
+          {/* 5. GESTÃO DE QUALIDADE */}
+          {hasQualityAccess && onNavigateQuality && (
+            <div className="shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenDropdown(null);
+                  setAnchorRect(null);
+                  onNavigateQuality();
+                }}
+                className={`group flex items-center gap-2 sm:gap-2.5 px-3 py-2 sm:px-3.5 sm:py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all duration-200 cursor-pointer active:scale-95 whitespace-nowrap ${
+                  activeTab === 'quality'
+                    ? 'bg-gradient-to-r from-teal-600 via-teal-700 to-emerald-600 text-white shadow-lg shadow-teal-500/30 border border-teal-400/50 scale-[1.02]'
+                    : 'bg-white hover:bg-slate-50 text-slate-700 hover:text-teal-700 border border-slate-200/90 hover:border-teal-400 hover:shadow-lg hover:shadow-teal-500/15 hover:-translate-y-0.5'
+                }`}
+                title="Módulo de Gestão de Qualidade"
+              >
+                <div className={`p-1 rounded-lg transition-colors ${
+                  activeTab === 'quality'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-teal-50 text-teal-600 group-hover:bg-teal-600 group-hover:text-white'
+                }`}>
+                  <ClipboardCheck size={15} />
+                </div>
+                <span>Gestão de Qualidade</span>
+              </button>
+            </div>
+          )}
+
+          {/* 6. GESTÃO VISUAL */}
           {hasProjectionAccess && (
             <div className="shrink-0">
               <button

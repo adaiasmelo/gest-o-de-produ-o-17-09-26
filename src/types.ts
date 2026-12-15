@@ -371,6 +371,7 @@ export interface UserPermissions {
   ribbon?: RibbonPermissions;
   personnel?: PersonnelPermissions;
   maintenance?: MaintenancePermissions;
+  quality?: QualityPermissions;
   projection?: ProjectionPermissions;
   settings?: SettingsPermissions;
 
@@ -803,6 +804,50 @@ export interface MaintenanceInventoryTransaction {
   userId?: string;
 }
 
+export interface QualityPermissions {
+  enabled: boolean;
+  newEntry?: boolean;
+  editEntry?: boolean;
+  deleteEntry?: boolean;
+  exportExcel?: boolean;
+}
 
+export type QualityOccurrenceStatus =
+  | 'Em análise'
+  | 'Aguardando informação'
+  | 'Plano de ação'
+  | 'Respondida'
+  | 'Concluída'
+  | 'Cancelada';
 
-
+export interface QualityOccurrence {
+  id: string;
+  mesNumero: string;              // Col A: Mês (1-12)
+  solicitante: string;            // Col B: Solicitante
+  data: string;                   // Col C: Data (YYYY-MM-DD)
+  mesNome: string;                // Col D: Mês (por extenso, ex: dezembro)
+  ano: string;                    // Col E: Ano (ex: 2026)
+  ordemProducao: string;          // Col F: Ordem de produção
+  descricaoProduto: string;       // Col G: DESCRIÇÃO
+  ocorrenciaCodigo: string;       // Col H: Ocorrência (código 1..13)
+  descricaoOcorrencia: string;    // Col I: Descrição da Ocorrência
+  resumoOcorrencia: string;       // Col J: Resumo da Ocorrência
+  qtdeJumbos: string;             // Col K: Qtde de Jumbos
+  numeroPallet: string;           // Col L: Nº DO PALLET
+  fornecedor: string;             // Col M: Fornecedor
+  numeroMaquina: string;          // Col N: Número
+  maquinaConvertida: string;      // Col O: Máquina Convertida
+  analiseQualidade: string;       // Col P: Análise da Qualidade
+  causaRaiz: string;              // Col Q: Causa Raiz
+  acaoCorretivaPreventiva: string;// Col R: Ação Corretiva / Preventiva
+  respostaCliente: string;        // Col S: Resposta ao Cliente
+  responsavelResposta: string;    // Col T: Responsável pela Resposta
+  prazoResposta: string;          // Col U: Prazo para Resposta (YYYY-MM-DD)
+  dataResposta: string;           // Col V: Data da Resposta (YYYY-MM-DD)
+  status: QualityOccurrenceStatus | string; // Col W: Status
+  evidenciaAnexo: string;         // Col X: Evidência / Anexo
+  createdAt: string;
+  updatedAt: string;
+  createdBy?: string;
+  updatedBy?: string;
+}

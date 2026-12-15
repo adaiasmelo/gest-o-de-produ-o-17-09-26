@@ -49,7 +49,7 @@ export interface IndustrialBentoGridProps {
   isStandalone: boolean;
   systemCoverImage: string | null;
   onNavigateTab: (
-    tab: 'home' | 'extrusion' | 'ribbon' | 'personnel' | 'evaluations' | 'maintenance' | 'projection',
+    tab: 'home' | 'extrusion' | 'ribbon' | 'personnel' | 'evaluations' | 'maintenance' | 'quality' | 'projection',
     subTab?: string,
     subSubTab?: string
   ) => void;

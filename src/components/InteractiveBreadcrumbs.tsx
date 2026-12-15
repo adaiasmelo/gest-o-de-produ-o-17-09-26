@@ -16,11 +16,12 @@ import {
   Calculator,
   BarChart3,
   Package,
-  ShoppingBag
+  ShoppingBag,
+  ClipboardCheck
 } from 'lucide-react';
 
 export interface InteractiveBreadcrumbsProps {
-  activeTab: 'home' | 'extrusion' | 'ribbon' | 'personnel' | 'evaluations' | 'maintenance' | 'projection';
+  activeTab: 'home' | 'extrusion' | 'ribbon' | 'personnel' | 'evaluations' | 'maintenance' | 'quality' | 'projection';
   extrusionSubTab?: string;
   dashboardSubTab?: string;
   ribbonSubTab?: string;
@@ -28,7 +29,7 @@ export interface InteractiveBreadcrumbsProps {
   personnelSubView?: string;
   maintenanceSubTab?: string;
   onNavigateTab: (
-    tab: 'home' | 'extrusion' | 'ribbon' | 'personnel' | 'evaluations' | 'maintenance' | 'projection',
+    tab: 'home' | 'extrusion' | 'ribbon' | 'personnel' | 'evaluations' | 'maintenance' | 'quality' | 'projection',
     subTab?: string,
     subSubTab?: string
   ) => void;
@@ -183,6 +184,12 @@ export const InteractiveBreadcrumbs: React.FC<InteractiveBreadcrumbsProps> = ({
         isCurrent: true
       });
     }
+  } else if (activeTab === 'quality') {
+    crumbs.push({
+      label: 'Gestão de Qualidade',
+      icon: <ClipboardCheck size={13} className="text-teal-600" />,
+      isCurrent: true
+    });
   } else if (activeTab === 'projection') {
     crumbs.push({
       label: 'Gestão Visual',

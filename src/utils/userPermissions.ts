@@ -820,7 +820,7 @@ export function normalizeUserPermissions(perms?: UserPermissions | null, role?: 
 }
 
 export interface UserLandingTarget {
-  tab: 'home' | 'extrusion' | 'ribbon' | 'personnel' | 'evaluations' | 'maintenance' | 'projection';
+  tab: 'home' | 'extrusion' | 'ribbon' | 'personnel' | 'evaluations' | 'maintenance' | 'quality' | 'projection';
   extrusionSubTab?: 'dashboard' | 'reports' | 'stock';
   dashboardSubTab?: 'summary' | 'charts' | 'comparison';
   ribbonSubTab?: 'dashboard' | 'reports' | 'productivity';

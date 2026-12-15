@@ -4,7 +4,7 @@ import {
   Trophy, TrendingUp, Target, Calendar, Clock, Activity, 
   Award, BarChart3, Factory, RefreshCw, X, Sliders, Flame, Users,
   ArrowUpRight, ArrowDownRight, TrendingDown, Scale, AlertCircle, Percent,
-  ShieldAlert, AlertTriangle, ArrowLeft, Wrench, Gauge
+  ShieldAlert, AlertTriangle, ArrowLeft, Wrench, Gauge, GripVertical, Archive, ArchiveRestore, EyeOff
 } from 'lucide-react';
 import { 
   ResponsiveContainer, AreaChart, Area, BarChart, Bar, XAxis, YAxis, 
@@ -53,7 +53,63 @@ interface ProjectionDashboardProps {
   isTvMode?: boolean;
   isStandaloneTv?: boolean;
   canViewWeeklySummary?: boolean;
+  slideOrder?: number[];
+  onChangeSlideOrder?: (nextOrder: number[]) => void;
+  archivedSlides?: number[];
+  onChangeArchivedSlides?: (nextArchived: number[]) => void;
 }
+
+const DEFAULT_SLIDE_ORDER = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+const SLIDE_ORDER_STORAGE_KEY = 'manupackaging_projection_slide_order';
+const SLIDE_ARCHIVED_STORAGE_KEY = 'manupackaging_projection_archived_slides';
+
+const SLIDE_TITLES_BY_ID: Record<number, string> = {
+  0: 'Visão Geral & Indicadores',
+  1: 'Metas por Máquina',
+  2: 'Disponibilidade da Planta (%)',
+  3: 'Setor Corte de Fita',
+  4: 'Tendência Evolutiva (MoM/YoY)',
+  5: 'Histórico de parada de máquina',
+  6: 'Eco B vs Tubetes Eco B',
+  7: 'Ranking de Operadores',
+  8: 'Avisos de RH',
+  9: 'Avisos de Segurança (SST)',
+};
+
+const normalizeSlideOrder = (raw: unknown): number[] => {
+  if (!Array.isArray(raw)) return [...DEFAULT_SLIDE_ORDER];
+  const validSet = new Set<number>();
+  const cleaned: number[] = [];
+  for (const item of raw) {
+    const num = Number(item);
+    if (Number.isInteger(num) && num >= 0 && num < DEFAULT_SLIDE_ORDER.length && !validSet.has(num)) {
+      validSet.add(num);
+      cleaned.push(num);
+    }
+  }
+  for (const id of DEFAULT_SLIDE_ORDER) {
+    if (!validSet.has(id)) cleaned.push(id);
+  }
+  return cleaned;
+};
+
+const normalizeArchivedSlides = (raw: unknown): number[] => {
+  if (!Array.isArray(raw)) return [];
+  const validSet = new Set<number>();
+  const cleaned: number[] = [];
+  for (const item of raw) {
+    const num = Number(item);
+    if (Number.isInteger(num) && num >= 0 && num < DEFAULT_SLIDE_ORDER.length && !validSet.has(num)) {
+      validSet.add(num);
+      cleaned.push(num);
+    }
+  }
+  // Garante que pelo menos 1 tela permaneça ativa na apresentação
+  if (cleaned.length >= DEFAULT_SLIDE_ORDER.length) {
+    return cleaned.slice(0, DEFAULT_SLIDE_ORDER.length - 1);
+  }
+  return cleaned;
+};
 
 const ContinuousConfettiOverlay: React.FC = () => {
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
@@ -181,6 +237,10 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
   isTvMode = false,
   isStandaloneTv = false,
   canViewWeeklySummary = false,
+  slideOrder: propSlideOrder,
+  onChangeSlideOrder,
+  archivedSlides: propArchivedSlides,
+  onChangeArchivedSlides,
 }) => {
   const effectiveTvMode = isTvMode || isStandaloneTv;
 
@@ -284,7 +344,30 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
   }, [isScreensaver, onExitScreensaver, onClose]);
   // States for controls
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [slideOrder, setSlideOrder] = useState<number[]>(() => {
+    if (Array.isArray(propSlideOrder) && propSlideOrder.length > 0) {
+      return normalizeSlideOrder(propSlideOrder);
+    }
+    try {
+      const saved = localStorage.getItem(SLIDE_ORDER_STORAGE_KEY);
+      if (saved) return normalizeSlideOrder(JSON.parse(saved));
+    } catch {}
+    return [...DEFAULT_SLIDE_ORDER];
+  });
+  const [archivedSlides, setArchivedSlides] = useState<number[]>(() => {
+    if (Array.isArray(propArchivedSlides)) {
+      return normalizeArchivedSlides(propArchivedSlides);
+    }
+    try {
+      const saved = localStorage.getItem(SLIDE_ARCHIVED_STORAGE_KEY);
+      if (saved) return normalizeArchivedSlides(JSON.parse(saved));
+    } catch {}
+    return [];
+  });
+  const [isArchivedModalOpen, setIsArchivedModalOpen] = useState<boolean>(false);
   const [currentSlide, setCurrentSlide] = useState<number>(0);
+  const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
+  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
   const [isAutoPlay, setIsAutoPlay] = useState<boolean>(true);
   const [slideDuration, setSlideDuration] = useState<number>(30); // Default 30s
   const [timeRemaining, setTimeRemaining] = useState<number>(30);
@@ -295,6 +378,147 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
   const [noticeModalCategory, setNoticeModalCategory] = useState<'rh' | 'safety' | null>(null);
   const [isWeeklySummaryOpen, setIsWeeklySummaryOpen] = useState<boolean>(false);
   const historyScrollRef = useRef<HTMLDivElement>(null);
+  const tabBarRef = useRef<HTMLDivElement>(null);
+  const tabButtonRefs = useRef<Record<number, HTMLElement | null>>({});
+
+  // Sync external slideOrder updates (e.g. from Supabase realtime on Smart TV)
+  useEffect(() => {
+    if (!Array.isArray(propSlideOrder) || propSlideOrder.length === 0) return;
+    const normalized = normalizeSlideOrder(propSlideOrder);
+    setSlideOrder((prev) => {
+      if (prev.length === normalized.length && prev.every((v, i) => v === normalized[i])) {
+        return prev;
+      }
+      return normalized;
+    });
+  }, [propSlideOrder]);
+
+  // Sync external archivedSlides updates (e.g. from Supabase realtime on Smart TV & other PCs)
+  useEffect(() => {
+    if (!Array.isArray(propArchivedSlides)) return;
+    const normalized = normalizeArchivedSlides(propArchivedSlides);
+    setArchivedSlides((prev) => {
+      if (prev.length === normalized.length && prev.every((v, i) => v === normalized[i])) {
+        return prev;
+      }
+      return normalized;
+    });
+  }, [propArchivedSlides]);
+
+  const archivedSlidesSet = useMemo(() => new Set(archivedSlides), [archivedSlides]);
+
+  const visibleSlideOrder = useMemo(() => {
+    const visible = slideOrder.filter((id) => !archivedSlidesSet.has(id));
+    return visible.length > 0 ? visible : [slideOrder[0] ?? 0];
+  }, [slideOrder, archivedSlidesSet]);
+
+  const safeCurrentSlide = Math.min(currentSlide, Math.max(0, visibleSlideOrder.length - 1));
+  const activeSlideId = visibleSlideOrder[safeCurrentSlide] ?? 0;
+
+  useEffect(() => {
+    if (currentSlide >= visibleSlideOrder.length && visibleSlideOrder.length > 0) {
+      setCurrentSlide(0);
+    }
+  }, [currentSlide, visibleSlideOrder.length]);
+
+  // Sempre que mudar o slide (pelas setas < >, clique ou rotação automática), desliza a barra superior
+  // automaticamente para manter a aba ativa visível e centralizada
+  useEffect(() => {
+    if (viewMode !== 'slides') return;
+    const container = tabBarRef.current;
+    const activeBtn = tabButtonRefs.current[activeSlideId];
+    if (!container || !activeBtn) return;
+
+    const containerRect = container.getBoundingClientRect();
+    const btnRect = activeBtn.getBoundingClientRect();
+    const isOutLeft = btnRect.left < containerRect.left + 24;
+    const isOutRight = btnRect.right > containerRect.right - 24;
+
+    if (isOutLeft || isOutRight) {
+      const targetScrollLeft =
+        activeBtn.offsetLeft - container.clientWidth / 2 + activeBtn.offsetWidth / 2;
+      container.scrollTo({
+        left: Math.max(0, targetScrollLeft),
+        behavior: 'smooth',
+      });
+    }
+  }, [activeSlideId, safeCurrentSlide, viewMode, visibleSlideOrder]);
+
+  const handleReorderSlides = (fromVisibleIdx: number, toVisibleIdx: number) => {
+    if (isReadOnly) {
+      onBlockedAction?.('Modo de Leitura', 'No Modo de Leitura não é permitido reordenar as telas da Gestão Visual.');
+      return;
+    }
+    if (
+      fromVisibleIdx === toVisibleIdx ||
+      fromVisibleIdx < 0 ||
+      toVisibleIdx < 0 ||
+      fromVisibleIdx >= visibleSlideOrder.length ||
+      toVisibleIdx >= visibleSlideOrder.length
+    ) {
+      return;
+    }
+    const currentActiveId = visibleSlideOrder[safeCurrentSlide] ?? 0;
+    const nextVisible = [...visibleSlideOrder];
+    const [moved] = nextVisible.splice(fromVisibleIdx, 1);
+    nextVisible.splice(toVisibleIdx, 0, moved);
+    const archivedInOrder = slideOrder.filter((id) => archivedSlidesSet.has(id));
+    const nextOrder = [...nextVisible, ...archivedInOrder];
+    setSlideOrder(nextOrder);
+    const nextCurrentIdx = nextVisible.indexOf(currentActiveId);
+    if (nextCurrentIdx !== -1 && nextCurrentIdx !== currentSlide) {
+      setCurrentSlide(nextCurrentIdx);
+    }
+    try {
+      localStorage.setItem(SLIDE_ORDER_STORAGE_KEY, JSON.stringify(nextOrder));
+    } catch {}
+    onChangeSlideOrder?.(nextOrder);
+  };
+
+  const handleArchiveSlide = (slideId: number) => {
+    if (isReadOnly) {
+      onBlockedAction?.('Modo de Leitura', 'No Modo de Leitura não é permitido arquivar telas da Gestão Visual.');
+      return;
+    }
+    if (archivedSlidesSet.has(slideId) || visibleSlideOrder.length <= 1) {
+      return;
+    }
+    const nextArchived = normalizeArchivedSlides([...archivedSlides, slideId]);
+    const nextVisible = slideOrder.filter((id) => !nextArchived.includes(id));
+    const wasCurrent = activeSlideId === slideId;
+    setArchivedSlides(nextArchived);
+    if (wasCurrent) {
+      const nextPos = Math.min(safeCurrentSlide, Math.max(0, nextVisible.length - 1));
+      setCurrentSlide(nextPos);
+      setTimeRemaining(slideDuration);
+    } else {
+      const nextPos = nextVisible.indexOf(activeSlideId);
+      if (nextPos !== -1) setCurrentSlide(nextPos);
+    }
+    try {
+      localStorage.setItem(SLIDE_ARCHIVED_STORAGE_KEY, JSON.stringify(nextArchived));
+    } catch {}
+    onChangeArchivedSlides?.(nextArchived);
+  };
+
+  const handleRestoreSlide = (slideId: number) => {
+    if (isReadOnly) {
+      onBlockedAction?.('Modo de Leitura', 'No Modo de Leitura não é permitido restaurar telas da Gestão Visual.');
+      return;
+    }
+    if (!archivedSlidesSet.has(slideId)) return;
+    const nextArchived = archivedSlides.filter((id) => id !== slideId);
+    const nextVisible = slideOrder.filter((id) => !nextArchived.includes(id));
+    setArchivedSlides(nextArchived);
+    const currentPosInNext = nextVisible.indexOf(activeSlideId);
+    if (currentPosInNext !== -1) {
+      setCurrentSlide(currentPosInNext);
+    }
+    try {
+      localStorage.setItem(SLIDE_ARCHIVED_STORAGE_KEY, JSON.stringify(nextArchived));
+    } catch {}
+    onChangeArchivedSlides?.(nextArchived);
+  };
 
   const rhNotices = useMemo(() => {
     return (companyNotices || []).filter((n) => n.category === 'rh');
@@ -310,23 +534,23 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
 
   // Auto-rotate RH notices within Slide 8 if multiple notices exist
   useEffect(() => {
-    if (currentSlide !== 8 || rhNotices.length <= 1) return;
+    if (activeSlideId !== 8 || rhNotices.length <= 1) return;
     const intervalSeconds = Math.max(8, Math.floor(slideDuration / rhNotices.length));
     const timer = setInterval(() => {
       setActiveRhIndex((prev) => (prev + 1) % rhNotices.length);
     }, intervalSeconds * 1000);
     return () => clearInterval(timer);
-  }, [currentSlide, rhNotices.length, slideDuration]);
+  }, [activeSlideId, rhNotices.length, slideDuration]);
 
   // Auto-rotate Safety notices within Slide 9 if multiple notices exist
   useEffect(() => {
-    if (currentSlide !== 9 || safetyNotices.length <= 1) return;
+    if (activeSlideId !== 9 || safetyNotices.length <= 1) return;
     const intervalSeconds = Math.max(8, Math.floor(slideDuration / safetyNotices.length));
     const timer = setInterval(() => {
       setActiveSafetyIndex((prev) => (prev + 1) % safetyNotices.length);
     }, intervalSeconds * 1000);
     return () => clearInterval(timer);
-  }, [currentSlide, safetyNotices.length, slideDuration]);
+  }, [activeSlideId, safetyNotices.length, slideDuration]);
 
   // Keep notice indices within valid bounds
   useEffect(() => {
@@ -405,18 +629,19 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
     }
   };
 
-  // Auto-play slides logic
+  // Auto-play slides logic (respeita a ordem personalizada e ignora telas arquivadas)
   useEffect(() => {
-    if (!isAutoPlay || viewMode === 'grid') return;
+    if (!isAutoPlay || viewMode === 'grid' || visibleSlideOrder.length <= 1) return;
 
     const interval = setInterval(() => {
       setTimeRemaining((prev) => {
         if (prev <= 1) {
           setCurrentSlide((slide) => {
-            const next = (slide + 1) % 10;
-            if (next === 8) setActiveRhIndex(0);
-            if (next === 9) setActiveSafetyIndex(0);
-            return next;
+            const nextPos = (slide + 1) % visibleSlideOrder.length;
+            const nextId = visibleSlideOrder[nextPos];
+            if (nextId === 8) setActiveRhIndex(0);
+            if (nextId === 9) setActiveSafetyIndex(0);
+            return nextPos;
           });
           return slideDuration;
         }
@@ -425,14 +650,17 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [isAutoPlay, slideDuration, viewMode]);
+  }, [isAutoPlay, slideDuration, viewMode, visibleSlideOrder]);
 
   // Reset timer on manual slide change or duration change
-  const handleSlideChange = (newSlide: number) => {
-    setCurrentSlide(newSlide);
+  const handleSlideChange = (newSlidePos: number) => {
+    const len = Math.max(1, visibleSlideOrder.length);
+    const safePos = ((newSlidePos % len) + len) % len;
+    setCurrentSlide(safePos);
     setTimeRemaining(slideDuration);
-    if (newSlide === 8) setActiveRhIndex(0);
-    if (newSlide === 9) setActiveSafetyIndex(0);
+    const targetId = visibleSlideOrder[safePos];
+    if (targetId === 8) setActiveRhIndex(0);
+    if (targetId === 9) setActiveSafetyIndex(0);
   };
 
   const handleDurationChange = (newDuration: number) => {
@@ -1436,7 +1664,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
 
   // Auto-scroll monthly timeline list on Slide 4 proportional to slow reading speed
   useEffect(() => {
-    if (currentSlide !== 4 && viewMode !== 'grid') return;
+    if (activeSlideId !== 4 && viewMode !== 'grid') return;
 
     let animId: number;
     let startTime: number | null = null;
@@ -1465,20 +1693,28 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
     return () => {
       if (animId) cancelAnimationFrame(animId);
     };
-  }, [currentSlide, slideDuration, viewMode, metrics.monthlyTimelineData]);
+  }, [activeSlideId, slideDuration, viewMode, metrics.monthlyTimelineData]);
 
-  const slideTitles = [
-    'Visão Geral & Indicadores',
-    'Metas por Máquina',
-    'Disponibilidade da Planta (%)',
-    'Setor Corte de Fita',
-    'Tendência Evolutiva (MoM/YoY)',
-    'Histórico de parada de máquina',
-    'Eco B vs Tubetes Eco B',
-    'Ranking de Operadores',
-    'Avisos de RH',
-    'Avisos de Segurança (SST)',
-  ];
+  const orderedSlides = useMemo(
+    () =>
+      visibleSlideOrder.map((slideId, positionIdx) => ({
+        slideId,
+        positionIdx,
+        title: SLIDE_TITLES_BY_ID[slideId] || `Tela ${positionIdx + 1}`,
+      })),
+    [visibleSlideOrder]
+  );
+
+  const archivedSlideItems = useMemo(
+    () =>
+      slideOrder
+        .filter((slideId) => archivedSlidesSet.has(slideId))
+        .map((slideId) => ({
+          slideId,
+          title: SLIDE_TITLES_BY_ID[slideId] || `Tela ${slideId + 1}`,
+        })),
+    [slideOrder, archivedSlidesSet]
+  );
 
   return (
     <div className="fixed inset-0 z-[200] bg-[#EBF3F7] text-[#062B3D] flex flex-col font-sans overflow-hidden select-none">
@@ -1515,7 +1751,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                 )}
               </div>
               <p className="hidden md:block text-[11px] md:text-xs font-bold text-[#CBE7F2] tracking-[0.16em] uppercase truncate mt-0.5">
-                PAINEL INDUSTRIAL AUTOMÁTICO · EXTRUSÃO, RECICLAGEM &amp; CORTE DE FITA
+                PAINEL INDUSTRIAL AUTOMÁTICO
               </p>
             </div>
           </div>
@@ -1579,12 +1815,9 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                   <h1 className="text-sm sm:text-lg md:text-xl font-black text-white tracking-tight uppercase truncate leading-none">
                     {systemName} <span className="text-[#C5F028] font-black">| GESTÃO VISUAL</span>
                   </h1>
-                  <span className="hidden md:inline-block text-[10px] font-black uppercase tracking-[0.16em] text-[#C5F028]/90">
-                    · EXTRUSÃO &amp; CORTE DE FITA
-                  </span>
                 </div>
                 <p className="hidden sm:block text-[10px] md:text-[11px] font-bold text-[#CBE7F2] tracking-[0.14em] uppercase truncate mt-0.5">
-                  GESTÃO DE PRODUÇÃO, METAS, PARADAS E COMUNICADOS
+                  PAINEL INDUSTRIAL AUTOMÁTICO
                 </p>
               </div>
             </div>
@@ -1681,34 +1914,150 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
           <div className="bg-[#DCEBF2] border-b border-[#005A7D]/20 py-1 px-2 sm:px-4 flex items-center justify-between gap-2 shrink-0 max-w-full overflow-hidden">
             <div className="flex items-center gap-1 min-w-0 flex-1 overflow-hidden">
               <button
-                onClick={() => handleSlideChange((currentSlide - 1 + slideTitles.length) % slideTitles.length)}
+                onClick={() => handleSlideChange((safeCurrentSlide - 1 + orderedSlides.length) % orderedSlides.length)}
                 className="p-1.5 bg-white text-[#005A7D] rounded-lg font-bold flex items-center shrink-0 active:scale-95 border border-[#005A7D]/25 hover:bg-[#E7F3F8] cursor-pointer"
                 title="Slide Anterior"
               >
                 <ChevronLeft size={15} />
               </button>
 
-              <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto scrollbar-none py-0.5 max-w-full flex-1">
-                {slideTitles.map((title, idx) => (
-                  <button
-                    key={idx}
-                    onClick={() => {
-                      setViewMode('slides');
-                      handleSlideChange(idx);
-                    }}
-                    className={`px-2.5 sm:px-3 py-1 rounded-lg text-[10px] sm:text-xs font-black uppercase tracking-wider whitespace-nowrap transition-all shrink-0 cursor-pointer border ${
-                      viewMode === 'slides' && currentSlide === idx
-                        ? 'bg-[#005A7D] text-[#C5F028] border-[#003E58] shadow-xs'
-                        : 'bg-white text-[#0A3A52] hover:bg-[#E7F3F8] hover:text-[#005A7D] border-[#005A7D]/20'
-                    }`}
-                  >
-                    <span className={`font-mono mr-1 ${viewMode === 'slides' && currentSlide === idx ? 'text-[#A8D419]' : 'text-[#007399]/70'}`}>
-                      {idx + 1}.
-                    </span>
-                    <span className="hidden md:inline">{title}</span>
-                    <span className="inline md:hidden">{title.split(' ')[0]}</span>
-                  </button>
-                ))}
+              <div
+                ref={tabBarRef}
+                onWheel={(e) => {
+                  const el = tabBarRef.current;
+                  if (!el) return;
+                  if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+                    e.preventDefault();
+                    el.scrollLeft += e.deltaY;
+                  }
+                }}
+                onDragOver={(e) => {
+                  if (draggedIndex === null) return;
+                  e.preventDefault();
+                  const el = tabBarRef.current;
+                  if (!el) return;
+                  const rect = el.getBoundingClientRect();
+                  const edgeThreshold = 72;
+                  if (e.clientX < rect.left + edgeThreshold) {
+                    el.scrollLeft -= 14;
+                  } else if (e.clientX > rect.right - edgeThreshold) {
+                    el.scrollLeft += 14;
+                  }
+                }}
+                className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto custom-scrollbar py-1 max-w-full flex-1"
+              >
+                {orderedSlides.map(({ slideId, title }, idx) => {
+                  const isActive = viewMode === 'slides' && safeCurrentSlide === idx;
+                  const isDragging = draggedIndex === idx;
+                  const isDropTarget = dragOverIndex === idx && draggedIndex !== null && draggedIndex !== idx;
+                  const canArchive = !isReadOnly && orderedSlides.length > 1;
+                  return (
+                    <div
+                      key={slideId}
+                      ref={(el) => {
+                        tabButtonRefs.current[slideId] = el;
+                      }}
+                      draggable={!isReadOnly}
+                      onDragStart={(e) => {
+                        if (isReadOnly) {
+                          e.preventDefault();
+                          return;
+                        }
+                        setDraggedIndex(idx);
+                        setDragOverIndex(idx);
+                        e.dataTransfer.effectAllowed = 'move';
+                        try {
+                          e.dataTransfer.setData('text/plain', String(idx));
+                        } catch {}
+                      }}
+                      onDragOver={(e) => {
+                        if (draggedIndex === null) return;
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = 'move';
+                        if (dragOverIndex !== idx) {
+                          setDragOverIndex(idx);
+                        }
+                      }}
+                      onDragEnter={(e) => {
+                        if (draggedIndex === null) return;
+                        e.preventDefault();
+                        setDragOverIndex(idx);
+                      }}
+                      onDragLeave={(e) => {
+                        if (!e.currentTarget.contains(e.relatedTarget as Node) && dragOverIndex === idx) {
+                          setDragOverIndex(null);
+                        }
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        const fromIdx = draggedIndex !== null ? draggedIndex : Number(e.dataTransfer.getData('text/plain'));
+                        if (!isNaN(fromIdx)) {
+                          handleReorderSlides(fromIdx, idx);
+                        }
+                        setDraggedIndex(null);
+                        setDragOverIndex(null);
+                      }}
+                      onDragEnd={() => {
+                        setDraggedIndex(null);
+                        setDragOverIndex(null);
+                      }}
+                      className={`group rounded-lg text-[10px] sm:text-xs font-black uppercase tracking-wider whitespace-nowrap transition-all shrink-0 border flex items-center ${
+                        !isReadOnly ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
+                      } ${
+                        isActive
+                          ? 'bg-[#005A7D] text-[#C5F028] border-[#003E58] shadow-xs'
+                          : 'bg-white text-[#0A3A52] hover:bg-[#E7F3F8] hover:text-[#005A7D] border-[#005A7D]/20'
+                      } ${isDragging ? 'opacity-45 scale-95 ring-2 ring-[#A8D419]' : ''} ${
+                        isDropTarget
+                          ? draggedIndex! < idx
+                            ? 'ring-2 ring-[#A8D419] border-r-4 border-r-[#A8D419]'
+                            : 'ring-2 ring-[#A8D419] border-l-4 border-l-[#A8D419]'
+                          : ''
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setViewMode('slides');
+                          handleSlideChange(idx);
+                        }}
+                        title={!isReadOnly ? `${idx + 1}. ${title} — Clique para abrir ou arraste para reordenar` : `${idx + 1}. ${title}`}
+                        className="pl-2 pr-1.5 sm:pl-2.5 sm:pr-2 py-1 flex items-center gap-1 cursor-inherit"
+                      >
+                        {!isReadOnly && (
+                          <GripVertical
+                            size={11}
+                            className={`shrink-0 pointer-events-none ${isActive ? 'text-[#C5F028]/70' : 'text-[#007399]/45'}`}
+                          />
+                        )}
+                        <span className={`font-mono pointer-events-none ${isActive ? 'text-[#A8D419]' : 'text-[#007399]/70'}`}>
+                          {idx + 1}.
+                        </span>
+                        <span className="hidden md:inline pointer-events-none">{title}</span>
+                        <span className="inline md:hidden pointer-events-none">{title.split(' ')[0]}</span>
+                      </button>
+                      {canArchive && (
+                        <button
+                          type="button"
+                          draggable={false}
+                          onMouseDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleArchiveSlide(slideId);
+                          }}
+                          title={`Arquivar "${title}" (ocultar da apresentação e Smart TV)`}
+                          className={`mr-1 p-1 rounded-md transition-colors cursor-pointer shrink-0 ${
+                            isActive
+                              ? 'text-[#CBE7F2]/80 hover:text-white hover:bg-rose-500/80'
+                              : 'text-[#007399]/40 group-hover:text-[#005A7D]/70 hover:!text-amber-800 hover:bg-amber-100'
+                          }`}
+                        >
+                          <Archive size={11} />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
                 <button
                   onClick={() => setViewMode('grid')}
                   className={`px-2.5 sm:px-3 py-1 rounded-lg text-[10px] sm:text-xs font-black uppercase tracking-wider whitespace-nowrap transition-all shrink-0 cursor-pointer border ${
@@ -1722,7 +2071,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
               </div>
 
               <button
-                onClick={() => handleSlideChange((currentSlide + 1) % slideTitles.length)}
+                onClick={() => handleSlideChange((safeCurrentSlide + 1) % orderedSlides.length)}
                 className="p-1.5 bg-white text-[#005A7D] rounded-lg font-bold flex items-center shrink-0 active:scale-95 border border-[#005A7D]/25 hover:bg-[#E7F3F8] cursor-pointer"
                 title="Próximo Slide"
               >
@@ -1730,24 +2079,47 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
               </button>
             </div>
 
-            <div className="flex items-center gap-1 bg-white p-0.5 rounded-lg border border-[#005A7D]/25 shrink-0">
-              <span className="text-[10px] font-black text-[#005A7D] uppercase px-1 hidden sm:flex items-center gap-1">
-                <Sliders size={12} /> Tempo:
-              </span>
-              {[20, 30, 45, 60].map((sec) => (
+            <div className="flex items-center gap-1.5 shrink-0">
+              {!isReadOnly && (
                 <button
-                  key={sec}
-                  onClick={() => handleDurationChange(sec)}
-                  className={`px-1.5 sm:px-2 py-0.5 rounded-md text-[10px] sm:text-xs font-black font-mono tabular-nums transition-all cursor-pointer ${
-                    slideDuration === sec
-                      ? 'bg-[#005A7D] text-[#C5F028]'
-                      : 'text-[#0A3A52] hover:bg-[#E7F3F8]'
+                  type="button"
+                  onClick={() => setIsArchivedModalOpen(true)}
+                  className={`px-2 sm:px-2.5 py-1 rounded-lg text-[10px] sm:text-xs font-black uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer border shrink-0 ${
+                    archivedSlideItems.length > 0
+                      ? 'bg-amber-50 text-amber-900 border-amber-400 hover:bg-amber-100 shadow-xs'
+                      : 'bg-white text-[#005A7D] border-[#005A7D]/25 hover:bg-[#E7F3F8]'
                   }`}
-                  title={`Trocar slide a cada ${sec} segundos`}
+                  title="Gerenciar telas arquivadas (ocultas da apresentação e Smart TV)"
                 >
-                  {sec}s
+                  <Archive size={13} className={archivedSlideItems.length > 0 ? 'text-amber-700' : 'text-[#007399]'} />
+                  <span className="hidden lg:inline">Arquivadas</span>
+                  {archivedSlideItems.length > 0 && (
+                    <span className="px-1.5 py-0.2 rounded-md bg-amber-600 text-white font-mono text-[10px] leading-tight">
+                      {archivedSlideItems.length}
+                    </span>
+                  )}
                 </button>
-              ))}
+              )}
+
+              <div className="flex items-center gap-1 bg-white p-0.5 rounded-lg border border-[#005A7D]/25 shrink-0">
+                <span className="text-[10px] font-black text-[#005A7D] uppercase px-1 hidden sm:flex items-center gap-1">
+                  <Sliders size={12} /> Tempo:
+                </span>
+                {[20, 30, 45, 60].map((sec) => (
+                  <button
+                    key={sec}
+                    onClick={() => handleDurationChange(sec)}
+                    className={`px-1.5 sm:px-2 py-0.5 rounded-md text-[10px] sm:text-xs font-black font-mono tabular-nums transition-all cursor-pointer ${
+                      slideDuration === sec
+                        ? 'bg-[#005A7D] text-[#C5F028]'
+                        : 'text-[#0A3A52] hover:bg-[#E7F3F8]'
+                    }`}
+                    title={`Trocar slide a cada ${sec} segundos`}
+                  >
+                    {sec}s
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
         </>
@@ -1772,7 +2144,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
           {viewMode === 'slides' ? (
             <AnimatePresence mode="wait">
               <motion.div
-                key={currentSlide}
+                key={activeSlideId}
                 initial={{ opacity: 0, scale: 0.985, y: 6 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.985, y: -6 }}
@@ -1780,7 +2152,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                 className="w-full flex-1 flex flex-col justify-between gap-2.5 h-full min-h-0 overflow-hidden"
               >
                 {/* SLIDE 0: VISÃO GERAL DE PRODUÇÃO & METAS (ALTA LEGIBILIDADE PARA TV — ZERO ESPAÇO MORTO) */}
-                {currentSlide === 0 && (
+                {activeSlideId === 0 && (
                   <div className="w-full flex-1 flex flex-col justify-between gap-2 h-full min-h-0 overflow-hidden">
                     {/* Cabeçalho Compacto do Slide */}
                     <div className="flex items-center justify-between border-b-2 border-[#005A7D]/20 pb-1 shrink-0 relative">
@@ -2148,7 +2520,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                 )}
 
                 {/* SLIDE 1: METAS DE PRODUÇÃO POR MÁQUINA & SETOR (CONFORME CONFIGURAÇÕES DO SISTEMA) */}
-                {currentSlide === 1 && (
+                {activeSlideId === 1 && (
                   <div className="w-full flex-1 flex flex-col justify-between gap-2.5 h-full min-h-0 overflow-hidden">
                     {/* Cabeçalho */}
                     <div className="flex items-center justify-between border-b-2 border-[#005A7D]/20 pb-1.5 shrink-0 relative">
@@ -2464,7 +2836,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                 )}
 
                 {/* SLIDE 2: DISPONIBILIDADE POR MÁQUINA (%) — VISÃO GERAL DA PLANTA (TELA CHEIA TV) */}
-                {currentSlide === 2 && (
+                {activeSlideId === 2 && (
                   <div className="w-full flex-1 flex flex-col justify-between gap-2 h-full min-h-0 overflow-y-auto lg:overflow-hidden">
                     {/* Cabeçalho */}
                     <div className="flex items-center justify-between border-b-2 border-[#005A7D]/20 pb-1 shrink-0 relative">
@@ -2792,7 +3164,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                 )}
 
                 {/* SLIDE 3: SETOR CORTE DE FITA — PRODUÇÃO, MÁQUINAS & OPERADORES */}
-                {currentSlide === 3 && (
+                {activeSlideId === 3 && (
                   <div className="w-full flex-1 flex flex-col justify-between gap-2.5 h-full min-h-0 overflow-hidden">
                     <div className="flex items-center justify-between border-b-2 border-[#005A7D]/20 pb-1.5 shrink-0 relative">
                       <div className="flex items-center gap-2.5">
@@ -2967,7 +3339,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                 )}
 
                 {/* SLIDE 4: TENDÊNCIA EVOLUTIVA DE FILTRO DE TEMPO (MoM / YoY) */}
-                {currentSlide === 4 && (
+                {activeSlideId === 4 && (
                   <div className="w-full flex-1 flex flex-col justify-between gap-2.5 md:gap-3 overflow-hidden h-full min-h-0">
                     {/* Header com Linha Estrutural Azul Logo + Verde Lima */}
                     <div className="flex items-center justify-between border-b-2 border-[#005A7D]/20 pb-2 shrink-0 relative">
@@ -3181,7 +3553,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                 )}
 
                 {/* SLIDE 5: HISTÓRICO DE PARADA DE MÁQUINA (EXTRUSÃO + CORTE DE FITA) */}
-                {currentSlide === 5 && (
+                {activeSlideId === 5 && (
                   <div className="w-full flex-1 flex flex-col justify-between gap-2.5 md:gap-3 h-full min-h-0 overflow-hidden">
                     <div className="flex items-center justify-between border-b-2 border-[#005A7D]/20 pb-2 shrink-0 relative">
                       <div className="flex items-center gap-3">
@@ -3322,7 +3694,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                 )}
 
                 {/* SLIDE 6: CORRELAÇÃO ESTRUTURADA: ECO B VS TUBETES ECO B */}
-                {currentSlide === 6 && (
+                {activeSlideId === 6 && (
                   <div className="w-full flex-1 flex flex-col justify-between gap-2.5 md:gap-3 h-full min-h-0 overflow-hidden">
                     <div className="flex items-center justify-between border-b-2 border-[#005A7D]/20 pb-2 shrink-0 relative">
                       <div className="flex items-center gap-3">
@@ -3439,7 +3811,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                 )}
 
                 {/* SLIDE 7: RANKING DE OPERADORES (EXTRUSÃO + CORTE DE FITA) */}
-                {currentSlide === 7 && (() => {
+                {activeSlideId === 7 && (() => {
                   const operationalMessages = [
                     'Disciplina no turno, foco na qualidade e atenção contínua aos processos sustentam o desempenho de toda a planta.',
                     'Constância operacional, redução de desperdícios e trabalho em equipe transformam o esforço diário em grandes resultados.',
@@ -3650,7 +4022,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                 })()}
 
                 {/* SLIDE 8: AVISOS DE RECURSOS HUMANOS (RH) */}
-                {currentSlide === 8 && (
+                {activeSlideId === 8 && (
                   <div className="w-full flex-1 flex flex-col justify-between gap-2.5 md:gap-3 h-full min-h-0 overflow-hidden">
                     {/* Slide Header Azul Logo + Verde Lima */}
                     <div className="flex items-center justify-between bg-gradient-to-r from-[#003E58] via-[#005A7D] to-[#007399] border-b-[3px] border-[#A8D419] px-4 py-2 sm:py-2.5 rounded-xl shadow-sm shrink-0">
@@ -3858,7 +4230,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                 )}
 
                 {/* SLIDE 9: AVISOS DE SEGURANÇA DO TRABALHO (SST & CIPA) */}
-                {currentSlide === 9 && (
+                {activeSlideId === 9 && (
                   <div className="w-full flex-1 flex flex-col justify-between gap-2.5 md:gap-3 h-full min-h-0 overflow-hidden">
                     {/* Slide Header SST Azul Logo + Verde Lima */}
                     <div className="flex items-center justify-between bg-gradient-to-r from-[#003E58] via-[#005A7D] to-[#007399] border-b-[3px] border-[#A8D419] px-4 py-2 sm:py-2.5 rounded-xl shadow-sm shrink-0">
@@ -4272,6 +4644,141 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
         onBlockedAction={onBlockedAction}
       />
 
+      {/* Modal de Telas Arquivadas da Gestão Visual */}
+      {isArchivedModalOpen && (
+        <div
+          className="fixed inset-0 z-[400] bg-[#001F2E]/70 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setIsArchivedModalOpen(false)}
+        >
+          <div
+            className="bg-white rounded-2xl border-2 border-[#005A7D] shadow-2xl w-full max-w-xl max-h-[85vh] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bg-gradient-to-r from-[#003E58] via-[#005A7D] to-[#007399] border-b-[3px] border-[#A8D419] px-5 py-3.5 flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-[#A8D419]/20 border border-[#A8D419]/60 flex items-center justify-center text-[#C5F028] shrink-0">
+                  <Archive className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-sm sm:text-base font-black text-white uppercase tracking-wider truncate">
+                    Telas Arquivadas do Painel
+                  </h3>
+                  <p className="text-[11px] font-semibold text-[#CBE7F2] truncate">
+                    Telas arquivadas ficam ocultas aqui, no app e no link da Smart TV
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsArchivedModalOpen(false)}
+                className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer shrink-0"
+                title="Fechar"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 sm:p-5 overflow-y-auto custom-scrollbar space-y-5 flex-1">
+              {/* Seção: Arquivadas */}
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <h4 className="text-xs font-black uppercase tracking-wider text-amber-800 flex items-center gap-1.5">
+                    <EyeOff className="w-3.5 h-3.5" />
+                    Ocultas / Arquivadas ({archivedSlideItems.length})
+                  </h4>
+                </div>
+                {archivedSlideItems.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-[#005A7D]/25 bg-[#F6FAFC] px-4 py-4 text-center">
+                    <p className="text-xs font-bold text-[#005A7D]">
+                      Nenhuma tela arquivada no momento.
+                    </p>
+                    <p className="text-[11px] font-medium text-slate-500 mt-0.5">
+                      Use o ícone de arquivo em qualquer aba acima ou na lista abaixo para ocultar uma tela da apresentação.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {archivedSlideItems.map(({ slideId, title }) => (
+                      <div
+                        key={slideId}
+                        className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl bg-amber-50/90 border border-amber-300/80"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <EyeOff className="w-4 h-4 text-amber-700 shrink-0" />
+                          <span className="text-xs sm:text-sm font-black text-[#042838] uppercase tracking-wide truncate">
+                            {title}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRestoreSlide(slideId)}
+                          className="px-3 py-1.5 rounded-lg bg-[#005A7D] hover:bg-[#007399] text-[#C5F028] text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 shadow-xs transition-all active:scale-95 cursor-pointer shrink-0"
+                        >
+                          <ArchiveRestore className="w-3.5 h-3.5" />
+                          <span>Restaurar</span>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Seção: Ativas */}
+              <div className="pt-3 border-t border-[#005A7D]/15">
+                <h4 className="text-xs font-black uppercase tracking-wider text-[#005A7D] mb-2">
+                  Telas Ativas na Apresentação ({orderedSlides.length})
+                </h4>
+                <div className="space-y-1.5">
+                  {orderedSlides.map(({ slideId, title }, idx) => (
+                    <div
+                      key={slideId}
+                      className="flex items-center justify-between gap-3 px-3.5 py-2 rounded-xl bg-[#F6FAFC] border border-[#005A7D]/15"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-mono text-xs font-black text-[#007399] w-5 shrink-0">
+                          {idx + 1}.
+                        </span>
+                        <span className="text-xs font-bold text-[#042838] uppercase tracking-wide truncate">
+                          {title}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={orderedSlides.length <= 1}
+                        onClick={() => handleArchiveSlide(slideId)}
+                        className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider flex items-center gap-1 transition-all shrink-0 border ${
+                          orderedSlides.length <= 1
+                            ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
+                            : 'bg-white hover:bg-amber-50 text-[#005A7D] hover:text-amber-800 border-[#005A7D]/20 hover:border-amber-300 cursor-pointer'
+                        }`}
+                        title={
+                          orderedSlides.length <= 1
+                            ? 'Pelo menos uma tela deve permanecer ativa'
+                            : `Arquivar "${title}"`
+                        }
+                      >
+                        <Archive className="w-3 h-3" />
+                        <span>Arquivar</span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-[#F6FAFC] border-t border-[#005A7D]/15 px-5 py-3 flex items-center justify-end shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsArchivedModalOpen(false)}
+                className="px-4 py-1.5 rounded-lg bg-[#005A7D] hover:bg-[#007399] text-white text-xs font-black uppercase tracking-wider cursor-pointer transition-colors"
+              >
+                Concluir
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Footer Institucional Manu Packaging (Faixa Azul Corporativo + Verde Lima) */}
       <footer className="bg-gradient-to-r from-[#003E58] via-[#005A7D] to-[#003E58] border-t-[3px] border-[#A8D419] px-4 md:px-6 py-2 flex items-center justify-between text-[11px] md:text-xs font-bold text-[#D6EFF8] shrink-0 shadow-md gap-4">
         <div className="flex items-center gap-3 md:gap-4 min-w-0">
@@ -4280,7 +4787,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
           </span>
           <span className="hidden md:inline text-white/25">|</span>
           <span className="hidden md:inline truncate">
-            Slide <strong className="text-[#C5F028] font-mono tabular-nums">{currentSlide + 1}/{slideTitles.length}</strong> · {slideTitles[currentSlide]}
+            Slide <strong className="text-[#C5F028] font-mono tabular-nums">{safeCurrentSlide + 1}/{orderedSlides.length}</strong> · {SLIDE_TITLES_BY_ID[activeSlideId] || ''}
           </span>
           <span className="hidden lg:inline text-white/25">|</span>
           <span className="hidden lg:inline shrink-0">

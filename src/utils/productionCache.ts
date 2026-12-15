@@ -52,11 +52,14 @@ export function removeLocalDeletedProductionId(id: string): void {
   }
 }
 
+export const PROD_CACHE_VERSION = 3;
+
 export interface CachedProductionEnvelope {
   version: number;
   lastSyncTime: string | null;
   savedAt: number;
   entries: ProductionEntry[];
+  isTruncated?: boolean;
 }
 
 export interface CachedRibbonEnvelope {
@@ -133,27 +136,34 @@ export function loadProductionCache(): {
   entries: ProductionEntry[];
   lastSyncTime: string | null;
   isLoadedFromCache: boolean;
+  isComplete: boolean;
 } {
   if (typeof window === 'undefined' || !window.localStorage) {
-    return { entries: [], lastSyncTime: null, isLoadedFromCache: false };
+    return { entries: [], lastSyncTime: null, isLoadedFromCache: false, isComplete: false };
   }
 
   try {
-    // 1. Tentar formato v2 estruturado com metadados de sincronização
+    // 1. Tentar formato estruturado com metadados de sincronização
     const v2Raw = localStorage.getItem(PROD_CACHE_KEY);
     if (v2Raw) {
       const parsed: CachedProductionEnvelope = JSON.parse(v2Raw);
       if (Array.isArray(parsed.entries) && parsed.entries.length > 0) {
         const validEntries = deduplicateProductionEntries(parsed.entries.filter(isValidProductionEntry));
+        // Caches antigos (version < 3) podem ter sido truncados para 500 registros por QuotaExceededError;
+        // força 1 única ressincronização completa para restaurar todo o histórico (Jan-Dez) e depois mantém delta leve.
+        const isComplete =
+          (parsed.version || 0) >= PROD_CACHE_VERSION &&
+          parsed.isTruncated !== true;
         return {
           entries: validEntries,
-          lastSyncTime: parsed.lastSyncTime || localStorage.getItem(PROD_LAST_SYNC_KEY) || null,
-          isLoadedFromCache: true
+          lastSyncTime: isComplete ? (parsed.lastSyncTime || localStorage.getItem(PROD_LAST_SYNC_KEY) || null) : null,
+          isLoadedFromCache: true,
+          isComplete
         };
       }
     }
 
-    // 2. Fallback para formato legado simples
+    // 2. Fallback para formato legado simples (será migrado para v3 sem duplicidade no próximo save)
     const legacyRaw = localStorage.getItem(PROD_CACHE_LEGACY_KEY);
     if (legacyRaw) {
       const parsed = JSON.parse(legacyRaw);
@@ -161,8 +171,9 @@ export function loadProductionCache(): {
         const validEntries = deduplicateProductionEntries(parsed.filter(isValidProductionEntry));
         return {
           entries: validEntries,
-          lastSyncTime: localStorage.getItem(PROD_LAST_SYNC_KEY) || null,
-          isLoadedFromCache: true
+          lastSyncTime: null,
+          isLoadedFromCache: true,
+          isComplete: false
         };
       }
     }
@@ -170,51 +181,78 @@ export function loadProductionCache(): {
     console.warn('Falha ao ler cache de produção do localStorage:', err);
   }
 
-  return { entries: [], lastSyncTime: null, isLoadedFromCache: false };
+  return { entries: [], lastSyncTime: null, isLoadedFromCache: false, isComplete: false };
 }
 
 /**
- * Salva os dados de produção no localStorage de forma segura e imediata (sem debounce para evitar condições de corrida com o sync)
+ * Salva os dados de produção no localStorage de forma enxuta (cópia única sem duplicar chave legada)
+ * para evitar QuotaExceededError e preservar todos os meses do ano sem desperdício de egress no Supabase.
  */
 export function saveProductionCache(entries: ProductionEntry[], lastSyncTime?: string): void {
   if (typeof window === 'undefined' || !window.localStorage) return;
 
+  const deletedSet = new Set(getLocalDeletedProductionIds());
+  const validEntries = entries.filter(isValidProductionEntry).filter(e => !deletedSet.has(e.id));
+  const syncTime = lastSyncTime || new Date().toISOString();
+
+  // Remove a chave legada duplicada para liberar imediatamente ~50% do espaço em localStorage
   try {
-    const deletedSet = new Set(getLocalDeletedProductionIds());
-    const validEntries = entries.filter(isValidProductionEntry).filter(e => !deletedSet.has(e.id));
-    const syncTime = lastSyncTime || new Date().toISOString();
+    localStorage.removeItem(PROD_CACHE_LEGACY_KEY);
+  } catch {}
 
-    const envelope: CachedProductionEnvelope = {
-      version: 2,
-      lastSyncTime: syncTime,
-      savedAt: Date.now(),
-      entries: validEntries
-    };
+  const envelope: CachedProductionEnvelope = {
+    version: PROD_CACHE_VERSION,
+    lastSyncTime: syncTime,
+    savedAt: Date.now(),
+    entries: validEntries,
+    isTruncated: false
+  };
 
-    const serialized = JSON.stringify(envelope);
-    localStorage.setItem(PROD_CACHE_KEY, serialized);
-    // Manter compatibilidade com leituras antigas
-    localStorage.setItem(PROD_CACHE_LEGACY_KEY, JSON.stringify(validEntries));
+  try {
+    localStorage.setItem(PROD_CACHE_KEY, JSON.stringify(envelope));
     localStorage.setItem(PROD_LAST_SYNC_KEY, syncTime);
   } catch (err: any) {
-    // Tratar QuotaExceededError limpando caches temporários se necessário
+    // Tratar QuotaExceededError limpando caches temporários e secundários antes de tentar gravar tudo novamente
     if (err?.name === 'QuotaExceededError' || err?.code === 22) {
-      console.warn('Quota de localStorage atingida ao salvar produção. Limpando chaves temporárias...');
+      console.warn('Quota de localStorage atingida ao salvar produção. Liberando caches secundários...');
       try {
+        const keysToRemove: string[] = [];
         for (let i = 0; i < localStorage.length; i++) {
           const key = localStorage.key(i);
-          if (key && (key.startsWith('temp_') || key.includes('_debug_') || key.startsWith('cache_pdf_'))) {
-            localStorage.removeItem(key);
+          if (
+            key &&
+            (key === PROD_CACHE_LEGACY_KEY ||
+              key.startsWith('temp_') ||
+              key.includes('_debug_') ||
+              key.startsWith('cache_pdf_') ||
+              key === 'sb_cache_training_records' ||
+              key === 'sb_cache_operator_training_sheets' ||
+              key === 'sb_cache_personnel_logs' ||
+              key === 'sb_cache_stock_entries')
+          ) {
+            keysToRemove.push(key);
           }
         }
-        const envelope: CachedProductionEnvelope = {
-          version: 2,
-          lastSyncTime: lastSyncTime || new Date().toISOString(),
-          savedAt: Date.now(),
-          entries: entries.slice(0, 500)
-        };
+        keysToRemove.forEach((k) => {
+          try { localStorage.removeItem(k); } catch {}
+        });
+
+        // Tenta salvar novamente a base completa
         localStorage.setItem(PROD_CACHE_KEY, JSON.stringify(envelope));
-      } catch (_) {}
+        localStorage.setItem(PROD_LAST_SYNC_KEY, syncTime);
+      } catch {
+        // Último recurso: marca como truncado e sem lastSyncTime para nunca mascarar meses faltantes
+        try {
+          const partialEnvelope: CachedProductionEnvelope = {
+            version: PROD_CACHE_VERSION,
+            lastSyncTime: null,
+            savedAt: Date.now(),
+            entries: validEntries.slice(0, 500),
+            isTruncated: true
+          };
+          localStorage.setItem(PROD_CACHE_KEY, JSON.stringify(partialEnvelope));
+        } catch {}
+      }
     }
   }
 }

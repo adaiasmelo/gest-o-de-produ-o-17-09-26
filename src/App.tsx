@@ -10,7 +10,7 @@ import {
   Home as HomeIcon, WifiOff, Image as ImageIcon, LayoutDashboard, BarChart3, ChevronDown,
   Eye, EyeOff, KeyRound, Lock, Calculator, Sparkles, Layers, Wrench, Award, Maximize2, Minimize2, Calendar, Utensils, Tv, Presentation, Languages, Zap,
   MoreVertical, ChevronLeft, Gauge, Check, Sliders, Shield, RefreshCw, Palmtree, UserX, UserCheck, FolderPlus, Scissors, Video, Play,
-  Camera, Pause, CalendarX, Loader2, ShoppingBag
+  Camera, Pause, CalendarX, Loader2, ShoppingBag, ClipboardCheck
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
@@ -23,7 +23,7 @@ import { downloadChartAsImageWithLegend } from './utils/exportChartImage';
 import { downloadChartAsLandscapePDF } from './utils/exportLandscapeChartPDF';
 import { downloadOeeAnalyticsPDF } from './utils/exportOeeReportPDF';
 import { copyRichAndPlainText, downloadOutlookEml, getFormattedFileDate } from './utils/outlookEml';
-import { ProductionEntry, Shift, Employee, Collaborator, PersonnelLog, SystemUser, UserPermissions, TrainingRecord, TrainingTemplate, StockItem, StockEntry, RibbonCuttingEntry, StopItem, OperatorTrainingSheet, Vacation, ActiveSession, AccessLog, UserActivityLog, OperatorPenalty, CompanyNotice, EcoBalanceSettings, CustomSector, MaintenanceIssue, MaintenanceInventoryItem, MaintenanceInventoryTransaction } from './types';
+import { ProductionEntry, Shift, Employee, Collaborator, PersonnelLog, SystemUser, UserPermissions, TrainingRecord, TrainingTemplate, StockItem, StockEntry, RibbonCuttingEntry, StopItem, OperatorTrainingSheet, Vacation, ActiveSession, AccessLog, UserActivityLog, OperatorPenalty, CompanyNotice, EcoBalanceSettings, CustomSector, MaintenanceIssue, MaintenanceInventoryItem, MaintenanceInventoryTransaction, QualityOccurrence } from './types';
 import { recordUserActivity, subscribeUserActivities, clearUserActivities, loadActivityLogsFromCache } from './services/activityService';
 import { DEFAULT_COMPANY_NOTICES } from './data/defaultNotices';
 import * as XLSX from 'xlsx';
@@ -64,6 +64,8 @@ import TrainingModal from './components/TrainingModal';
 import TrainingTemplateModal from './components/TrainingTemplateModal';
 import ConfirmDialog from './components/ConfirmDialog';
 import { MaintenanceTab } from './components/MaintenanceTab';
+import { QualityManagementTab } from './components/QualityManagementTab';
+import { QualityLaunchModal } from './components/QualityLaunchModal';
 import { VacationPlanning } from './components/VacationPlanning';
 import { OperationalTraining } from './components/OperationalTraining';
 import { LunchSchedule } from './components/LunchSchedule';
@@ -213,6 +215,8 @@ import {
   saveSettingsToSupabase,
   mergeSettingsInSupabase,
   fetchSettingsKeyCachedFromSupabase,
+  fetchKvCollectionFromSupabase,
+  saveKvCollectionToSupabase,
   updateSettingsLocalCache,
   saveVacationToSupabase,
   saveVacationsBatchToSupabase,
@@ -1290,7 +1294,7 @@ export const App: React.FC = () => {
   }, []);
 
   const handleCommandPaletteNavigate = (
-    tab: 'home' | 'extrusion' | 'ribbon' | 'personnel' | 'evaluations' | 'maintenance' | 'projection',
+    tab: 'home' | 'extrusion' | 'ribbon' | 'personnel' | 'evaluations' | 'maintenance' | 'quality' | 'projection',
     subTab?: string,
     subSubTab?: string
   ) => {
@@ -1380,10 +1384,10 @@ export const App: React.FC = () => {
   }, []);
 
   const [settingsLoaded, setSettingsLoaded] = useState(false);
-  const [activeTab, setActiveTab] = useState<'home' | 'extrusion' | 'ribbon' | 'personnel' | 'evaluations' | 'maintenance' | 'projection'>(() => {
+  const [activeTab, setActiveTab] = useState<'home' | 'extrusion' | 'ribbon' | 'personnel' | 'evaluations' | 'maintenance' | 'quality' | 'projection'>(() => {
     try {
       const savedTab = localStorage.getItem('manupack_last_active_tab');
-      if (savedTab && ['home', 'extrusion', 'ribbon', 'personnel', 'evaluations', 'maintenance', 'projection'].includes(savedTab)) {
+      if (savedTab && ['home', 'extrusion', 'ribbon', 'personnel', 'evaluations', 'maintenance', 'quality', 'projection'].includes(savedTab)) {
         return savedTab as any;
       }
       const saved = localStorage.getItem('manupackaging_user');
@@ -1407,6 +1411,106 @@ export const App: React.FC = () => {
 
   const [maintenanceSubTab, setMaintenanceSubTab] = useState<'causes' | 'analytics' | 'inventory' | 'counter'>('causes');
   const [maintenanceInitialCreateOpen, setMaintenanceInitialCreateOpen] = useState<boolean>(false);
+
+  // Gestão de Qualidade — estado zerado (sem dados fictícios), sincronizado com localStorage e Supabase
+  const QUALITY_STORAGE_KEY = 'manupackaging_quality_occurrences_v1';
+  const lastLocalQualityChangeRef = useRef<number>(0);
+  const [qualityOccurrences, setQualityOccurrences] = useState<QualityOccurrence[]>(() => {
+    try {
+      const raw = localStorage.getItem(QUALITY_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return [];
+  });
+  const [isQualityModalOpen, setIsQualityModalOpen] = useState<boolean>(false);
+  const [editingQualityEntry, setEditingQualityEntry] = useState<QualityOccurrence | null>(null);
+
+  useEffect(() => {
+    let isMounted = true;
+    const loadQuality = async () => {
+      try {
+        const remote = await fetchKvCollectionFromSupabase<QualityOccurrence>('quality_occurrences');
+        if (!isMounted) return;
+        if (Date.now() - lastLocalQualityChangeRef.current < 4000) return;
+        if (Array.isArray(remote)) {
+          setQualityOccurrences(remote);
+          try {
+            localStorage.setItem(QUALITY_STORAGE_KEY, JSON.stringify(remote));
+          } catch {}
+        }
+      } catch (err) {
+        console.warn('[Qualidade] Erro ao carregar ocorrências do Supabase:', err);
+      }
+    };
+    loadQuality();
+
+    const unsubscribe = subscribeSupabaseTableChanges(
+      'realtime_quality_occurrences',
+      ['settings'],
+      (_table, payload) => {
+        if (!isMounted) return;
+        if (Date.now() - lastLocalQualityChangeRef.current < 4000) return;
+        const row = payload?.new;
+        if (row && row.id === 'kv_quality_occurrences' && row.data && Array.isArray(row.data.items)) {
+          setQualityOccurrences(row.data.items);
+          try {
+            localStorage.setItem(QUALITY_STORAGE_KEY, JSON.stringify(row.data.items));
+          } catch {}
+        }
+      },
+      { settings: 'id=eq.kv_quality_occurrences' }
+    );
+
+    return () => {
+      isMounted = false;
+      if (unsubscribe) unsubscribe();
+    };
+  }, []);
+
+  const handleSaveQualityOccurrence = useCallback((entry: QualityOccurrence) => {
+    setQualityOccurrences((prev) => {
+      const exists = prev.some((item) => item.id === entry.id);
+      const next = exists
+        ? prev.map((item) => (item.id === entry.id ? entry : item))
+        : [entry, ...prev];
+      lastLocalQualityChangeRef.current = Date.now();
+      try {
+        localStorage.setItem(QUALITY_STORAGE_KEY, JSON.stringify(next));
+      } catch {}
+      saveKvCollectionToSupabase('quality_occurrences', next).catch((err) => {
+        console.warn('[Qualidade] Falha ao salvar ocorrência no Supabase:', err);
+      });
+      return next;
+    });
+    setEditingQualityEntry(null);
+  }, []);
+
+  const handleDeleteQualityOccurrence = useCallback((id: string) => {
+    setQualityOccurrences((prev) => {
+      const next = prev.filter((item) => item.id !== id);
+      lastLocalQualityChangeRef.current = Date.now();
+      try {
+        localStorage.setItem(QUALITY_STORAGE_KEY, JSON.stringify(next));
+      } catch {}
+      saveKvCollectionToSupabase('quality_occurrences', next).catch((err) => {
+        console.warn('[Qualidade] Falha ao excluir ocorrência no Supabase:', err);
+      });
+      return next;
+    });
+  }, []);
+
+  const handleOpenQualityNewLaunch = useCallback(() => {
+    setEditingQualityEntry(null);
+    setIsQualityModalOpen(true);
+  }, []);
+
+  const handleEditQualityOccurrence = useCallback((entry: QualityOccurrence) => {
+    setEditingQualityEntry(entry);
+    setIsQualityModalOpen(true);
+  }, []);
   // Protetor de Tela (Projeção TV após 2 minutos de inatividade no computador)
   const [isScreensaverActive, setIsScreensaverActive] = useState<boolean>(false);
   const [isTvProjectionActive, setIsTvProjectionActive] = useState<boolean>(false);
@@ -1736,6 +1840,48 @@ export const App: React.FC = () => {
       } catch {}
     }
   }, [dashboardMonth]);
+
+  const lastLocalSlideOrderChangeRef = useRef<number>(0);
+  const [projectionSlideOrder, setProjectionSlideOrder] = useState<number[]>(() => {
+    try {
+      const saved = localStorage.getItem('manupackaging_projection_slide_order');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {}
+    return [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+  });
+
+  const handleChangeProjectionSlideOrder = useCallback((nextOrder: number[]) => {
+    lastLocalSlideOrderChangeRef.current = Date.now();
+    setProjectionSlideOrder(nextOrder);
+    try {
+      localStorage.setItem('manupackaging_projection_slide_order', JSON.stringify(nextOrder));
+    } catch {}
+    mergeSettingsInSupabase('global', { projectionSlideOrder: nextOrder }).catch(() => {});
+  }, []);
+
+  const lastLocalArchivedSlidesChangeRef = useRef<number>(0);
+  const [projectionArchivedSlides, setProjectionArchivedSlides] = useState<number[]>(() => {
+    try {
+      const saved = localStorage.getItem('manupackaging_projection_archived_slides');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return [];
+  });
+
+  const handleChangeProjectionArchivedSlides = useCallback((nextArchived: number[]) => {
+    lastLocalArchivedSlidesChangeRef.current = Date.now();
+    setProjectionArchivedSlides(nextArchived);
+    try {
+      localStorage.setItem('manupackaging_projection_archived_slides', JSON.stringify(nextArchived));
+    } catch {}
+    mergeSettingsInSupabase('global', { projectionArchivedSlides: nextArchived }).catch(() => {});
+  }, []);
 
   const downtimeSuggestions = useMemo(() => {
     return extractDowntimeMotives(productionData, ribbonEntries);
@@ -3169,6 +3315,24 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
           } catch {}
         }
       }
+      if (Array.isArray(data.projectionSlideOrder) && data.projectionSlideOrder.length > 0) {
+        const isRecentLocalOrderChange = Date.now() - lastLocalSlideOrderChangeRef.current < 5000;
+        if (!isRecentLocalOrderChange) {
+          setProjectionSlideOrder(data.projectionSlideOrder);
+          try {
+            localStorage.setItem('manupackaging_projection_slide_order', JSON.stringify(data.projectionSlideOrder));
+          } catch {}
+        }
+      }
+      if (Array.isArray(data.projectionArchivedSlides)) {
+        const isRecentLocalArchivedChange = Date.now() - lastLocalArchivedSlidesChangeRef.current < 5000;
+        if (!isRecentLocalArchivedChange) {
+          setProjectionArchivedSlides(data.projectionArchivedSlides);
+          try {
+            localStorage.setItem('manupackaging_projection_archived_slides', JSON.stringify(data.projectionArchivedSlides));
+          } catch {}
+        }
+      }
       if (data.noticesModified === true) {
         noticesModifiedRef.current = true;
         try { localStorage.setItem('manupackaging_notices_modified', 'true'); } catch {}
@@ -3197,8 +3361,8 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       lastAutoSyncMsRef.current = Date.now();
       try {
         const cached = loadProductionCache();
-        const useFullFetch = forceFull || needsPostOutageResync;
-        const hasValidCache = !useFullFetch && cached.entries.length > 0 && cached.lastSyncTime && !isNaN(Date.parse(cached.lastSyncTime));
+        const useFullFetch = forceFull || needsPostOutageResync || !cached.isComplete;
+        const hasValidCache = !useFullFetch && cached.isComplete && cached.entries.length > 0 && cached.lastSyncTime && !isNaN(Date.parse(cached.lastSyncTime));
         const sinceIso = hasValidCache
           ? new Date(Date.parse(cached.lastSyncTime!) - 120000).toISOString()
           : null;
@@ -3642,17 +3806,19 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     const isOperatorOnly = isExternalOperatorRoute();
     const isLightweightExternal = isTvOrCalcOnly || isOperatorOnly;
 
+    // Sincronização leve (delta incremental via updated_at) na Smart TV para manter dados em tempo real
+    // sem desperdiçar banda (egress) no plano gratuito do Supabase
     const runTvAuthoritativeRefresh = async () => {
       if (isDisposed || !isTvExternal) return;
       await Promise.allSettled([
         loadGlobalSettings(true),
-        loadProductionAndDeleted(true),
-        loadRibbonEntries(true),
-        loadShifts(true),
-        loadOperatorPenalties(true),
-        loadCompanyNotices(true),
-        loadEmployees(true),
-        loadCollaborators(true)
+        loadProductionAndDeleted(false),
+        loadRibbonEntries(false),
+        loadShifts(false),
+        loadOperatorPenalties(false),
+        loadCompanyNotices(false),
+        loadEmployees(false),
+        loadCollaborators(false)
       ]);
     };
 
@@ -3670,18 +3836,19 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       }
       if (isDisposed) return;
 
-      const prodTask = loadProductionAndDeleted(isTvExternal);
-      const ribbonTask = loadRibbonEntries(isTvExternal);
+      // Usa cache completo + delta incremental (só baixa tudo se o cache estiver vazio ou incompleto)
+      const prodTask = loadProductionAndDeleted(false);
+      const ribbonTask = loadRibbonEntries(false);
 
       const initialLoadTasks: Promise<any>[] = [
         loadGlobalSettings(isTvExternal),
         prodTask,
-        loadEmployees(isTvExternal),
-        loadCollaborators(isTvExternal),
-        loadShifts(isTvExternal),
+        loadEmployees(false),
+        loadCollaborators(false),
+        loadShifts(false),
         ribbonTask,
         loadCompanyNotices(isTvExternal),
-        loadOperatorPenalties(isTvExternal)
+        loadOperatorPenalties(false)
       ];
 
       if (!isTvOrCalcOnly) {
@@ -4121,10 +4288,11 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       runTvAuthoritativeRefresh();
     };
     if (isTvExternal) {
+      // Realtime já recebe inserções/edições em tempo real; reforço delta leve a cada 10 minutos economiza egress
       tvSyncInterval = setInterval(() => {
         if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
         runTvAuthoritativeRefresh();
-      }, 120000);
+      }, 10 * 60 * 1000);
       document.addEventListener('visibilitychange', handleTvWakeSync);
       window.addEventListener('online', handleTvOnlineSync);
     }
@@ -4864,6 +5032,10 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
         else if (maintenanceSubTab === 'inventory') subScreen = 'Estoque & Almoxarifado';
         else if (maintenanceSubTab === 'counter') subScreen = 'Balcão & Bancada Operacional';
         else subScreen = 'Solicitações de Manutenção';
+        break;
+      case 'quality':
+        screen = 'Gestão de Qualidade';
+        subScreen = 'Ocorrências & Qualidade';
         break;
       case 'projection':
         screen = 'Gestão Visual';
@@ -6649,7 +6821,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     setIsSectorLaunchModalOpen(true);
   };
 
-  const handleSelectLaunchSector = (sector: 'extrusion' | 'erema' | 'ribbon') => {
+  const handleSelectLaunchSector = (sector: 'extrusion' | 'erema' | 'ribbon' | 'quality') => {
     setIsSectorLaunchModalOpen(false);
     if (sector === 'extrusion') {
       setActiveTab('extrusion');
@@ -6676,6 +6848,10 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       setRibbonJumboType('');
       setRibbonTargetDailyM2('');
       setShowRibbonForm(true);
+    } else if (sector === 'quality') {
+      setActiveTab('quality');
+      setEditingQualityEntry(null);
+      setIsQualityModalOpen(true);
     }
   };
 
@@ -6695,6 +6871,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       (activeTab === 'ribbon' && userPerms.ribbon.enabled) ||
       (activeTab === 'personnel' && userPerms.personnel.enabled) ||
       (activeTab === 'maintenance' && userPerms.maintenance.enabled) ||
+      (activeTab === 'quality' && userPerms.quality?.enabled !== false) ||
       (activeTab === 'projection' && userPerms.projection.enabled);
 
     if (!isTabAllowed) {
@@ -15510,6 +15687,10 @@ Atenciosamente,
           companyNotices={companyNotices}
           isTvMode={true}
           isStandaloneTv={true}
+          slideOrder={projectionSlideOrder}
+          onChangeSlideOrder={handleChangeProjectionSlideOrder}
+          archivedSlides={projectionArchivedSlides}
+          onChangeArchivedSlides={handleChangeProjectionArchivedSlides}
         />
       </div>
     );
@@ -17192,6 +17373,30 @@ Atenciosamente,
                       </div>
                     )}
 
+                    {/* Gestão de Qualidade */}
+                    {(isAdmin || userPerms.quality?.enabled !== false) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('quality');
+                          setIsMainMenuOpen(false);
+                        }}
+                        className={`w-full flex items-center justify-between px-3.5 py-3 rounded-2xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer ${
+                          activeTab === 'quality'
+                            ? 'bg-teal-600 text-white shadow-md shadow-teal-500/25'
+                            : 'text-slate-700 hover:bg-teal-50 hover:text-teal-800'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3">
+                          <ClipboardCheck size={18} className={activeTab === 'quality' ? 'text-white' : 'text-teal-600'} />
+                          <span>Gestão de Qualidade</span>
+                        </div>
+                        {activeTab === 'quality' && (
+                          <span className="text-[9px] bg-white/20 px-2 py-0.5 rounded-full uppercase font-bold">Ativo</span>
+                        )}
+                      </button>
+                    )}
+
                     {/* Gestão Visual */}
                     {(isAdmin || userPerms.projection.enabled) && (
                       <button
@@ -17762,6 +17967,9 @@ Atenciosamente,
             onNavigateMaintenance={(subTab) => {
               setActiveTab('maintenance');
               setMaintenanceSubTab(subTab as any);
+            }}
+            onNavigateQuality={() => {
+              setActiveTab('quality');
             }}
             onNavigateProjection={() => {
               setActiveTab('projection');
@@ -28305,6 +28513,46 @@ Atenciosamente,
           />
         )}
 
+        {activeTab === 'quality' && (
+          <QualityManagementTab
+            entries={qualityOccurrences}
+            onOpenNewLaunch={() => {
+              if (isReadOnlyAccount) {
+                handleBlockedReadOnlyAction(
+                  'Lançamento Bloqueado',
+                  'O Modo de Leitura é exclusivo para consulta. Não é permitido criar lançamentos de qualidade.'
+                );
+                return;
+              }
+              handleOpenQualityNewLaunch();
+            }}
+            onEditEntry={(entry) => {
+              if (isReadOnlyAccount) {
+                handleBlockedReadOnlyAction(
+                  'Edição Bloqueada',
+                  'O Modo de Leitura é exclusivo para consulta. Não é permitido editar lançamentos de qualidade.'
+                );
+                return;
+              }
+              handleEditQualityOccurrence(entry);
+            }}
+            onDeleteEntry={(id) => {
+              if (isReadOnlyAccount) {
+                handleBlockedReadOnlyAction(
+                  'Exclusão Bloqueada',
+                  'O Modo de Leitura é exclusivo para consulta. Não é permitido excluir lançamentos de qualidade.'
+                );
+                return;
+              }
+              handleDeleteQualityOccurrence(id);
+            }}
+            canCreate={isAdmin || (userPerms.quality?.newEntry !== false && !isReadOnlyAccount)}
+            canEdit={isAdmin || (userPerms.quality?.editEntry !== false && !isReadOnlyAccount)}
+            canDelete={isAdmin || (userPerms.quality?.deleteEntry !== false && !isReadOnlyAccount)}
+            isReadOnly={isReadOnlyAccount}
+          />
+        )}
+
         {(activeTab === 'projection' || isScreensaverActive || isTvProjectionActive) && (
           <ProjectionDashboard
             productionData={productionData}
@@ -28345,6 +28593,10 @@ Atenciosamente,
             onDeleteNotice={handleDeleteNotice}
             isReadOnly={isReadOnlyAccount}
             onBlockedAction={handleBlockedReadOnlyAction}
+            slideOrder={projectionSlideOrder}
+            onChangeSlideOrder={handleChangeProjectionSlideOrder}
+            archivedSlides={projectionArchivedSlides}
+            onChangeArchivedSlides={handleChangeProjectionArchivedSlides}
           />
         )}
 
@@ -28705,7 +28957,7 @@ Atenciosamente,
                     <span className="w-2.5 h-2.5 rounded-full bg-blue-400 animate-pulse" />
                     <h3 className="text-base font-black uppercase tracking-wider">Novo Lançamento</h3>
                   </div>
-                  <p className="text-xs text-slate-300 font-medium mt-0.5">Selecione o setor para registrar a produção</p>
+                  <p className="text-xs text-slate-300 font-medium mt-0.5">Selecione o setor ou módulo para registrar o lançamento</p>
                 </div>
                 <button
                   type="button"
@@ -28792,17 +29044,67 @@ Atenciosamente,
                   </div>
                   <ChevronRight size={18} className="text-slate-300 group-hover:text-purple-600 group-hover:translate-x-0.5 transition-all self-center shrink-0" />
                 </button>
+
+                {/* 4. DADOS DE QUALIDADE */}
+                {(isAdmin || userPerms.quality?.enabled !== false) && (
+                  <button
+                    type="button"
+                    onClick={() => handleSelectLaunchSector('quality')}
+                    className="w-full group p-4 rounded-2xl border-2 border-slate-200 hover:border-emerald-600 bg-slate-50/60 hover:bg-emerald-50/50 transition-all text-left flex items-start gap-4 active:scale-[0.98] cursor-pointer shadow-xs"
+                  >
+                    <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-emerald-600 to-teal-700 text-white flex items-center justify-center shrink-0 shadow-md shadow-emerald-600/20 group-hover:scale-105 transition-transform">
+                      <ClipboardCheck size={24} />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <h4 className="text-sm font-black text-slate-900 uppercase tracking-wide group-hover:text-emerald-700 transition-colors">
+                          Dados de Qualidade
+                        </h4>
+                        <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 border border-emerald-200">
+                          Qualidade
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-500 font-medium mt-1 leading-snug">
+                        Ocorrências de qualidade, <strong className="text-slate-700">OP, jumbos, análise técnica, causa raiz e resposta ao cliente</strong>
+                      </p>
+                    </div>
+                    <ChevronRight size={18} className="text-slate-300 group-hover:text-emerald-600 group-hover:translate-x-0.5 transition-all self-center shrink-0" />
+                  </button>
+                )}
               </div>
 
               <div className="p-4 bg-slate-100 border-t border-slate-200 text-center">
                 <p className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
-                  Os formulários se adaptam automaticamente com as máquinas e operadores de cada setor
+                  Os formulários se adaptam automaticamente com as máquinas, operadores e campos de cada setor
                 </p>
               </div>
             </motion.div>
           </div>
         )}
       </AnimatePresence>
+
+      <QualityLaunchModal
+        isOpen={isQualityModalOpen}
+        onClose={() => {
+          setIsQualityModalOpen(false);
+          setEditingQualityEntry(null);
+        }}
+        onSave={(entry) => {
+          if (isReadOnlyAccount) {
+            handleBlockedReadOnlyAction(
+              'Lançamento Bloqueado',
+              'O Modo de Leitura é exclusivo para consulta. Não é permitido salvar dados de qualidade.'
+            );
+            setIsQualityModalOpen(false);
+            setEditingQualityEntry(null);
+            return;
+          }
+          handleSaveQualityOccurrence(entry);
+        }}
+        editingEntry={editingQualityEntry}
+        existingEntries={qualityOccurrences}
+        loggedUserName={loggedUser?.name || 'Sistema'}
+      />
 
       <LaunchModal isOpen={isModalOpen} onClose={() => { setIsModalOpen(false); setEditingEntry(null); }} onSave={async (e) => {
         if (isReadOnlyAccount || !canEditProduction) {
