@@ -2588,13 +2588,18 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     };
     window.addEventListener('pwa-update-available', handleUpdateAvailable);
 
+    const isTvRouteNow = isExternalTvView || isExternalTvRoute();
+
     // Verificação proativa e contínua de novas versões publicadas no Cloudflare
     const checkCloudflareUpdate = async () => {
       try {
         // Se o operador estiver na tela externa de lançamento em chão de fábrica ou com sessão/rascunho ativo, não interrompe nem exibe modal de reload
-        const hasOpSession = Boolean(localStorage.getItem('manupackaging_operator_portal_user'));
-        const hasDraft = Boolean(localStorage.getItem('manupackaging_extrusion_launch_draft'));
-        if (isExternalOperatorView || hasOpSession || hasDraft || isExternalOperatorRoute()) return;
+        // Na Smart TV (/tv), nunca bloqueia a verificação de novas versões por chaves antigas de localStorage
+        if (!isTvRouteNow) {
+          const hasOpSession = Boolean(localStorage.getItem('manupackaging_operator_portal_user'));
+          const hasDraft = Boolean(localStorage.getItem('manupackaging_extrusion_launch_draft'));
+          if (isExternalOperatorView || hasOpSession || hasDraft || isExternalOperatorRoute()) return;
+        }
 
         // 1. Checa se o Service Worker nativo já possui nova versão esperando ou disponível
         if ('serviceWorker' in navigator) {
@@ -2625,7 +2630,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
           }
 
           // Disparar notificação nativa para alertar o usuário se o sistema estiver em segundo plano
-          if ('Notification' in window && Notification.permission === 'granted') {
+          if (!isTvRouteNow && 'Notification' in window && Notification.permission === 'granted') {
             try {
               new Notification('🚀 Nova Atualização do Sistema!', {
                 body: remote.updateNotes || 'Uma nova versão foi carregada no Cloudflare. O sistema está sendo atualizado.',
@@ -2642,15 +2647,16 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
 
     (window as any).checkSystemUpdate = checkCloudflareUpdate;
 
-    // Checagem inicial tranquila após 15 segundos do carregamento
-    const initialCheckTimer = setTimeout(checkCloudflareUpdate, 15000);
-    // Intervalo de verificação a cada 15 minutos (evita requisições frenéticas e loops de reload)
-    const updateInterval = setInterval(checkCloudflareUpdate, 15 * 60 * 1000);
+    // Checagem inicial rápida na Smart TV (5s) e tranquila no app normal (15s)
+    const initialCheckTimer = setTimeout(checkCloudflareUpdate, isTvRouteNow ? 5000 : 15000);
+    // Na Smart TV verifica novas versões a cada 2 minutos; no app normal a cada 15 minutos
+    const updateInterval = setInterval(checkCloudflareUpdate, isTvRouteNow ? 2 * 60 * 1000 : 15 * 60 * 1000);
 
-    // Checagem ao retornar à janela com controle de frequência (máximo uma vez a cada 10 minutos)
+    // Checagem ao retornar à janela com controle de frequência
     let lastFocusCheck = Date.now();
     const handleFocusOrVisible = () => {
-      if (document.visibilityState === 'visible' && Date.now() - lastFocusCheck > 10 * 60 * 1000) {
+      const minFocusGap = isTvRouteNow ? 60 * 1000 : 10 * 60 * 1000;
+      if (document.visibilityState === 'visible' && Date.now() - lastFocusCheck > minFocusGap) {
         lastFocusCheck = Date.now();
         checkCloudflareUpdate();
       }
@@ -3208,10 +3214,11 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
 
         // Durante modo offline ou cache vazio, mescla também a base do servidor local (/api/sync/production)
         let serverEntries: any[] = [];
-        if (isSupabaseOfflineActive() || !hasValidCache || supEntries.length === 0) {
+        if (isSupabaseOfflineActive() || (!hasValidCache && supEntries.length === 0)) {
           try {
             const srvRes = await fetch('/api/sync/production', { cache: 'no-store' });
-            if (srvRes.ok) {
+            const srvCt = srvRes.headers.get('content-type') || '';
+            if (srvRes.ok && srvCt.includes('application/json')) {
               const srvJson = await srvRes.json();
               if (Array.isArray(srvJson?.deletedIds) && srvJson.deletedIds.length > 0) {
                 recordLocalDeletedProductionIds(srvJson.deletedIds);
@@ -3306,7 +3313,11 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
         console.warn('Erro ao carregar produção do Supabase, usando servidor/cache:', err);
         setProductionSyncStatus(prev => ({ ...prev, isSyncing: false }));
         fetch('/api/sync/production')
-          .then(res => res.json())
+          .then(res => {
+            const ct = res.headers.get('content-type') || '';
+            if (!res.ok || !ct.includes('application/json')) return null;
+            return res.json();
+          })
           .then(data => {
             if (!isDisposed && data && Array.isArray(data.entries) && data.entries.length > 0) {
               setProductionData(prev => {

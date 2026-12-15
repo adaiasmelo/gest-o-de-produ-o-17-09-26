@@ -1,23 +1,7 @@
-/version.json /version.json 200
-/sw.js /sw.js 200
-/registerSW.js /registerSW.js 200
-/manifest.webmanifest /manifest.webmanifest 200
-/pwa-192x192.png /pwa-192x192.png 200
-/pwa-512x512.png /pwa-512x512.png 200
-/pwa-maskable-512x512.png /pwa-maskable-512x512.png 200
-/apple-touch-icon.png /apple-touch-icon.png 200
-/calculadora.html /calculadora.html 200
-/calculadora/index.html /calculadora/index.html 200
-/calculadora/* /calculadora/:splat 200
-/tv /index.html 200
-/tv/ /index.html 200
-/tv/* /index.html 200
-/tv.html /index.html 200
-/projecao /index.html 200
-/projecao/ /index.html 200
-/projecao/* /index.html 200
-/projecao.html /index.html 200
-/projecao-tv /index.html 200
-/projeção-tv /index.html 200
-/projeção /index.html 200
-/* /index.html 200
+# Cloudflare Pages routing rules
+# Note: /tv and /projecao are served directly with HTTP 200 from dist/tv.html and dist/projecao.html (Pretty URLs).
+# Never map routes to /index.html here because Cloudflare Pages converts /index.html targets into 308 redirects to /.
+# Without a 404.html file, Cloudflare Pages automatically serves /index.html with HTTP 200 (SPA mode) for client routes like /lancamento and /operador.
+/projecao-tv /tv 301
+/projeção /tv 301
+/projeção-tv /tv 301

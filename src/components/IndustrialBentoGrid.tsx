@@ -1171,10 +1171,21 @@ export const IndustrialBentoGrid: React.FC<IndustrialBentoGridProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    let link = 'https://gest-o-de-produ-o-2026.pages.dev/tv';
+                    const OFFICIAL_TV_URL = 'https://gest-o-de-produ-o-2026.pages.dev/tv';
+                    let link = OFFICIAL_TV_URL;
                     try {
                       if (typeof window !== 'undefined' && window.location.origin && window.location.origin !== 'null') {
-                        link = `${window.location.origin}/tv`;
+                        const host = (window.location.hostname || '').toLowerCase();
+                        const isPreviewOrLocal =
+                          !host ||
+                          host === 'localhost' ||
+                          host === '127.0.0.1' ||
+                          host.startsWith('ais-dev-') ||
+                          host.startsWith('ais-pre-') ||
+                          host.endsWith('.run.app');
+                        if (!isPreviewOrLocal) {
+                          link = `${window.location.origin}/tv`;
+                        }
                       }
                     } catch {}
                     copyToClipboard(link, 'tv2', 'Smart TV');
@@ -1205,13 +1216,23 @@ export const IndustrialBentoGrid: React.FC<IndustrialBentoGridProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    let link = 'https://gest-o-de-produ-o-2026.pages.dev/lancamento';
-                    if (
-                      typeof window !== 'undefined' &&
-                      window.location.origin
-                    ) {
-                      link = `${window.location.origin}/lancamento`;
-                    }
+                    const OFFICIAL_OP_URL = 'https://gest-o-de-produ-o-2026.pages.dev/lancamento';
+                    let link = OFFICIAL_OP_URL;
+                    try {
+                      if (typeof window !== 'undefined' && window.location.origin && window.location.origin !== 'null') {
+                        const host = (window.location.hostname || '').toLowerCase();
+                        const isPreviewOrLocal =
+                          !host ||
+                          host === 'localhost' ||
+                          host === '127.0.0.1' ||
+                          host.startsWith('ais-dev-') ||
+                          host.startsWith('ais-pre-') ||
+                          host.endsWith('.run.app');
+                        if (!isPreviewOrLocal) {
+                          link = `${window.location.origin}/lancamento`;
+                        }
+                      }
+                    } catch {}
                     copyToClipboard(link, 'op_mobile', 'Lançamento Celular');
                   }}
                   className="w-full py-1.5 px-2 bg-white/10 hover:bg-white/20 text-emerald-200 hover:text-white rounded-lg sm:rounded-xl text-[8px] sm:text-[9px] font-black uppercase tracking-tight sm:tracking-wider flex items-center justify-center gap-1 transition-all border border-white/10 active:scale-95 cursor-pointer"

@@ -1618,10 +1618,21 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
 
               <button
                 onClick={() => {
-                  let link = "https://gest-o-de-produ-o-2026.pages.dev/tv";
+                  const OFFICIAL_TV_URL = 'https://gest-o-de-produ-o-2026.pages.dev/tv';
+                  let link = OFFICIAL_TV_URL;
                   try {
                     if (typeof window !== 'undefined' && window.location.origin && window.location.origin !== 'null') {
-                      link = `${window.location.origin}/tv`;
+                      const host = (window.location.hostname || '').toLowerCase();
+                      const isPreviewOrLocal =
+                        !host ||
+                        host === 'localhost' ||
+                        host === '127.0.0.1' ||
+                        host.startsWith('ais-dev-') ||
+                        host.startsWith('ais-pre-') ||
+                        host.endsWith('.run.app');
+                      if (!isPreviewOrLocal) {
+                        link = `${window.location.origin}/tv`;
+                      }
                     }
                   } catch {}
                   if (navigator.clipboard && window.isSecureContext) {

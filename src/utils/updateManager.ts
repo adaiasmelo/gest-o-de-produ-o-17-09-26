@@ -174,10 +174,12 @@ export async function executeAppUpdate(): Promise<void> {
         console.warn('Erro ao limpar caches do navegador:', cacheErr);
       }
     }
+
+    await new Promise(resolve => setTimeout(resolve, 150));
   } catch (err) {
     console.warn('Erro durante preparação do reload de atualização:', err);
   } finally {
-    // 4. Recarregar a página com parâmetro de limpeza de cache
+    // 4. Recarregar a página com parâmetro de limpeza de cache preservando a rota atual (ex: /tv)
     const currentUrl = new URL(window.location.href);
     currentUrl.searchParams.set('_update', Date.now().toString());
     window.location.replace(currentUrl.toString());

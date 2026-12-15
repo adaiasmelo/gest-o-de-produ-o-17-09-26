@@ -108,16 +108,32 @@ export default defineConfig({
         cleanupOutdatedCaches: true,
         clientsClaim: true,
         skipWaiting: true,
-        globIgnores: ['**/manifest.webmanifest', '**/pwa-*.png', '**/apple-touch-icon.png'],
+        globIgnores: ['**/manifest.webmanifest', '**/pwa-*.png', '**/apple-touch-icon.png', '**/tv.html', '**/projecao.html'],
         navigateFallbackDenylist: [
           /^\/api\//,
           /^\/version\.json/,
           /^\/manifest\.webmanifest/,
           /^\/pwa-.*\.png/,
-          /^\/apple-touch-icon\.png/
+          /^\/apple-touch-icon\.png/,
+          /^\/tv(\/|$|\.html)/i,
+          /^\/projecao(\/|$|\.html)/i
         ],
         maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
         runtimeCaching: [
+          {
+            urlPattern: ({ url }) =>
+              /^\/tv(\/|$|\.html)/i.test(url.pathname) ||
+              /^\/projecao(\/|$|\.html)/i.test(url.pathname),
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'tv-projection-html-cache',
+              networkTimeoutSeconds: 5,
+              expiration: {
+                maxEntries: 6,
+                maxAgeSeconds: 60 * 60 * 24,
+              },
+            },
+          },
           {
             urlPattern: ({ url }) =>
               url.pathname.includes('version.json') ||

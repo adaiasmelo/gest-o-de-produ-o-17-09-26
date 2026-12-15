@@ -105,6 +105,34 @@ const originalGetComputedStyle = window.getComputedStyle;
   });
 };
 
+const isSmartTvRoute = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  try {
+    if ((window as any).__IS_TV_PROJECTION_DIRECT__ === true) return true;
+    const pathname = (window.location.pathname || '').toLowerCase();
+    const search = (window.location.search || '').toLowerCase();
+    const hash = (window.location.hash || '').toLowerCase();
+    return (
+      pathname === '/tv' ||
+      pathname === '/tv/' ||
+      pathname.startsWith('/tv/') ||
+      pathname.includes('tv.html') ||
+      pathname === '/projecao' ||
+      pathname === '/projecao/' ||
+      pathname.startsWith('/projecao/') ||
+      pathname.includes('projecao.html') ||
+      hash === '#tv' ||
+      hash.startsWith('#/tv') ||
+      hash === '#projecao' ||
+      hash.startsWith('#/projecao') ||
+      search.includes('tv=true') ||
+      search.includes('page=tv')
+    );
+  } catch {
+    return false;
+  }
+};
+
 const updateSW = registerSW({
   immediate: true,
   onNeedRefresh() {
@@ -121,6 +149,11 @@ const updateSW = registerSW({
     console.log('PWA: Service Worker registrado com sucesso:', r);
     if (r) {
       (window as any).__swRegistration = r;
+
+      // Na Smart TV, dispara uma verificação imediata do SW ao abrir para garantir versão mais recente
+      if (isSmartTvRoute()) {
+        r.update().catch(() => {});
+      }
 
       // 1. Se já há um Service Worker em waiting pronto para assumir
       if (r.waiting) {
@@ -155,28 +188,34 @@ const updateSW = registerSW({
 
       // 3. Checa periodicamente por nova versão do Service Worker a cada 60 segundos
       setInterval(() => {
-        try {
-          const hasOpSession = Boolean(localStorage.getItem('manupackaging_operator_portal_user'));
-          const hasDraft = Boolean(localStorage.getItem('manupackaging_extrusion_launch_draft'));
-          // Se o operador estiver autenticado ou preenchendo apontamentos, não força atualização periódica do SW
-          if (hasOpSession || hasDraft) return;
-        } catch (_) {}
+        if (!isSmartTvRoute()) {
+          try {
+            const hasOpSession = Boolean(localStorage.getItem('manupackaging_operator_portal_user'));
+            const hasDraft = Boolean(localStorage.getItem('manupackaging_extrusion_launch_draft'));
+            // Se o operador estiver autenticado ou preenchendo apontamentos, não força atualização periódica do SW
+            if (hasOpSession || hasDraft) return;
+          } catch (_) {}
+        }
         r.update().catch(err => console.warn('PWA: Verificação periódica de SW:', err));
       }, 60000);
 
       // 4. Checa ao focar na janela ou voltar de segundo plano apenas se não for operador em apontamento
       window.addEventListener('focus', () => {
-        try {
-          if (localStorage.getItem('manupackaging_operator_portal_user')) return;
-        } catch (_) {}
+        if (!isSmartTvRoute()) {
+          try {
+            if (localStorage.getItem('manupackaging_operator_portal_user')) return;
+          } catch (_) {}
+        }
         r.update().catch(() => {});
       });
 
       document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'visible') {
-          try {
-            if (localStorage.getItem('manupackaging_operator_portal_user')) return;
-          } catch (_) {}
+          if (!isSmartTvRoute()) {
+            try {
+              if (localStorage.getItem('manupackaging_operator_portal_user')) return;
+            } catch (_) {}
+          }
           r.update().catch(() => {});
         }
       });
@@ -192,6 +231,21 @@ if ('serviceWorker' in navigator) {
   let refreshing = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!refreshing) {
+      // Na Smart TV (/tv), recarrega automaticamente quando uma nova versão do SW assume o controle
+      if (isSmartTvRoute()) {
+        try {
+          const lastTvReload = Number(sessionStorage.getItem('tv_sw_reload_ts') || '0');
+          if (Date.now() - lastTvReload < 30000) {
+            return;
+          }
+          sessionStorage.setItem('tv_sw_reload_ts', String(Date.now()));
+        } catch (_) {}
+        refreshing = true;
+        console.log('PWA (Smart TV): Nova versão assumiu o controle. Recarregando painel...');
+        window.location.reload();
+        return;
+      }
+
       // Evita categoricamente recarregar a tela enquanto o operador está na tela de lançamento externa ou preenchendo apontamentos
       try {
         const href = (window.location.href || '').toLowerCase();
