@@ -2454,23 +2454,24 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
 
                 {/* SLIDE 2: DISPONIBILIDADE POR MÁQUINA (%) — VISÃO GERAL DA PLANTA (TELA CHEIA TV) */}
                 {currentSlide === 2 && (
-                  <div className="w-full flex-1 flex flex-col justify-between gap-2.5 h-full min-h-0 overflow-hidden">
+                  <div className="w-full flex-1 flex flex-col justify-between gap-2 h-full min-h-0 overflow-y-auto lg:overflow-hidden">
                     {/* Cabeçalho */}
-                    <div className="flex items-center justify-between border-b-2 border-[#005A7D]/20 pb-1.5 shrink-0 relative">
-                      <div className="flex items-center gap-2.5">
-                        <span className="w-2 h-7 bg-gradient-to-b from-[#005A7D] to-[#A8D419] rounded-xs shrink-0" />
-                        <h2 className="text-lg md:text-2xl lg:text-3xl font-black text-[#003E58] uppercase tracking-tight leading-none flex items-center gap-2.5">
-                          <Gauge className="w-6 h-6 md:w-7 md:h-7 text-[#005A7D]" /> Disponibilidade por Máquina (%) — Visão Geral da Planta
+                    <div className="flex items-center justify-between border-b-2 border-[#005A7D]/20 pb-1 shrink-0 relative">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="w-1.5 h-6 bg-gradient-to-b from-[#005A7D] to-[#A8D419] rounded-xs shrink-0" />
+                        <h2 className="text-base sm:text-xl md:text-2xl lg:text-2xl xl:text-3xl font-black text-[#003E58] uppercase tracking-tight leading-none flex items-center gap-2 truncate">
+                          <Gauge className="w-5 h-5 md:w-6 md:h-6 text-[#005A7D] shrink-0" />
+                          <span className="truncate">Disponibilidade por Máquina (%) — Visão Geral da Planta</span>
                         </h2>
                       </div>
-                      <span className="text-xs md:text-sm font-mono font-black text-[#005A7D] uppercase tracking-widest">
+                      <span className="text-xs md:text-sm font-mono tabular-nums font-black text-[#005A7D] uppercase tracking-widest whitespace-nowrap shrink-0 ml-2">
                         Mês {dashboardMonth.split('-').reverse().join('/')} · Meta ≥ 90%
                       </span>
                       <div className="absolute bottom-[-2px] left-0 w-48 h-[3px] bg-[#A8D419]" />
                     </div>
 
                     {/* FAIXA 1: RESUMO CONSOLIDADO DA PLANTA (4 INDICADORES) */}
-                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 shrink-0">
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 shrink-0">
                       {/* 1. Disponibilidade Geral da Planta */}
                       {(() => {
                         const s = plantAvailability.plantSummary;
@@ -2483,26 +2484,26 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                           ? 'bg-amber-400 text-[#003E58]'
                           : 'bg-rose-500 text-white';
                         return (
-                          <div className="bg-gradient-to-r from-[#003E58] to-[#005A7D] text-white rounded-xl border-b-4 border-[#A8D419] px-4 py-2.5 shadow-xs flex flex-col justify-between gap-1.5">
+                          <div className="bg-gradient-to-r from-[#003E58] to-[#005A7D] text-white rounded-xl border-b-[3px] border-[#A8D419] px-3.5 py-2 shadow-xs flex flex-col justify-between gap-1">
                             <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs xl:text-sm font-black uppercase tracking-wider text-[#C5F028]">
+                              <span className="text-[11px] xl:text-xs font-black uppercase tracking-wider text-[#C5F028] truncate">
                                 Disponibilidade Geral
                               </span>
-                              <span className={`text-xs font-black uppercase px-2 py-0.5 rounded ${statusBadge}`}>
+                              <span className={`text-[10px] xl:text-xs font-black uppercase px-2 py-0.5 rounded shrink-0 ${statusBadge}`}>
                                 {statusLabel}
                               </span>
                             </div>
-                            <div className="flex items-baseline justify-between gap-2">
-                              <span className="text-3xl xl:text-4xl font-mono tabular-nums font-black text-white leading-none">
+                            <div className="flex items-baseline justify-between gap-2 tabular-nums">
+                              <span className="text-2xl xl:text-3xl 2xl:text-4xl font-mono font-black text-white leading-none">
                                 {s.hasData ? `${s.availabilityPct.toFixed(1).replace('.', ',')}%` : '—'}
                               </span>
-                              <span className="text-xs xl:text-sm font-mono font-bold text-[#CBE7F2]">
+                              <span className="text-[11px] xl:text-xs font-mono font-bold text-[#CBE7F2] whitespace-nowrap">
                                 {formatAvailabilityHoursDecimal(s.totalOperatingMin)} / {formatAvailabilityHoursDecimal(s.totalPlannedMin)}
                               </span>
                             </div>
-                            <div className="flex items-center justify-between text-xs font-extrabold text-[#D6EFF8] pt-1 border-t border-white/15">
+                            <div className="flex items-center justify-between text-[11px] xl:text-xs font-extrabold text-[#D6EFF8] pt-1 border-t border-white/15 tabular-nums">
                               <span>Disp. s/ Manut.:</span>
-                              <strong className="font-mono text-sm text-[#C5F028]">
+                              <strong className="font-mono text-xs xl:text-sm text-[#C5F028]">
                                 {s.hasData ? `${s.maintAvailabilityPct.toFixed(1).replace('.', ',')}%` : '—'}
                               </strong>
                             </div>
@@ -2514,26 +2515,26 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                       {(() => {
                         const s = plantAvailability.plantSummary;
                         return (
-                          <div className="bg-gradient-to-r from-[#004A68] to-[#00668A] text-white rounded-xl border-b-4 border-amber-400 px-4 py-2.5 shadow-xs flex flex-col justify-between gap-1.5">
+                          <div className="bg-gradient-to-r from-[#004A68] to-[#00668A] text-white rounded-xl border-b-[3px] border-amber-400 px-3.5 py-2 shadow-xs flex flex-col justify-between gap-1">
                             <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs xl:text-sm font-black uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
-                                <Wrench className="w-3.5 h-3.5" /> Parada Manutenção
+                              <span className="text-[11px] xl:text-xs font-black uppercase tracking-wider text-amber-300 flex items-center gap-1.5 truncate">
+                                <Wrench className="w-3.5 h-3.5 shrink-0" /> Parada Manutenção
                               </span>
-                              <span className="text-xs font-mono font-black bg-amber-400/20 text-amber-200 px-2 py-0.5 rounded">
+                              <span className="text-[10px] xl:text-xs font-mono tabular-nums font-black bg-amber-400/20 text-amber-200 px-2 py-0.5 rounded shrink-0">
                                 {s.maintSharePct.toFixed(1).replace('.', ',')}%
                               </span>
                             </div>
-                            <div className="flex items-baseline justify-between gap-2">
-                              <span className="text-3xl xl:text-4xl font-mono tabular-nums font-black text-white leading-none">
+                            <div className="flex items-baseline justify-between gap-2 tabular-nums">
+                              <span className="text-2xl xl:text-3xl 2xl:text-4xl font-mono font-black text-white leading-none">
                                 {formatAvailabilityMinutesShort(s.totalManutMin)}
                               </span>
-                              <span className="text-xs xl:text-sm font-mono font-bold text-[#CBE7F2]">
+                              <span className="text-[11px] xl:text-xs font-mono font-bold text-[#CBE7F2] whitespace-nowrap">
                                 {s.totalMaintEvents} eventos
                               </span>
                             </div>
-                            <div className="flex items-center justify-between text-xs font-extrabold text-[#D6EFF8] pt-1 border-t border-white/15">
+                            <div className="flex items-center justify-between text-[11px] xl:text-xs font-extrabold text-[#D6EFF8] pt-1 border-t border-white/15 tabular-nums">
                               <span>Total Geral Parado:</span>
-                              <strong className="font-mono text-sm text-white">
+                              <strong className="font-mono text-xs xl:text-sm text-white">
                                 {formatAvailabilityMinutesShort(s.totalStoppedMin)}
                               </strong>
                             </div>
@@ -2545,12 +2546,12 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                       {(() => {
                         const s = plantAvailability.plantSummary;
                         return (
-                          <div className="bg-gradient-to-r from-[#004F6B] to-[#007399] text-white rounded-xl border-b-4 border-[#A8D419] px-4 py-2.5 shadow-xs flex flex-col justify-between gap-1.5">
+                          <div className="bg-gradient-to-r from-[#004F6B] to-[#007399] text-white rounded-xl border-b-[3px] border-[#A8D419] px-3.5 py-2 shadow-xs flex flex-col justify-between gap-1">
                             <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs xl:text-sm font-black uppercase tracking-wider text-[#C5F028]">
+                              <span className="text-[11px] xl:text-xs font-black uppercase tracking-wider text-[#C5F028] truncate">
                                 Confiabilidade
                               </span>
-                              <span className="text-[11px] font-mono font-bold text-[#CBE7F2] uppercase">
+                              <span className="text-[10px] font-mono font-bold text-[#CBE7F2] uppercase whitespace-nowrap shrink-0">
                                 MTTR · MTBF
                               </span>
                             </div>
@@ -2561,7 +2562,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                                 </span>
                                 <span className="text-[10px] font-black text-[#CBE7F2] uppercase">MTTR</span>
                               </div>
-                              <span className="text-white/30 font-light">|</span>
+                              <span className="text-white/25 font-light">|</span>
                               <div className="flex items-baseline gap-1">
                                 <span className="text-2xl xl:text-3xl font-mono font-black text-[#C5F028] leading-none">
                                   {s.mtbfHours.toFixed(1).replace('.', ',')}h
@@ -2569,7 +2570,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                                 <span className="text-[10px] font-black text-[#CBE7F2] uppercase">MTBF</span>
                               </div>
                             </div>
-                            <div className="flex items-center justify-between text-xs font-extrabold text-[#D6EFF8] pt-1 border-t border-white/15">
+                            <div className="flex items-center justify-between text-[11px] xl:text-xs font-extrabold text-[#D6EFF8] pt-1 border-t border-white/15 tabular-nums">
                               <span>Proc.: <strong className="font-mono text-white">{formatAvailabilityMinutesShort(s.totalProcMin)}</strong></span>
                               <span>Outros: <strong className="font-mono text-white">{formatAvailabilityMinutesShort(s.totalOutrosMin)}</strong></span>
                             </div>
@@ -2581,26 +2582,26 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                       {(() => {
                         const s = plantAvailability.plantSummary;
                         return (
-                          <div className="bg-gradient-to-r from-[#003E58] via-[#005A7D] to-[#006C94] text-white rounded-xl border-b-4 border-[#C5F028] px-4 py-2.5 shadow-xs flex flex-col justify-between gap-1.5">
+                          <div className="bg-gradient-to-r from-[#003E58] via-[#005A7D] to-[#006C94] text-white rounded-xl border-b-[3px] border-[#C5F028] px-3.5 py-2 shadow-xs flex flex-col justify-between gap-1">
                             <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs xl:text-sm font-black uppercase tracking-wider text-[#C5F028]">
+                              <span className="text-[11px] xl:text-xs font-black uppercase tracking-wider text-[#C5F028] truncate">
                                 OEE Consolidado
                               </span>
-                              <span className="text-xs font-mono font-black text-[#CBE7F2]">
+                              <span className="text-[10px] xl:text-xs font-mono font-black text-[#CBE7F2] whitespace-nowrap shrink-0">
                                 {s.activeMachinesCount}/6 máq. ativas
                               </span>
                             </div>
-                            <div className="flex items-baseline justify-between gap-2">
-                              <span className="text-3xl xl:text-4xl font-mono tabular-nums font-black text-white leading-none">
+                            <div className="flex items-baseline justify-between gap-2 tabular-nums">
+                              <span className="text-2xl xl:text-3xl 2xl:text-4xl font-mono font-black text-white leading-none">
                                 {s.hasData ? `${s.weightedOee.toFixed(1).replace('.', ',')}%` : '—'}
                               </span>
-                              <span className="text-xs font-mono font-bold text-[#C5F028]">
-                                Perf {s.weightedPerf.toFixed(1)}%
+                              <span className="text-[11px] xl:text-xs font-mono font-bold text-[#C5F028] whitespace-nowrap">
+                                Perf: {s.weightedPerf.toFixed(1).replace('.', ',')}%
                               </span>
                             </div>
-                            <div className="flex items-center justify-between text-xs font-extrabold text-[#D6EFF8] pt-1 border-t border-white/15">
-                              <span>Disp: <strong className="font-mono text-white">{s.availabilityPct.toFixed(1)}%</strong></span>
-                              <span>Qual: <strong className="font-mono text-white">{s.weightedQual.toFixed(1)}%</strong></span>
+                            <div className="flex items-center justify-between text-[11px] xl:text-xs font-extrabold text-[#D6EFF8] pt-1 border-t border-white/15 tabular-nums">
+                              <span>Disp: <strong className="font-mono text-white">{s.availabilityPct.toFixed(1).replace('.', ',')}%</strong></span>
+                              <span>Qual: <strong className="font-mono text-white">{s.weightedQual.toFixed(1).replace('.', ',')}%</strong></span>
                             </div>
                           </div>
                         );
@@ -2661,72 +2662,91 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                         return (
                           <div
                             key={m.machine}
-                            className="bg-white border border-[#005A7D]/25 rounded-2xl shadow-xs flex flex-col justify-between overflow-hidden h-full min-h-0"
+                            className="bg-white border border-[#005A7D]/25 rounded-2xl shadow-xs flex flex-col justify-between overflow-hidden h-full min-h-[176px] lg:min-h-0"
                           >
                             {/* Cabeçalho da Máquina */}
-                            <div className={`${headerBg} border-b-2 border-[#A8D419] px-4 py-2 flex items-center justify-between shrink-0`}>
+                            <div className={`${headerBg} border-b-2 border-[#A8D419] px-3.5 py-1.5 flex items-center justify-between gap-2 shrink-0`}>
                               <div className="flex items-center gap-2 min-w-0">
                                 {m.sector === 'Reciclagem' ? (
-                                  <RefreshCw className="w-4 h-4 text-[#C5F028] shrink-0" />
+                                  <RefreshCw className="w-3.5 h-3.5 text-[#C5F028] shrink-0" />
                                 ) : (
-                                  <Factory className="w-4 h-4 text-[#C5F028] shrink-0" />
+                                  <Factory className="w-3.5 h-3.5 text-[#C5F028] shrink-0" />
                                 )}
-                                <span className="text-base lg:text-lg font-black text-white uppercase tracking-wider truncate">
+                                <span className="text-sm lg:text-base font-black text-white uppercase tracking-wider truncate">
                                   {m.machine}
                                 </span>
-                                <span className="text-xs font-bold text-[#CBE7F2] uppercase whitespace-nowrap">
+                                <span className="text-[11px] font-bold text-[#CBE7F2] uppercase whitespace-nowrap">
                                   · {m.sector === 'Corte de Fita' ? 'Fita' : m.sector}
                                 </span>
                               </div>
-                              <span className={`text-xs font-black uppercase px-2.5 py-0.5 rounded shrink-0 ${statusClass}`}>
+                              <span className={`text-[11px] font-black uppercase px-2 py-0.5 rounded shrink-0 ${statusClass}`}>
                                 {statusLabel}
                               </span>
                             </div>
 
-                            {/* Corpo Principal com Números de TV à Distância */}
-                            <div className="px-4 py-2 flex-1 flex flex-col justify-center gap-2.5 min-h-0">
-                              <div className="flex items-baseline justify-between gap-2">
-                                <span className={`text-4xl lg:text-5xl xl:text-[54px] 2xl:text-[62px] font-black font-mono tabular-nums leading-none tracking-tight ${valueColor}`}>
-                                  {m.hasData ? `${m.availabilityPct.toFixed(1).replace('.', ',')}%` : '—'}
-                                </span>
-                                <div className="text-right shrink-0">
-                                  <div className="text-[11px] font-black uppercase tracking-wider text-[#2B596E]">OEE</div>
-                                  <div className="text-xl lg:text-2xl xl:text-3xl font-mono tabular-nums font-black text-[#005A7D] leading-none">
+                            {/* Corpo Principal Organizado e Sem Cortes */}
+                            <div className="px-3.5 py-2 2xl:py-3 flex-1 flex flex-col justify-between gap-1.5 2xl:gap-2.5 min-h-0">
+                              {/* Linha Principal: Disponibilidade à esquerda + OEE alinhado à direita */}
+                              <div className="flex items-center justify-between gap-3 shrink-0">
+                                <div className="min-w-0">
+                                  <div className="text-[10px] xl:text-[11px] font-extrabold uppercase tracking-wider text-[#2B596E] leading-none mb-0.5">
+                                    Disponibilidade
+                                  </div>
+                                  <div className={`text-[30px] lg:text-[34px] xl:text-[42px] 2xl:text-[50px] font-black font-mono tabular-nums leading-none tracking-tight ${valueColor}`}>
+                                    {m.hasData ? `${m.availabilityPct.toFixed(1).replace('.', ',')}%` : '—'}
+                                  </div>
+                                </div>
+                                <div className="text-right shrink-0 border-l border-[#005A7D]/15 pl-3">
+                                  <div className="text-[10px] xl:text-[11px] font-black uppercase tracking-wider text-[#2B596E] leading-none mb-0.5">
+                                    OEE
+                                  </div>
+                                  <div className="text-xl lg:text-2xl xl:text-[26px] 2xl:text-3xl font-mono tabular-nums font-black text-[#005A7D] leading-none">
                                     {m.hasData ? `${m.oeePct.toFixed(1).replace('.', ',')}%` : '—'}
                                   </div>
                                 </div>
                               </div>
 
-                              {/* Barra de Progresso com Marca de Meta 90% */}
-                              <div className="relative w-full bg-[#DCEBF2] h-3.5 rounded-full overflow-hidden">
-                                <div
-                                  className={`h-full rounded-full transition-all duration-1000 ${barColor}`}
-                                  style={{ width: `${m.hasData ? Math.min(100, m.availabilityPct) : 0}%` }}
-                                />
-                                <div
-                                  className="absolute top-0 bottom-0 w-0.5 bg-[#003E58]/60"
-                                  style={{ left: '90%' }}
-                                  title="Meta 90%"
-                                />
+                              {/* Barra de Progresso com Marca de Meta 90% (shrink-0 evita colapso vertical) */}
+                              <div className="flex items-center gap-2 shrink-0">
+                                <div className="relative flex-1 bg-[#DCEBF2] h-2.5 2xl:h-3 rounded-full overflow-hidden">
+                                  <div
+                                    className={`h-full rounded-full transition-all duration-1000 ${barColor}`}
+                                    style={{ width: `${m.hasData ? Math.min(100, m.availabilityPct) : 0}%` }}
+                                  />
+                                  <div
+                                    className="absolute top-0 bottom-0 w-0.5 bg-[#003E58]/70"
+                                    style={{ left: '90%' }}
+                                    title="Meta 90%"
+                                  />
+                                </div>
+                                <span className="text-[10px] font-mono tabular-nums font-bold text-[#2B596E] whitespace-nowrap shrink-0">
+                                  Meta 90%
+                                </span>
                               </div>
 
-                              {/* 3 Indicadores Completos do Card (Disp. c/ Manut., Parada Manut., Parada Total) */}
-                              <div className="grid grid-cols-3 gap-2 pt-1 border-t border-[#005A7D]/10 tabular-nums">
-                                <div className="min-w-0">
-                                  <div className="text-[11px] xl:text-xs font-bold text-[#2B596E] truncate">Disp. c/ Manut.</div>
-                                  <div className="text-base lg:text-lg xl:text-xl font-mono font-black text-[#003E58] leading-tight">
+                              {/* 3 Indicadores Secundários em Faixa Única com Divisores */}
+                              <div className="grid grid-cols-3 divide-x divide-[#005A7D]/12 bg-[#F6FAFC] rounded-lg py-1 px-1 shrink-0 tabular-nums">
+                                <div className="min-w-0 px-1.5">
+                                  <div className="text-[10px] xl:text-[11px] font-bold text-[#2B596E] truncate leading-tight">
+                                    Disp. c/ Manut.
+                                  </div>
+                                  <div className="text-xs lg:text-sm xl:text-base 2xl:text-lg font-mono font-black text-[#003E58] leading-tight">
                                     {m.hasData ? `${m.maintAvailabilityPct.toFixed(1).replace('.', ',')}%` : '—'}
                                   </div>
                                 </div>
-                                <div className="min-w-0 text-center">
-                                  <div className="text-[11px] xl:text-xs font-bold text-[#2B596E] truncate">Parada Manut.</div>
-                                  <div className="text-base lg:text-lg xl:text-xl font-mono font-black text-orange-700 leading-tight">
+                                <div className="min-w-0 px-1.5 text-center">
+                                  <div className="text-[10px] xl:text-[11px] font-bold text-[#2B596E] truncate leading-tight">
+                                    Parada Manut.
+                                  </div>
+                                  <div className="text-xs lg:text-sm xl:text-base 2xl:text-lg font-mono font-black text-orange-700 leading-tight">
                                     {formatAvailabilityMinutesShort(m.manutMin)}
                                   </div>
                                 </div>
-                                <div className="min-w-0 text-right">
-                                  <div className="text-[11px] xl:text-xs font-bold text-[#2B596E] truncate">Parada Total</div>
-                                  <div className="text-base lg:text-lg xl:text-xl font-mono font-black text-[#003E58] leading-tight">
+                                <div className="min-w-0 px-1.5 text-right">
+                                  <div className="text-[10px] xl:text-[11px] font-bold text-[#2B596E] truncate leading-tight">
+                                    Parada Total
+                                  </div>
+                                  <div className="text-xs lg:text-sm xl:text-base 2xl:text-lg font-mono font-black text-[#003E58] leading-tight">
                                     {formatAvailabilityMinutesShort(m.totalStoppedMin)}
                                   </div>
                                 </div>
@@ -2734,14 +2754,14 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                             </div>
 
                             {/* Rodapé Operacional */}
-                            <div className={`${footerBg} border-t px-4 py-1.5 flex items-center justify-between text-xs xl:text-sm font-extrabold text-[#003E58] shrink-0 tabular-nums`}>
-                              <span>
+                            <div className={`${footerBg} border-t px-3.5 py-1.5 flex items-center justify-between text-[11px] xl:text-xs font-extrabold text-[#003E58] shrink-0 tabular-nums gap-2`}>
+                              <span className="truncate">
                                 Operando:{' '}
                                 <strong className="font-mono font-black">
                                   {m.hasData ? `${m.operatingHours.toFixed(1).replace('.', ',')}h / ${m.plannedHours.toFixed(1).replace('.', ',')}h` : '—'}
                                 </strong>
                               </span>
-                              <span>
+                              <span className="whitespace-nowrap shrink-0">
                                 MTBF:{' '}
                                 <strong className="font-mono font-black text-[#005A7D]">
                                   {m.hasData ? `${m.mtbfHours.toFixed(1).replace('.', ',')}h` : '—'}
