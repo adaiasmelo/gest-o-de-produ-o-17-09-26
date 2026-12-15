@@ -1363,13 +1363,20 @@ export const App: React.FC = () => {
   };
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [isInitializing, setIsInitializing] = useState(true);
+  const [tvCloudSyncReady, setTvCloudSyncReady] = useState(false);
 
   // Garante que o estado de carregamento inicial nunca trave a aplicação
   useEffect(() => {
     const safetyTimer = setTimeout(() => {
       setIsInitializing(false);
     }, 1000);
-    return () => clearTimeout(safetyTimer);
+    const tvSafetyTimer = setTimeout(() => {
+      setTvCloudSyncReady(true);
+    }, 6000);
+    return () => {
+      clearTimeout(safetyTimer);
+      clearTimeout(tvSafetyTimer);
+    };
   }, []);
 
   const [settingsLoaded, setSettingsLoaded] = useState(false);
@@ -2003,17 +2010,30 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     }
   });
 
+  const noticesModifiedRef = useRef<boolean>((() => {
+    try {
+      return localStorage.getItem('manupackaging_notices_modified') === 'true';
+    } catch {
+      return false;
+    }
+  })());
+
   const [companyNotices, setCompanyNotices] = useState<CompanyNotice[]>(() => {
     try {
       const saved = localStorage.getItem('manupackaging_company_notices');
       if (saved) {
         return JSON.parse(saved);
       }
+      if (localStorage.getItem('manupackaging_notices_modified') === 'true' || isExternalTvRoute()) {
+        return [];
+      }
       return DEFAULT_COMPANY_NOTICES;
     } catch {
-      return DEFAULT_COMPANY_NOTICES;
+      return isExternalTvRoute() ? [] : DEFAULT_COMPANY_NOTICES;
     }
   });
+  const companyNoticesRef = useRef<CompanyNotice[]>(companyNotices);
+  companyNoticesRef.current = companyNotices;
 
   const [readOnlyBlockedModal, setReadOnlyBlockedModal] = useState<{
     isOpen: boolean;
@@ -2042,9 +2062,11 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       handleBlockedReadOnlyAction('Gravação Bloqueada', 'A gravação de comunicados não é permitida no Modo de Leitura.');
       return;
     }
+    noticesModifiedRef.current = true;
     saveCompanyNoticeToSupabase(notice).catch((e) => {
       console.warn('Supabase notice save warning, mantendo estado local:', e);
     });
+    mergeSettingsInSupabase('global', { noticesModified: true }).catch(() => {});
     setCompanyNotices((prev) => {
       const idx = prev.findIndex((n) => n.id === notice.id);
       let updated: CompanyNotice[];
@@ -2067,9 +2089,11 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       handleBlockedReadOnlyAction('Exclusão Bloqueada', 'A exclusão de comunicados não é permitida no Modo de Leitura.');
       return;
     }
+    noticesModifiedRef.current = true;
     deleteCompanyNoticeFromSupabase(id).catch((e) => {
       console.warn('Supabase notice delete warning:', e);
     });
+    mergeSettingsInSupabase('global', { noticesModified: true }).catch(() => {});
     setCompanyNotices((prev) => {
       const updated = prev.filter((n) => n.id !== id);
       try {
@@ -2665,6 +2689,20 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     };
   }, []);
 
+  // Na Smart TV (/tv), aplica atualizações automaticamente para manter paridade 100% com o app
+  useEffect(() => {
+    if (!isExternalTvView || !isUpdateAvailable) return;
+    try {
+      const lastAttempt = Number(sessionStorage.getItem('tv_auto_update_attempted') || '0');
+      if (Date.now() - lastAttempt < 120000) return;
+      sessionStorage.setItem('tv_auto_update_attempted', String(Date.now()));
+    } catch {}
+    const timer = setTimeout(() => {
+      executeAppUpdate();
+    }, 2500);
+    return () => clearTimeout(timer);
+  }, [isExternalTvView, isUpdateAvailable]);
+
   // Tela cheia automática EXCLUSIVA para o aplicativo instalado (standalone/PWA).
   // No navegador comum (!isStandalone), o sistema abre normalmente sem forçar tela cheia.
   useEffect(() => {
@@ -2712,6 +2750,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
   }, [isStandalone, isExternalTvView, isExternalCalculatorView, showInstallExperience]);
 
   useEffect(() => {
+    if (isExternalTvRoute()) return;
     let active = true;
     // Garante que a logo cadastrada em Configurações já esteja carregada mesmo na tela de login antes do login
     fetchSettingsKeyCachedFromSupabase<any>('global')
@@ -2872,7 +2911,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
 
           const [prodRes, remoteDeleted, ribbonRes] = await Promise.all([
             fetchAllProductionWithStatusFromSupabase(prodSinceIso ? { sinceUpdatedAt: prodSinceIso } : undefined),
-            showToast || !hasValidProdCache ? fetchDeletedProductionIdsFromSupabase() : Promise.resolve<string[]>([]),
+            fetchDeletedProductionIdsFromSupabase(),
             fetchAllRibbonWithStatusFromSupabase(ribbonSinceIso ? { sinceUpdatedAt: ribbonSinceIso } : undefined)
           ]);
 
@@ -2990,8 +3029,10 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     }
   }, []);
 
-  // Fallback de segurança em baixíssima frequência (Realtime já entrega alterações instantaneamente)
+  // Fallback de segurança em baixíssima frequência (Realtime já entrega alterações instantaneamente; TV usa ciclo próprio completo)
   useEffect(() => {
+    if (isExternalTvView || isExternalTvRoute()) return;
+
     const timer = setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       syncProductionBetweenDevices(false);
@@ -3012,7 +3053,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('online', handleOnline);
     };
-  }, [syncProductionBetweenDevices]);
+  }, [syncProductionBetweenDevices, isExternalTvView]);
 
   const hasActiveSessionOrExternal =
     Boolean(currentUser) ||
@@ -3122,6 +3163,15 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
           } catch {}
         }
       }
+      if (data.noticesModified === true) {
+        noticesModifiedRef.current = true;
+        try { localStorage.setItem('manupackaging_notices_modified', 'true'); } catch {}
+        const current = companyNoticesRef.current || [];
+        if (current.length > 0 && current.every(n => String(n.id || '').startsWith('rh_default_') || String(n.id || '').startsWith('safety_default_'))) {
+          setCompanyNotices([]);
+          try { localStorage.setItem('manupackaging_company_notices', JSON.stringify([])); } catch {}
+        }
+      }
       const remoteVersion = data.appBuildTime || data.systemVersion;
       if (remoteVersion) {
         if (!sessionLoadedBuildTimeRef.current) {
@@ -3135,12 +3185,14 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
 
     const POST_OUTAGE_RECONCILE_KEY = 'sb_reconcile_local_to_supabase_v3';
     const needsPostOutageResync = typeof window !== 'undefined' && localStorage.getItem(POST_OUTAGE_RECONCILE_KEY) !== '1';
+    const isTvExternal = isExternalTvView || isExternalTvRoute();
 
-    const loadProductionAndDeleted = async (): Promise<boolean> => {
+    const loadProductionAndDeleted = async (forceFull = false): Promise<boolean> => {
       lastAutoSyncMsRef.current = Date.now();
       try {
         const cached = loadProductionCache();
-        const hasValidCache = !needsPostOutageResync && cached.entries.length > 0 && cached.lastSyncTime && !isNaN(Date.parse(cached.lastSyncTime));
+        const useFullFetch = forceFull || needsPostOutageResync;
+        const hasValidCache = !useFullFetch && cached.entries.length > 0 && cached.lastSyncTime && !isNaN(Date.parse(cached.lastSyncTime));
         const sinceIso = hasValidCache
           ? new Date(Date.parse(cached.lastSyncTime!) - 120000).toISOString()
           : null;
@@ -3218,7 +3270,8 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
           }));
 
         const syncTimestamp = new Date().toISOString();
-        const baseEntries = cached.entries.length > 0
+        const isAuthoritativeCloudReplace = useFullFetch && !sinceIso && prodRes.ok && !isSupabaseOfflineActive() && getOfflineOutboxCount() === 0 && supEntries.length > 0;
+        const baseEntries = !isAuthoritativeCloudReplace && cached.entries.length > 0
           ? cached.entries.filter((e: any) => e && e.id && !delSet.has(e.id))
           : [];
         const updatedEntries = deduplicateProductionEntries([...sanitizedDelta, ...baseEntries]);
@@ -3234,7 +3287,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
             isLoadedFromCache: !prodRes.ok || isSupabaseOfflineActive(),
             isSyncing: false
           });
-          if (!hasValidCache || sanitizedDelta.length > 0 || needsPostOutageResync) {
+          if (!isTvExternal && (!hasValidCache || sanitizedDelta.length > 0 || needsPostOutageResync)) {
             fetch('/api/sync/production', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -3268,12 +3321,12 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       }
     };
 
-    const loadEmployees = async () => {
+    const loadEmployees = async (forceRefresh = false) => {
       const rows = await fetchTableSmartCachedFromSupabase('employees', {
         orderBy: 'name',
         ascending: true,
         hasUpdatedAt: true,
-        forceRefresh: needsPostOutageResync
+        forceRefresh: forceRefresh || needsPostOutageResync
       });
       if (isDisposed) return;
       const data = rows.map(row => {
@@ -3290,12 +3343,12 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       }
     };
 
-    const loadCollaborators = async () => {
+    const loadCollaborators = async (forceRefresh = false) => {
       const rows = await fetchTableSmartCachedFromSupabase('collaborators', {
         orderBy: 'name',
         ascending: true,
         hasUpdatedAt: true,
-        forceRefresh: needsPostOutageResync
+        forceRefresh: forceRefresh || needsPostOutageResync
       });
       if (isDisposed) return;
       const seenRegs = new Set<string>();
@@ -3381,12 +3434,12 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       }
     };
 
-    const loadShifts = async () => {
+    const loadShifts = async (forceRefresh = false) => {
       const rows = await fetchTableSmartCachedFromSupabase('shifts', {
         orderBy: 'id',
         ascending: true,
         hasUpdatedAt: true,
-        forceRefresh: needsPostOutageResync
+        forceRefresh: forceRefresh || needsPostOutageResync
       });
       if (isDisposed) return;
       const data = rows.map(row => ({ ...mapRawRow<Shift>(row), id: row.id }));
@@ -3428,8 +3481,8 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       setIsInitializing(false);
     };
 
-    const loadGlobalSettings = async () => {
-      const data = await fetchSettingsKeyCachedFromSupabase<any>('global', needsPostOutageResync);
+    const loadGlobalSettings = async (forceRefresh = false) => {
+      const data = await fetchSettingsKeyCachedFromSupabase<any>('global', forceRefresh || needsPostOutageResync);
       if (isDisposed) return;
       if (data) applyGlobalSettingsData(data);
       setSettingsLoaded(true);
@@ -3451,9 +3504,10 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       }
     };
 
-    const loadRibbonEntries = async (): Promise<boolean> => {
+    const loadRibbonEntries = async (forceFull = false): Promise<boolean> => {
       const cached = loadRibbonCache();
-      const hasValidCache = !needsPostOutageResync && cached.entries.length > 0 && cached.lastSyncTime && !isNaN(Date.parse(cached.lastSyncTime));
+      const useFullFetch = forceFull || needsPostOutageResync;
+      const hasValidCache = !useFullFetch && cached.entries.length > 0 && cached.lastSyncTime && !isNaN(Date.parse(cached.lastSyncTime));
       const sinceIso = hasValidCache
         ? new Date(Date.parse(cached.lastSyncTime!) - 120000).toISOString()
         : null;
@@ -3465,7 +3519,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       let reconcileOk = ribbonRes.ok;
 
       // Reconciliação automática pós-bloqueio para Corte de Fita: envia ao Supabase registros locais do período ainda ausentes
-      if (ribbonRes.ok && needsPostOutageResync && !sinceIso && cached.entries.length > 0) {
+      if (ribbonRes.ok && needsPostOutageResync && !sinceIso && cached.entries.length > 0 && !isTvExternal) {
         const supRibbonMap = new Map<string, any>();
         deltaEntries.forEach((r: any) => {
           if (r && r.id) supRibbonMap.set(String(r.id), r);
@@ -3490,8 +3544,9 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       }
 
       const syncTs = new Date().toISOString();
+      const isAuthoritativeCloudReplace = useFullFetch && !sinceIso && ribbonRes.ok && !isSupabaseOfflineActive() && getOfflineOutboxCount() === 0;
       const map = new Map<string, RibbonCuttingEntry>();
-      if (cached.entries.length > 0) {
+      if (!isAuthoritativeCloudReplace && cached.entries.length > 0) {
         cached.entries.forEach((item: RibbonCuttingEntry) => {
           if (item && item.id) map.set(item.id, item);
         });
@@ -3531,14 +3586,14 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       } catch {}
     };
 
-    const loadOperatorPenalties = async () => {
+    const loadOperatorPenalties = async (forceRefresh = false) => {
       const rows = await fetchTableSmartCachedFromSupabase('operator_penalties', {
         orderBy: 'date',
         ascending: false,
         hasUpdatedAt: false,
         selectColumns: 'id, raw_data',
         ttlMs: 600000,
-        forceRefresh: needsPostOutageResync
+        forceRefresh: forceRefresh || needsPostOutageResync
       });
       if (isDisposed) return;
       const data = rows.map(row => ({ ...mapRawRow<OperatorPenalty>(row), id: row.id }));
@@ -3548,11 +3603,12 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       }
     };
 
-    const loadCompanyNotices = async () => {
+    const loadCompanyNotices = async (forceRefresh = false) => {
       const rows = await fetchTableSmartCachedFromSupabase('company_notices', {
         orderBy: 'date',
         ascending: false,
-        hasUpdatedAt: true
+        hasUpdatedAt: true,
+        forceRefresh: forceRefresh || needsPostOutageResync
       });
       if (isDisposed) return;
       if (rows.length > 0) {
@@ -3560,7 +3616,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
         setCompanyNotices(data);
         try { localStorage.setItem('manupackaging_company_notices', JSON.stringify(data)); } catch {}
       } else {
-        const isModified = localStorage.getItem('manupackaging_notices_modified') === 'true';
+        const isModified = noticesModifiedRef.current || localStorage.getItem('manupackaging_notices_modified') === 'true';
         if (isModified) {
           setCompanyNotices([]);
           try { localStorage.setItem('manupackaging_company_notices', JSON.stringify([])); } catch {}
@@ -3575,10 +3631,24 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     const isOperatorOnly = isExternalOperatorRoute();
     const isLightweightExternal = isTvOrCalcOnly || isOperatorOnly;
 
+    const runTvAuthoritativeRefresh = async () => {
+      if (isDisposed || !isTvExternal) return;
+      await Promise.allSettled([
+        loadGlobalSettings(true),
+        loadProductionAndDeleted(true),
+        loadRibbonEntries(true),
+        loadShifts(true),
+        loadOperatorPenalties(true),
+        loadCompanyNotices(true),
+        loadEmployees(true),
+        loadCollaborators(true)
+      ]);
+    };
+
     const runInitialSync = async () => {
       resetSupabaseCircuitBreaker();
       // 1. Se houver registros salvos offline na fila local, sobe TUDO antes de baixar dados da nuvem
-      if (getOfflineOutboxCount() > 0) {
+      if (!isTvExternal && getOfflineOutboxCount() > 0) {
         const flushRes = await flushOfflineOutboxToSupabase();
         if (!isDisposed) {
           setPendingOutboxCount(flushRes.remaining);
@@ -3589,18 +3659,18 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       }
       if (isDisposed) return;
 
-      const prodTask = loadProductionAndDeleted();
-      const ribbonTask = loadRibbonEntries();
+      const prodTask = loadProductionAndDeleted(isTvExternal);
+      const ribbonTask = loadRibbonEntries(isTvExternal);
 
       const initialLoadTasks: Promise<any>[] = [
-        loadGlobalSettings(),
+        loadGlobalSettings(isTvExternal),
         prodTask,
-        loadEmployees(),
-        loadCollaborators(),
-        loadShifts(),
+        loadEmployees(isTvExternal),
+        loadCollaborators(isTvExternal),
+        loadShifts(isTvExternal),
         ribbonTask,
-        loadCompanyNotices(),
-        loadOperatorPenalties()
+        loadCompanyNotices(isTvExternal),
+        loadOperatorPenalties(isTvExternal)
       ];
 
       if (!isTvOrCalcOnly) {
@@ -3618,6 +3688,18 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       }
 
       await Promise.allSettled(initialLoadTasks);
+      if (!isDisposed) {
+        if (!isTvExternal && localStorage.getItem('manupackaging_notices_modified') === 'true') {
+          mergeSettingsInSupabase('global', { noticesModified: true }).catch(() => {});
+        }
+        if (noticesModifiedRef.current) {
+          setCompanyNotices(prev => (
+            prev.length > 0 && prev.every(n => String(n.id || '').startsWith('rh_default_') || String(n.id || '').startsWith('safety_default_'))
+              ? []
+              : prev
+          ));
+        }
+      }
       const [prodOk, ribbonOk] = await Promise.all([
         prodTask.catch(() => false),
         ribbonTask.catch(() => false)
@@ -3628,6 +3710,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
         }
         setSettingsLoaded(true);
         setIsInitializing(false);
+        setTvCloudSyncReady(true);
       }
     };
 
@@ -3640,7 +3723,18 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
         })
       : null;
 
-    const subscribedTables = isTvOrCalcOnly
+    const subscribedTables = isTvExternal
+      ? [
+          'production_entries',
+          'ribbon_cutting_entries',
+          'settings',
+          'company_notices',
+          'shifts',
+          'operator_penalties',
+          'employees',
+          'collaborators'
+        ]
+      : isTvOrCalcOnly
       ? ['production_entries', 'ribbon_cutting_entries', 'settings', 'company_notices']
       : [
           'production_entries',
@@ -4006,8 +4100,31 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       { settings: 'id=eq.global' }
     );
 
+    let tvSyncInterval: ReturnType<typeof setInterval> | null = null;
+    const handleTvWakeSync = () => {
+      if (document.visibilityState === 'visible') {
+        runTvAuthoritativeRefresh();
+      }
+    };
+    const handleTvOnlineSync = () => {
+      runTvAuthoritativeRefresh();
+    };
+    if (isTvExternal) {
+      tvSyncInterval = setInterval(() => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+        runTvAuthoritativeRefresh();
+      }, 120000);
+      document.addEventListener('visibilitychange', handleTvWakeSync);
+      window.addEventListener('online', handleTvOnlineSync);
+    }
+
     return () => {
       isDisposed = true;
+      if (tvSyncInterval) clearInterval(tvSyncInterval);
+      if (isTvExternal) {
+        document.removeEventListener('visibilitychange', handleTvWakeSync);
+        window.removeEventListener('online', handleTvOnlineSync);
+      }
       if (unsubActivities) unsubActivities();
       if (unsubRealtime) unsubRealtime();
     };
@@ -15328,6 +15445,31 @@ Atenciosamente,
 
   // Acesso Externo Direto à Projeção TV (Smart TVs / Telões industriais sem login, sem popups, sem botões de controle)
   if (isExternalTvView) {
+    if (!tvCloudSyncReady) {
+      return (
+        <div className="fixed inset-0 w-screen h-screen bg-[#003E58] flex flex-col items-center justify-center gap-5 text-white select-none z-[99999]">
+          <div className="w-16 h-16 rounded-2xl bg-white border-2 border-[#A8D419] shadow-xl flex items-center justify-center overflow-hidden">
+            {systemLogo ? (
+              <img src={systemLogo} alt={systemName} className="w-full h-full object-cover" />
+            ) : (
+              <div className="w-8 h-8 rounded-full border-4 border-[#005A7D] border-t-[#A8D419] animate-spin" />
+            )}
+          </div>
+          <div className="text-center space-y-1.5 px-6">
+            <h1 className="text-xl md:text-2xl font-black uppercase tracking-wider text-white">
+              {systemName} <span className="text-[#C5F028]">| GESTÃO VISUAL</span>
+            </h1>
+            <p className="text-xs md:text-sm font-bold uppercase tracking-[0.2em] text-[#CBE7F2] animate-pulse">
+              Sincronizando dados em tempo real...
+            </p>
+          </div>
+          <div className="w-48 h-1.5 bg-[#00293B] rounded-full overflow-hidden border border-[#A8D419]/30">
+            <div className="h-full w-1/2 bg-gradient-to-r from-[#0086B3] to-[#A8D419] animate-pulse rounded-full" />
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div className="fixed inset-0 w-screen h-screen bg-slate-100 overflow-hidden select-none z-[99999]">
         <ProjectionDashboard
@@ -15342,7 +15484,7 @@ Atenciosamente,
           availableShifts={availableShifts}
           collaborators={collaborators}
           systemName={systemName}
-          systemLogo={systemLogo}
+          systemLogo={systemLogo || undefined}
           onClose={() => {
             try {
               localStorage.removeItem('manupackaging_tv_mode');

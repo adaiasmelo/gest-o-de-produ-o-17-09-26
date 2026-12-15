@@ -502,6 +502,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
   };
 
   // Calculate Metrics
+  const todayKey = currentTime.toLocaleDateString('sv-SE');
   const metrics = useMemo(() => {
     const currentGoal = goals[dashboardMonth] || GOAL_VALUE;
 
@@ -511,12 +512,12 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
     );
 
     // Yesterday date string (YYYY-MM-DD)
-    const yesterdayDate = new Date();
+    const yesterdayDate = new Date(currentTime);
     yesterdayDate.setDate(yesterdayDate.getDate() - 1);
     const yesterdayStr = yesterdayDate.toLocaleDateString('sv-SE');
 
     // Today date string
-    const todayStr = new Date().toLocaleDateString('sv-SE');
+    const todayStr = todayKey;
 
     let prodMonthTotal = 0; // Excludes Erema
     let eremaMonthTotal = 0;
@@ -689,10 +690,9 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
     };
 
     // Projection & Daily Goal
-    const today = new Date();
     const [yNum, mNum] = dashboardMonth.split('-').map(Number);
     const daysInMonth = (yNum && mNum) ? new Date(yNum, mNum, 0).getDate() : 30;
-    const currentDayNum = dashboardMonth === today.toISOString().slice(0, 7) ? today.getDate() : daysInMonth;
+    const currentDayNum = dashboardMonth === todayKey.slice(0, 7) ? Number(todayKey.slice(8, 10)) : daysInMonth;
 
     const avgDailyProd = prodMonthTotal / Math.max(1, currentDayNum);
     const projectedMonthTotal = avgDailyProd * daysInMonth;
@@ -1426,7 +1426,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
       totalParadasMin,
       totalParadasHoras,
     };
-  }, [productionData, ribbonEntries, goals, eremaGoals, ribbonGoals, extrusionWasteLimit, extrusionWasteLimits, dashboardMonth]);
+  }, [productionData, ribbonEntries, goals, eremaGoals, ribbonGoals, extrusionWasteLimit, extrusionWasteLimits, dashboardMonth, operatorPenalties, todayKey]);
 
   // Disponibilidade por Máquina (%) — Visão Geral da Planta (mesma fórmula do painel de Manutenção)
   const plantAvailability = useMemo(
@@ -1620,7 +1620,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                 onClick={() => {
                   let link = "https://gest-o-de-produ-o-2026.pages.dev/tv";
                   try {
-                    if (typeof window !== 'undefined' && window.location.origin && (window.location.origin.includes('pages.dev') || window.location.origin.includes('gest-o-de-produ-o-2026'))) {
+                    if (typeof window !== 'undefined' && window.location.origin && window.location.origin !== 'null') {
                       link = `${window.location.origin}/tv`;
                     }
                   } catch {}

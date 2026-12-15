@@ -1172,13 +1172,11 @@ export const IndustrialBentoGrid: React.FC<IndustrialBentoGridProps> = ({
                   type="button"
                   onClick={() => {
                     let link = 'https://gest-o-de-produ-o-2026.pages.dev/tv';
-                    if (
-                      typeof window !== 'undefined' &&
-                      (window.location.origin.includes('gest-o-de-produ-o-2026.pages.dev') ||
-                        window.location.origin.includes('pages.dev'))
-                    ) {
-                      link = `${window.location.origin}/tv`;
-                    }
+                    try {
+                      if (typeof window !== 'undefined' && window.location.origin && window.location.origin !== 'null') {
+                        link = `${window.location.origin}/tv`;
+                      }
+                    } catch {}
                     copyToClipboard(link, 'tv2', 'Smart TV');
                   }}
                   className="w-full py-1.5 px-2 bg-white/10 hover:bg-white/20 text-indigo-200 hover:text-white rounded-lg sm:rounded-xl text-[8px] sm:text-[9px] font-black uppercase tracking-tight sm:tracking-wider flex items-center justify-center gap-1 transition-all border border-white/10 active:scale-95 cursor-pointer"

@@ -1458,10 +1458,17 @@ ${rawText}`;
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
+    const serveSpaEntryNoCache = (_req: express.Request, res: express.Response) => {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
+      res.sendFile(path.join(distPath, 'index.html'));
+    };
+    app.get(['/tv', '/tv/', '/tv.html', '/projecao', '/projecao/', '/projecao.html'], serveSpaEntryNoCache);
     app.use(express.static(distPath, {
       setHeaders: (res, filePath) => {
         if (
           filePath.endsWith('index.html') ||
+          filePath.endsWith('tv.html') ||
+          filePath.endsWith('projecao.html') ||
           filePath.endsWith('sw.js') ||
           filePath.endsWith('registerSW.js') ||
           filePath.endsWith('manifest.webmanifest') ||
@@ -1471,10 +1478,7 @@ ${rawText}`;
         }
       }
     }));
-    app.get('*all', (req, res) => {
-      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
-      res.sendFile(path.join(distPath, 'index.html'));
-    });
+    app.get('*all', serveSpaEntryNoCache);
   }
 
   app.listen(PORT, "0.0.0.0", () => {
