@@ -1883,6 +1883,25 @@ export const App: React.FC = () => {
     mergeSettingsInSupabase('global', { projectionArchivedSlides: nextArchived }).catch(() => {});
   }, []);
 
+  const lastLocalSlideDurationChangeRef = useRef<number>(0);
+  const [projectionSlideDuration, setProjectionSlideDuration] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('manupackaging_projection_slide_duration'));
+      if ([20, 30, 45, 60].includes(saved)) return saved;
+    } catch {}
+    return 30;
+  });
+
+  const handleChangeProjectionSlideDuration = useCallback((nextDuration: number) => {
+    const normalized = [20, 30, 45, 60].includes(Number(nextDuration)) ? Number(nextDuration) : 30;
+    lastLocalSlideDurationChangeRef.current = Date.now();
+    setProjectionSlideDuration(normalized);
+    try {
+      localStorage.setItem('manupackaging_projection_slide_duration', String(normalized));
+    } catch {}
+    mergeSettingsInSupabase('global', { projectionSlideDuration: normalized }).catch(() => {});
+  }, []);
+
   const downtimeSuggestions = useMemo(() => {
     return extractDowntimeMotives(productionData, ribbonEntries);
   }, [productionData, ribbonEntries, downtimeReasonsVersion]);
@@ -3362,6 +3381,18 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
           try {
             localStorage.setItem('manupackaging_projection_archived_slides', JSON.stringify(data.projectionArchivedSlides));
           } catch {}
+        }
+      }
+      if (data.projectionSlideDuration !== undefined && data.projectionSlideDuration !== null) {
+        const parsedDur = Number(data.projectionSlideDuration);
+        if ([20, 30, 45, 60].includes(parsedDur)) {
+          const isRecentLocalDurationChange = Date.now() - lastLocalSlideDurationChangeRef.current < 5000;
+          if (!isRecentLocalDurationChange) {
+            setProjectionSlideDuration(parsedDur);
+            try {
+              localStorage.setItem('manupackaging_projection_slide_duration', String(parsedDur));
+            } catch {}
+          }
         }
       }
       if (data.noticesModified === true) {
@@ -15719,12 +15750,12 @@ Atenciosamente,
           companyNotices={companyNotices}
           isTvMode={true}
           isStandaloneTv={true}
+          isAdmin={false}
           canManageRhNotices={false}
           canManageSafetyNotices={false}
           slideOrder={projectionSlideOrder}
-          onChangeSlideOrder={handleChangeProjectionSlideOrder}
           archivedSlides={projectionArchivedSlides}
-          onChangeArchivedSlides={handleChangeProjectionArchivedSlides}
+          slideDuration={projectionSlideDuration}
         />
       </div>
     );
@@ -28630,10 +28661,13 @@ Atenciosamente,
             onDeleteNotice={handleDeleteNotice}
             isReadOnly={isReadOnlyAccount}
             onBlockedAction={handleBlockedReadOnlyAction}
+            isAdmin={isAdmin}
             slideOrder={projectionSlideOrder}
-            onChangeSlideOrder={handleChangeProjectionSlideOrder}
+            onChangeSlideOrder={isAdmin ? handleChangeProjectionSlideOrder : undefined}
             archivedSlides={projectionArchivedSlides}
-            onChangeArchivedSlides={handleChangeProjectionArchivedSlides}
+            onChangeArchivedSlides={isAdmin ? handleChangeProjectionArchivedSlides : undefined}
+            slideDuration={projectionSlideDuration}
+            onChangeSlideDuration={isAdmin ? handleChangeProjectionSlideDuration : undefined}
           />
         )}
 

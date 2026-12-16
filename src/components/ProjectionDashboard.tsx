@@ -53,6 +53,7 @@ interface ProjectionDashboardProps {
   onExitScreensaver?: () => void;
   isTvMode?: boolean;
   isStandaloneTv?: boolean;
+  isAdmin?: boolean;
   canViewWeeklySummary?: boolean;
   canManageRhNotices?: boolean;
   canManageSafetyNotices?: boolean;
@@ -60,11 +61,20 @@ interface ProjectionDashboardProps {
   onChangeSlideOrder?: (nextOrder: number[]) => void;
   archivedSlides?: number[];
   onChangeArchivedSlides?: (nextArchived: number[]) => void;
+  slideDuration?: number;
+  onChangeSlideDuration?: (nextDuration: number) => void;
 }
 
 const DEFAULT_SLIDE_ORDER = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 const SLIDE_ORDER_STORAGE_KEY = 'manupackaging_projection_slide_order';
 const SLIDE_ARCHIVED_STORAGE_KEY = 'manupackaging_projection_archived_slides';
+const SLIDE_DURATION_STORAGE_KEY = 'manupackaging_projection_slide_duration';
+const ALLOWED_SLIDE_DURATIONS = [20, 30, 45, 60];
+
+const normalizeSlideDuration = (raw: unknown): number => {
+  const num = Number(raw);
+  return ALLOWED_SLIDE_DURATIONS.includes(num) ? num : 30;
+};
 
 const SLIDE_TITLES_BY_ID: Record<number, string> = {
   0: 'Visão Geral & Indicadores',
@@ -142,6 +152,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
   onExitScreensaver,
   isTvMode = false,
   isStandaloneTv = false,
+  isAdmin = false,
   canViewWeeklySummary = false,
   canManageRhNotices = false,
   canManageSafetyNotices = false,
@@ -149,8 +160,11 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
   onChangeSlideOrder,
   archivedSlides: propArchivedSlides,
   onChangeArchivedSlides,
+  slideDuration: propSlideDuration,
+  onChangeSlideDuration,
 }) => {
   const effectiveTvMode = isTvMode || isStandaloneTv;
+  const canConfigureProjection = !effectiveTvMode && !isReadOnly && !!isAdmin;
   const allowManageRhNotices = !effectiveTvMode && !isReadOnly && !!canManageRhNotices;
   const allowManageSafetyNotices = !effectiveTvMode && !isReadOnly && !!canManageSafetyNotices;
 
@@ -279,8 +293,26 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
   const [isAutoPlay, setIsAutoPlay] = useState<boolean>(true);
-  const [slideDuration, setSlideDuration] = useState<number>(30); // Default 30s
-  const [timeRemaining, setTimeRemaining] = useState<number>(30);
+  const [slideDuration, setSlideDuration] = useState<number>(() => {
+    if (propSlideDuration !== undefined) {
+      return normalizeSlideDuration(propSlideDuration);
+    }
+    try {
+      const saved = localStorage.getItem(SLIDE_DURATION_STORAGE_KEY);
+      if (saved) return normalizeSlideDuration(saved);
+    } catch {}
+    return 30;
+  });
+  const [timeRemaining, setTimeRemaining] = useState<number>(() => {
+    if (propSlideDuration !== undefined) {
+      return normalizeSlideDuration(propSlideDuration);
+    }
+    try {
+      const saved = localStorage.getItem(SLIDE_DURATION_STORAGE_KEY);
+      if (saved) return normalizeSlideDuration(saved);
+    } catch {}
+    return 30;
+  });
   const [viewMode, setViewMode] = useState<'slides' | 'grid'>('slides');
   const [comparisonView, setComparisonView] = useState<'daily' | 'monthly'>('daily');
   const [tvLinkCopied, setTvLinkCopied] = useState(false);
@@ -290,6 +322,17 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
   const historyScrollRef = useRef<HTMLDivElement>(null);
   const tabBarRef = useRef<HTMLDivElement>(null);
   const tabButtonRefs = useRef<Record<number, HTMLElement | null>>({});
+
+  // Sync external slideDuration updates (definido pelo Administrador para TV, PWA e todos os usuários)
+  useEffect(() => {
+    if (propSlideDuration === undefined) return;
+    const normalized = normalizeSlideDuration(propSlideDuration);
+    setSlideDuration((prev) => {
+      if (prev === normalized) return prev;
+      setTimeRemaining(normalized);
+      return normalized;
+    });
+  }, [propSlideDuration]);
 
   // Sync external slideOrder updates (e.g. from Supabase realtime on Smart TV)
   useEffect(() => {
@@ -355,8 +398,8 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
   }, [activeSlideId, safeCurrentSlide, viewMode, visibleSlideOrder]);
 
   const handleReorderSlides = (fromVisibleIdx: number, toVisibleIdx: number) => {
-    if (isReadOnly) {
-      onBlockedAction?.('Modo de Leitura', 'No Modo de Leitura não é permitido reordenar as telas da Gestão Visual.');
+    if (!canConfigureProjection) {
+      onBlockedAction?.('Acesso Restrito', 'Somente o Administrador pode reordenar as telas da Gestão Visual.');
       return;
     }
     if (
@@ -386,8 +429,8 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
   };
 
   const handleArchiveSlide = (slideId: number) => {
-    if (isReadOnly) {
-      onBlockedAction?.('Modo de Leitura', 'No Modo de Leitura não é permitido arquivar telas da Gestão Visual.');
+    if (!canConfigureProjection) {
+      onBlockedAction?.('Acesso Restrito', 'Somente o Administrador pode arquivar telas da Gestão Visual.');
       return;
     }
     if (archivedSlidesSet.has(slideId) || visibleSlideOrder.length <= 1) {
@@ -412,8 +455,8 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
   };
 
   const handleRestoreSlide = (slideId: number) => {
-    if (isReadOnly) {
-      onBlockedAction?.('Modo de Leitura', 'No Modo de Leitura não é permitido restaurar telas da Gestão Visual.');
+    if (!canConfigureProjection) {
+      onBlockedAction?.('Acesso Restrito', 'Somente o Administrador pode restaurar telas da Gestão Visual.');
       return;
     }
     if (!archivedSlidesSet.has(slideId)) return;
@@ -591,8 +634,17 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
   };
 
   const handleDurationChange = (newDuration: number) => {
-    setSlideDuration(newDuration);
-    setTimeRemaining(newDuration);
+    if (!canConfigureProjection) {
+      onBlockedAction?.('Acesso Restrito', 'Somente o Administrador pode definir o tempo de transição das telas.');
+      return;
+    }
+    const normalized = normalizeSlideDuration(newDuration);
+    setSlideDuration(normalized);
+    setTimeRemaining(normalized);
+    try {
+      localStorage.setItem(SLIDE_DURATION_STORAGE_KEY, String(normalized));
+    } catch {}
+    onChangeSlideDuration?.(normalized);
   };
 
   // Helper formatting with dot decimals and thousand separators
@@ -1875,18 +1927,18 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
               >
                 {orderedSlides.map(({ slideId, title }, idx) => {
                   const isActive = viewMode === 'slides' && safeCurrentSlide === idx;
-                  const isDragging = draggedIndex === idx;
-                  const isDropTarget = dragOverIndex === idx && draggedIndex !== null && draggedIndex !== idx;
-                  const canArchive = !isReadOnly && orderedSlides.length > 1;
+                  const isDragging = canConfigureProjection && draggedIndex === idx;
+                  const isDropTarget = canConfigureProjection && dragOverIndex === idx && draggedIndex !== null && draggedIndex !== idx;
+                  const canArchive = canConfigureProjection && orderedSlides.length > 1;
                   return (
                     <div
                       key={slideId}
                       ref={(el) => {
                         tabButtonRefs.current[slideId] = el;
                       }}
-                      draggable={!isReadOnly}
+                      draggable={canConfigureProjection}
                       onDragStart={(e) => {
-                        if (isReadOnly) {
+                        if (!canConfigureProjection) {
                           e.preventDefault();
                           return;
                         }
@@ -1898,7 +1950,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                         } catch {}
                       }}
                       onDragOver={(e) => {
-                        if (draggedIndex === null) return;
+                        if (!canConfigureProjection || draggedIndex === null) return;
                         e.preventDefault();
                         e.dataTransfer.dropEffect = 'move';
                         if (dragOverIndex !== idx) {
@@ -1906,16 +1958,18 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                         }
                       }}
                       onDragEnter={(e) => {
-                        if (draggedIndex === null) return;
+                        if (!canConfigureProjection || draggedIndex === null) return;
                         e.preventDefault();
                         setDragOverIndex(idx);
                       }}
                       onDragLeave={(e) => {
+                        if (!canConfigureProjection) return;
                         if (!e.currentTarget.contains(e.relatedTarget as Node) && dragOverIndex === idx) {
                           setDragOverIndex(null);
                         }
                       }}
                       onDrop={(e) => {
+                        if (!canConfigureProjection) return;
                         e.preventDefault();
                         const fromIdx = draggedIndex !== null ? draggedIndex : Number(e.dataTransfer.getData('text/plain'));
                         if (!isNaN(fromIdx)) {
@@ -1929,7 +1983,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                         setDragOverIndex(null);
                       }}
                       className={`group rounded-lg text-[10px] sm:text-xs font-black uppercase tracking-wider whitespace-nowrap transition-all shrink-0 border flex items-center ${
-                        !isReadOnly ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
+                        canConfigureProjection ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
                       } ${
                         isActive
                           ? 'bg-[#005A7D] text-[#C5F028] border-[#003E58] shadow-xs'
@@ -1948,10 +2002,10 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                           setViewMode('slides');
                           handleSlideChange(idx);
                         }}
-                        title={!isReadOnly ? `${idx + 1}. ${title} — Clique para abrir ou arraste para reordenar` : `${idx + 1}. ${title}`}
+                        title={canConfigureProjection ? `${idx + 1}. ${title} — Clique para abrir ou arraste para reordenar` : `${idx + 1}. ${title}`}
                         className="pl-2 pr-1.5 sm:pl-2.5 sm:pr-2 py-1 flex items-center gap-1 cursor-inherit"
                       >
-                        {!isReadOnly && (
+                        {canConfigureProjection && (
                           <GripVertical
                             size={11}
                             className={`shrink-0 pointer-events-none ${isActive ? 'text-[#C5F028]/70' : 'text-[#007399]/45'}`}
@@ -2006,8 +2060,8 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
               </button>
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
-              {!isReadOnly && (
+            {canConfigureProjection && (
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => setIsArchivedModalOpen(true)}
@@ -2026,28 +2080,28 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                     </span>
                   )}
                 </button>
-              )}
 
-              <div className="flex items-center gap-1 bg-white p-0.5 rounded-lg border border-[#005A7D]/25 shrink-0">
-                <span className="text-[10px] font-black text-[#005A7D] uppercase px-1 hidden sm:flex items-center gap-1">
-                  <Sliders size={12} /> Tempo:
-                </span>
-                {[20, 30, 45, 60].map((sec) => (
-                  <button
-                    key={sec}
-                    onClick={() => handleDurationChange(sec)}
-                    className={`px-1.5 sm:px-2 py-0.5 rounded-md text-[10px] sm:text-xs font-black font-mono tabular-nums transition-all cursor-pointer ${
-                      slideDuration === sec
-                        ? 'bg-[#005A7D] text-[#C5F028]'
-                        : 'text-[#0A3A52] hover:bg-[#E7F3F8]'
-                    }`}
-                    title={`Trocar slide a cada ${sec} segundos`}
-                  >
-                    {sec}s
-                  </button>
-                ))}
+                <div className="flex items-center gap-1 bg-white p-0.5 rounded-lg border border-[#005A7D]/25 shrink-0">
+                  <span className="text-[10px] font-black text-[#005A7D] uppercase px-1 hidden sm:flex items-center gap-1">
+                    <Sliders size={12} /> Tempo:
+                  </span>
+                  {[20, 30, 45, 60].map((sec) => (
+                    <button
+                      key={sec}
+                      onClick={() => handleDurationChange(sec)}
+                      className={`px-1.5 sm:px-2 py-0.5 rounded-md text-[10px] sm:text-xs font-black font-mono tabular-nums transition-all cursor-pointer ${
+                        slideDuration === sec
+                          ? 'bg-[#005A7D] text-[#C5F028]'
+                          : 'text-[#0A3A52] hover:bg-[#E7F3F8]'
+                      }`}
+                      title={`Definir transição global de ${sec} segundos para todos os dispositivos e TV`}
+                    >
+                      {sec}s
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
           </div>
         </>
       )}
@@ -4584,7 +4638,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
       />
 
       {/* Modal de Telas Arquivadas da Gestão Visual */}
-      {isArchivedModalOpen && (
+      {canConfigureProjection && isArchivedModalOpen && (
         <div
           className="fixed inset-0 z-[400] bg-[#001F2E]/70 backdrop-blur-xs flex items-center justify-center p-4"
           onClick={() => setIsArchivedModalOpen(false)}
