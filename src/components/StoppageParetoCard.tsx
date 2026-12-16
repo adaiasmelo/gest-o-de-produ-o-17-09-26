@@ -13,6 +13,7 @@ import {
   YAxis,
 } from 'recharts';
 import { RibbonCuttingEntry } from '../types';
+import { isRibbonStopExcludedFromAbatement, isStopNoGoalAbatement } from '../utils/bonusRuleHelpers';
 
 interface StoppageParetoCardProps {
   mode: 'extrusion' | 'ribbon';
@@ -104,7 +105,7 @@ const cleanJustification = (text: string | undefined): string => {
 
 const parseStopsJSON = (
   raw: string | undefined
-): { de: string; ate: string; motivo: string; durationMinutes?: number }[] => {
+): { de: string; ate: string; motivo: string; durationMinutes?: number; noGoalAbatement?: boolean }[] => {
   if (!raw) return [];
   const trimmed = raw.trim();
   if (!trimmed) return [];
@@ -133,6 +134,7 @@ const parseStopsJSON = (
             ate,
             motivo: desc,
             durationMinutes: Number(item?.durationMinutes || item?.minutos || item?.minutes || 0),
+            noGoalAbatement: isStopNoGoalAbatement(item),
           };
         })
         .filter((i) => i.de || i.ate || i.motivo || (i.durationMinutes && i.durationMinutes > 0));
@@ -358,6 +360,7 @@ export const StoppageParetoCard: React.FC<StoppageParetoCardProps> = ({
         if (mList.length > 0) {
           const fallback = mMin / mList.length;
           mList.forEach((item, idx) => {
+            if (item.noGoalAbatement || isRibbonStopExcludedFromAbatement(item.motivo, e.date)) return;
             const calc =
               item.durationMinutes && item.durationMinutes > 0
                 ? item.durationMinutes
@@ -379,7 +382,7 @@ export const StoppageParetoCard: React.FC<StoppageParetoCardProps> = ({
               });
             }
           });
-        } else if (mMin > 0) {
+        } else if (mMin > 0 && !isRibbonStopExcludedFromAbatement(e.manutencaoMotivo, e.date)) {
           list.push({
             id: `rib-${e.id}-m-single`,
             date: e.date,
@@ -398,6 +401,7 @@ export const StoppageParetoCard: React.FC<StoppageParetoCardProps> = ({
         if (pList.length > 0) {
           const fallback = pMin / pList.length;
           pList.forEach((item, idx) => {
+            if (item.noGoalAbatement || isRibbonStopExcludedFromAbatement(item.motivo, e.date)) return;
             const calc =
               item.durationMinutes && item.durationMinutes > 0
                 ? item.durationMinutes
@@ -419,7 +423,7 @@ export const StoppageParetoCard: React.FC<StoppageParetoCardProps> = ({
               });
             }
           });
-        } else if (pMin > 0) {
+        } else if (pMin > 0 && !isRibbonStopExcludedFromAbatement(e.processoMotivo, e.date)) {
           list.push({
             id: `rib-${e.id}-p-single`,
             date: e.date,
@@ -438,6 +442,7 @@ export const StoppageParetoCard: React.FC<StoppageParetoCardProps> = ({
         if (oList.length > 0) {
           const fallback = oMin / oList.length;
           oList.forEach((item, idx) => {
+            if (item.noGoalAbatement || isRibbonStopExcludedFromAbatement(item.motivo, e.date)) return;
             const calc =
               item.durationMinutes && item.durationMinutes > 0
                 ? item.durationMinutes
@@ -459,7 +464,7 @@ export const StoppageParetoCard: React.FC<StoppageParetoCardProps> = ({
               });
             }
           });
-        } else if (oMin > 0) {
+        } else if (oMin > 0 && !isRibbonStopExcludedFromAbatement(e.outrosMotivo, e.date)) {
           list.push({
             id: `rib-${e.id}-o-single`,
             date: e.date,
@@ -482,6 +487,7 @@ export const StoppageParetoCard: React.FC<StoppageParetoCardProps> = ({
           if (legacyList.length > 0) {
             const fallback = Number(e.stoppedMinutes || 0) / legacyList.length;
             legacyList.forEach((item, idx) => {
+              if (item.noGoalAbatement || isRibbonStopExcludedFromAbatement(item.motivo, e.date)) return;
               const calc =
                 item.durationMinutes && item.durationMinutes > 0
                   ? item.durationMinutes
@@ -501,7 +507,7 @@ export const StoppageParetoCard: React.FC<StoppageParetoCardProps> = ({
                 ate: item.ate,
               });
             });
-          } else {
+          } else if (!isRibbonStopExcludedFromAbatement(e.stoppedReason, e.date)) {
             list.push({
               id: `rib-${e.id}-leg-single`,
               date: e.date,

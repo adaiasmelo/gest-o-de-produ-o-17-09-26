@@ -14,6 +14,11 @@ import { calcJumboUnits, formatJumboUnits, getRibbonTotalGoal } from './ribbonGo
 import { calculateOeeMetrics } from './exportOeeReportPDF';
 import { extractStopKeyword } from '../components/WeeklyProductionSummaryModal';
 import {
+  getRibbonEffectiveCategoryStops,
+  isRibbonStopExcludedFromAbatement,
+  isStopNoGoalAbatement,
+} from './bonusRuleHelpers';
+import {
   renderGroupedBarComboChart,
   renderAreaLineTrendChart,
   renderDualDonutChart,
@@ -170,8 +175,8 @@ function parseStopItems(
   rawMotive: string | undefined,
   fallbackMin: number,
   category: 'Manutenção' | 'Processo' | 'Outros' | 'Sem Trabalho'
-): Array<{ keyword: string; durationMin: number; description: string }> {
-  const results: Array<{ keyword: string; durationMin: number; description: string }> = [];
+): Array<{ keyword: string; durationMin: number; description: string; rawText: string; noGoalAbatement: boolean }> {
+  const results: Array<{ keyword: string; durationMin: number; description: string; rawText: string; noGoalAbatement: boolean }> = [];
   if (!rawMotive && fallbackMin <= 0) return results;
 
   const getDiffMin = (de: string, ate: string) => {
@@ -198,11 +203,16 @@ function parseStopItems(
           const ate = (it.ate || '').trim();
           const mot = (it.motivo || it.keyword || '').trim();
           const exp = (it.explicacao || it.justification || it.observacao || it.descricao || '').trim();
-          const mins = (de && ate ? getDiffMin(de, ate) : 0) || (fallbackMin > 0 ? Math.round(fallbackMin / arr.length) : 0);
+          const mins =
+            Number(it.durationMinutes || it.minutos || it.minutes || 0) ||
+            (de && ate ? getDiffMin(de, ate) : 0) ||
+            (fallbackMin > 0 ? Math.round(fallbackMin / arr.length) : 0);
           results.push({
             keyword: extractStopKeyword(mot, exp, category),
             durationMin: mins,
             description: exp || mot || category,
+            rawText: `${mot} ${exp}`.trim(),
+            noGoalAbatement: isStopNoGoalAbatement(it),
           });
         });
         return results;
@@ -214,6 +224,8 @@ function parseStopItems(
     keyword: extractStopKeyword(trimmed, '', category),
     durationMin: fallbackMin,
     description: trimmed || `${category} não especificada`,
+    rawText: trimmed,
+    noGoalAbatement: false,
   });
   return results;
 }
@@ -807,11 +819,12 @@ export const generateWeeklyCompleteReportPDF = async (
       const rT2 = Number(e.rollsTipo2 || 0);
       const m2T1 = Number(e.m2Tipo1 || 0);
       const m2T2 = Number(e.m2Tipo2 || 0);
-      const manut = Number(e.manutencaoMin || 0);
-      const proc = Number(e.processoMin || 0);
-      let outros = Number(e.outrosMin || 0);
+      const eff = getRibbonEffectiveCategoryStops(e);
+      const manut = eff.manutMin;
+      const proc = eff.procMin;
+      let outros = eff.outrosMin;
       let nwMin = 0;
-      let totStop = Number(e.stoppedMinutes || 0) || manut + proc + outros;
+      let totStop = eff.totalDeductibleMin;
       if (e.isNoWorkDay) {
         nwMin = totStop > 0 ? totStop : 528;
         outros = 0;
@@ -952,18 +965,21 @@ export const generateWeeklyCompleteReportPDF = async (
         ribStopParetoMap[pk].count += 1;
       } else {
         parseStopItems(e.manutencaoMotivo, manut, 'Manutenção').forEach((sp) => {
+          if (sp.noGoalAbatement || isRibbonStopExcludedFromAbatement(sp.rawText || sp.keyword, e.date)) return;
           const pk = `Manutenção|${sp.keyword}`;
           if (!ribStopParetoMap[pk]) ribStopParetoMap[pk] = { label: sp.keyword, category: 'Manutenção', minutes: 0, count: 0 };
           ribStopParetoMap[pk].minutes += sp.durationMin;
           ribStopParetoMap[pk].count += 1;
         });
         parseStopItems(e.processoMotivo, proc, 'Processo').forEach((sp) => {
+          if (sp.noGoalAbatement || isRibbonStopExcludedFromAbatement(sp.rawText || sp.keyword, e.date)) return;
           const pk = `Processo|${sp.keyword}`;
           if (!ribStopParetoMap[pk]) ribStopParetoMap[pk] = { label: sp.keyword, category: 'Processo', minutes: 0, count: 0 };
           ribStopParetoMap[pk].minutes += sp.durationMin;
           ribStopParetoMap[pk].count += 1;
         });
         parseStopItems(e.outrosMotivo || e.stoppedReason, outros, 'Outros').forEach((sp) => {
+          if (sp.noGoalAbatement || isRibbonStopExcludedFromAbatement(sp.rawText || sp.keyword, e.date)) return;
           const pk = `Outros|${sp.keyword}`;
           if (!ribStopParetoMap[pk]) ribStopParetoMap[pk] = { label: sp.keyword, category: 'Outros', minutes: 0, count: 0 };
           ribStopParetoMap[pk].minutes += sp.durationMin;

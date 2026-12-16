@@ -11,6 +11,11 @@ import {
   renderExecutiveStoppagesSummaryChart,
 } from './weeklyReportCharts';
 import { WeeklyCompleteReportParams } from './weeklyCompleteReportPdf';
+import {
+  getRibbonEffectiveCategoryStops,
+  isRibbonStopExcludedFromAbatement,
+  isStopNoGoalAbatement,
+} from './bonusRuleHelpers';
 
 const formatDateBR = (ymd: string): string => {
   if (!ymd || !ymd.includes('-')) return ymd || '-';
@@ -65,8 +70,8 @@ function parseStopItems(
   rawMotive: string | undefined,
   fallbackMin: number,
   category: 'Manutenção' | 'Processo' | 'Outros' | 'Sem Trabalho'
-): Array<{ keyword: string; durationMin: number }> {
-  const results: Array<{ keyword: string; durationMin: number }> = [];
+): Array<{ keyword: string; durationMin: number; rawText: string; noGoalAbatement: boolean }> {
+  const results: Array<{ keyword: string; durationMin: number; rawText: string; noGoalAbatement: boolean }> = [];
   if (!rawMotive && fallbackMin <= 0) return results;
 
   const getDiffMin = (de: string, ate: string) => {
@@ -94,11 +99,14 @@ function parseStopItems(
           const mot = (it.motivo || it.keyword || '').trim();
           const exp = (it.explicacao || it.justification || it.observacao || it.descricao || '').trim();
           const mins =
+            Number(it.durationMinutes || it.minutos || it.minutes || 0) ||
             (de && ate ? getDiffMin(de, ate) : 0) ||
             (fallbackMin > 0 ? Math.round(fallbackMin / arr.length) : 0);
           results.push({
             keyword: extractStopKeyword(mot, exp, category),
             durationMin: mins,
+            rawText: `${mot} ${exp}`.trim(),
+            noGoalAbatement: isStopNoGoalAbatement(it),
           });
         });
         return results;
@@ -109,6 +117,8 @@ function parseStopItems(
   results.push({
     keyword: extractStopKeyword(trimmed, '', category),
     durationMin: fallbackMin,
+    rawText: trimmed,
+    noGoalAbatement: false,
   });
   return results;
 }
@@ -384,11 +394,12 @@ export const generateWeeklyExecutiveBoardReportPDF = async (
     const b = ribCurr[mk];
     const net = Number(e.producedM2 || 0);
     const rej = Number(e.rejectedM2 || 0);
-    const manut = Number(e.manutencaoMin || 0);
-    const proc = Number(e.processoMin || 0);
-    let outros = Number(e.outrosMin || 0);
+    const eff = getRibbonEffectiveCategoryStops(e);
+    const manut = eff.manutMin;
+    const proc = eff.procMin;
+    let outros = eff.outrosMin;
     let nw = 0;
-    let totStop = Number(e.stoppedMinutes || 0) || manut + proc + outros;
+    let totStop = eff.totalDeductibleMin;
     if (e.isNoWorkDay) {
       nw = totStop > 0 ? totStop : 528;
       outros = 0;
@@ -415,16 +426,19 @@ export const generateWeeklyExecutiveBoardReportPDF = async (
       stopMotivesMap[key].minutes += nw;
     } else {
       parseStopItems(e.manutencaoMotivo, manut, 'Manutenção').forEach((s) => {
+        if (s.noGoalAbatement || isRibbonStopExcludedFromAbatement(s.rawText || s.keyword, e.date)) return;
         const key = `Corte Fita|${s.keyword}`;
         if (!stopMotivesMap[key]) stopMotivesMap[key] = { label: s.keyword, sector: 'Corte Fita', minutes: 0 };
         stopMotivesMap[key].minutes += s.durationMin;
       });
       parseStopItems(e.processoMotivo, proc, 'Processo').forEach((s) => {
+        if (s.noGoalAbatement || isRibbonStopExcludedFromAbatement(s.rawText || s.keyword, e.date)) return;
         const key = `Corte Fita|${s.keyword}`;
         if (!stopMotivesMap[key]) stopMotivesMap[key] = { label: s.keyword, sector: 'Corte Fita', minutes: 0 };
         stopMotivesMap[key].minutes += s.durationMin;
       });
       parseStopItems(e.outrosMotivo || e.stoppedReason, outros, 'Outros').forEach((s) => {
+        if (s.noGoalAbatement || isRibbonStopExcludedFromAbatement(s.rawText || s.keyword, e.date)) return;
         const key = `Corte Fita|${s.keyword}`;
         if (!stopMotivesMap[key]) stopMotivesMap[key] = { label: s.keyword, sector: 'Corte Fita', minutes: 0 };
         stopMotivesMap[key].minutes += s.durationMin;

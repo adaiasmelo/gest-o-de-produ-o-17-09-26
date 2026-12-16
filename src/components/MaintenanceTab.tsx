@@ -46,6 +46,7 @@ import { MaintenanceDowntimeAnalyticsView } from './MaintenanceDowntimeAnalytics
 import { MaintenanceInventoryView } from './MaintenanceInventoryView';
 import { AlmoxarifadoCounterView } from './AlmoxarifadoCounterView';
 import { polishMaintenanceCauseLocally } from '../utils/localTextPolisher';
+import { getRibbonEffectiveCategoryStops } from '../utils/bonusRuleHelpers';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import html2canvas from 'html2canvas';
@@ -582,9 +583,10 @@ export const MaintenanceTab: React.FC<MaintenanceTabProps> = ({
       if (!groupMap[key]) {
         groupMap[key] = { name: key, sector: machine === 'Erema' ? 'Reciclagem' : 'Extrusão', manut: 0, proc: 0, outros: 0 };
       }
-      groupMap[key].manut += e.manutencaoMin || 0;
-      groupMap[key].proc += e.processoMin || 0;
-      groupMap[key].outros += e.outrosMin || 0;
+      const eff = getRibbonEffectiveCategoryStops(e);
+      groupMap[key].manut += eff.manutMin;
+      groupMap[key].proc += eff.procMin;
+      groupMap[key].outros += eff.outrosMin;
     });
 
     (ribbonEntries || []).forEach((e) => {

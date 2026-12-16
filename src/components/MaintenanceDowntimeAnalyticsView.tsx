@@ -32,6 +32,11 @@ import {
 } from 'recharts';
 import { ProductionEntry, RibbonCuttingEntry, Shift } from '../types';
 import { downloadOeeAnalyticsPDF } from '../utils/exportOeeReportPDF';
+import {
+  getRibbonEffectiveCategoryStops,
+  isRibbonStopExcludedFromAbatement,
+  isStopNoGoalAbatement,
+} from '../utils/bonusRuleHelpers';
 
 export type PlantMachineId = 'Cast 1' | 'Cast 2' | 'Erema' | 'Ghezzi' | 'Lintech' | 'Wultec';
 export type PlantSectorId = 'Todos' | 'Extrusão' | 'Reciclagem' | 'Corte de Fita';
@@ -192,7 +197,7 @@ const cleanJustification = (text: string | undefined): string => {
 
 const parseStopsJSON = (
   raw: string | undefined
-): Array<{ de: string; ate: string; motivo: string; durationMinutes?: number }> => {
+): Array<{ de: string; ate: string; motivo: string; durationMinutes?: number; noGoalAbatement?: boolean }> => {
   if (!raw) return [];
   const trimmed = raw.trim();
   if (!trimmed) return [];
@@ -220,6 +225,7 @@ const parseStopsJSON = (
             ate,
             motivo: desc,
             durationMinutes: Number(item?.durationMinutes || item?.minutos || item?.minutes || 0),
+            noGoalAbatement: isStopNoGoalAbatement(item),
           };
         })
         .filter((item) => item.de || item.ate || item.motivo || (item.durationMinutes && item.durationMinutes > 0));
@@ -814,6 +820,7 @@ export const MaintenanceDowntimeAnalyticsView: React.FC<MaintenanceDowntimeAnaly
       if (mList.length > 0) {
         const fallback = mMin / mList.length;
         mList.forEach((item, idx) => {
+          if (item.noGoalAbatement || isRibbonStopExcludedFromAbatement(item.motivo, e.date)) return;
           const calc = item.durationMinutes && item.durationMinutes > 0 ? item.durationMinutes : getDiffMin(item.de, item.ate);
           const mins = Math.round(calc > 0 ? calc : fallback);
           if (mins > 0 || item.motivo) {
@@ -832,7 +839,7 @@ export const MaintenanceDowntimeAnalyticsView: React.FC<MaintenanceDowntimeAnaly
             });
           }
         });
-      } else if (mMin > 0) {
+      } else if (mMin > 0 && !isRibbonStopExcludedFromAbatement(e.manutencaoMotivo, e.date)) {
         list.push({
           id: `rib-${e.id}-manut-single`,
           date: e.date,
@@ -851,6 +858,7 @@ export const MaintenanceDowntimeAnalyticsView: React.FC<MaintenanceDowntimeAnaly
       if (pList.length > 0) {
         const fallback = pMin / pList.length;
         pList.forEach((item, idx) => {
+          if (item.noGoalAbatement || isRibbonStopExcludedFromAbatement(item.motivo, e.date)) return;
           const calc = item.durationMinutes && item.durationMinutes > 0 ? item.durationMinutes : getDiffMin(item.de, item.ate);
           const mins = Math.round(calc > 0 ? calc : fallback);
           if (mins > 0 || item.motivo) {
@@ -869,7 +877,7 @@ export const MaintenanceDowntimeAnalyticsView: React.FC<MaintenanceDowntimeAnaly
             });
           }
         });
-      } else if (pMin > 0) {
+      } else if (pMin > 0 && !isRibbonStopExcludedFromAbatement(e.processoMotivo, e.date)) {
         list.push({
           id: `rib-${e.id}-proc-single`,
           date: e.date,
@@ -888,6 +896,7 @@ export const MaintenanceDowntimeAnalyticsView: React.FC<MaintenanceDowntimeAnaly
       if (oList.length > 0) {
         const fallback = oMin / oList.length;
         oList.forEach((item, idx) => {
+          if (item.noGoalAbatement || isRibbonStopExcludedFromAbatement(item.motivo, e.date)) return;
           const calc = item.durationMinutes && item.durationMinutes > 0 ? item.durationMinutes : getDiffMin(item.de, item.ate);
           const mins = Math.round(calc > 0 ? calc : fallback);
           if (mins > 0 || item.motivo) {
@@ -906,7 +915,7 @@ export const MaintenanceDowntimeAnalyticsView: React.FC<MaintenanceDowntimeAnaly
             });
           }
         });
-      } else if (oMin > 0) {
+      } else if (oMin > 0 && !isRibbonStopExcludedFromAbatement(e.outrosMotivo, e.date)) {
         list.push({
           id: `rib-${e.id}-outros-single`,
           date: e.date,
@@ -924,18 +933,44 @@ export const MaintenanceDowntimeAnalyticsView: React.FC<MaintenanceDowntimeAnaly
       const totalRibbonStopped = Number(e.stoppedMinutes || 0);
       const uncategorized = Math.max(0, totalRibbonStopped - categorizedSum);
       if (uncategorized > 0 || (categorizedSum === 0 && e.stoppedReason && e.stoppedReason.trim())) {
-        const reasonText = cleanJustification(e.stoppedReason) || 'Parada Registrada (Fita)';
-        list.push({
-          id: `rib-${e.id}-legacy`,
-          date: e.date,
-          machine: mId,
-          sector: 'Corte de Fita',
-          shift,
-          operator,
-          category: inferStopCategoryFromReason(reasonText),
-          reason: reasonText,
-          minutes: Math.round(uncategorized > 0 ? uncategorized : totalRibbonStopped),
-        });
+        const legList = parseStopsJSON(e.stoppedReason);
+        if (legList.length > 0 && e.stoppedReason?.trim().startsWith('[')) {
+          const fallback = (uncategorized > 0 ? uncategorized : totalRibbonStopped) / legList.length;
+          legList.forEach((item, idx) => {
+            if (item.noGoalAbatement || isRibbonStopExcludedFromAbatement(item.motivo, e.date)) return;
+            const calc = item.durationMinutes && item.durationMinutes > 0 ? item.durationMinutes : getDiffMin(item.de, item.ate);
+            const mins = Math.round(calc > 0 ? calc : fallback);
+            if (mins > 0 || item.motivo) {
+              const rText = item.motivo || 'Parada Registrada (Fita)';
+              list.push({
+                id: `rib-${e.id}-legacy-${idx}`,
+                date: e.date,
+                machine: mId,
+                sector: 'Corte de Fita',
+                shift,
+                operator,
+                category: inferStopCategoryFromReason(rText),
+                reason: rText,
+                minutes: mins,
+                de: item.de,
+                ate: item.ate,
+              });
+            }
+          });
+        } else if (!isRibbonStopExcludedFromAbatement(e.stoppedReason, e.date)) {
+          const reasonText = cleanJustification(e.stoppedReason) || 'Parada Registrada (Fita)';
+          list.push({
+            id: `rib-${e.id}-legacy`,
+            date: e.date,
+            machine: mId,
+            sector: 'Corte de Fita',
+            shift,
+            operator,
+            category: inferStopCategoryFromReason(reasonText),
+            reason: reasonText,
+            minutes: Math.round(uncategorized > 0 ? uncategorized : totalRibbonStopped),
+          });
+        }
       }
     });
 
@@ -998,21 +1033,10 @@ export const MaintenanceDowntimeAnalyticsView: React.FC<MaintenanceDowntimeAnaly
             const customNoWork = Number(e.stoppedMinutes || 0);
             noWorkMin += customNoWork > 0 ? Math.min(slotDur, customNoWork) : slotDur;
           } else {
-            const mMin = Number(e.manutencaoMin || 0);
-            const pMin = Number(e.processoMin || 0);
-            const oMin = Number(e.outrosMin || 0);
-            const catSum = mMin + pMin + oMin;
-            const legacyExtra = Math.max(0, Number(e.stoppedMinutes || 0) - catSum);
-
-            manutMin += mMin;
-            procMin += pMin;
-            outrosMin += oMin;
-            if (legacyExtra > 0) {
-              const inf = inferStopCategoryFromReason(e.stoppedReason || '');
-              if (inf === 'Manutenção') manutMin += legacyExtra;
-              else if (inf === 'Processo') procMin += legacyExtra;
-              else outrosMin += legacyExtra;
-            }
+            const eff = getRibbonEffectiveCategoryStops(e);
+            manutMin += eff.manutMin;
+            procMin += eff.procMin;
+            outrosMin += eff.outrosMin;
           }
 
           actualProduction += Number(e.producedM2 || 0);

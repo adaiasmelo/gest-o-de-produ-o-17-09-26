@@ -9,6 +9,7 @@ import {
   Tooltip as RechartsTooltip, Legend, PieChart, Pie, Cell, ComposedChart, Area, Line, ReferenceLine
 } from 'recharts';
 import { ProductionEntry, RibbonCuttingEntry } from '../types';
+import { getRibbonEffectiveCategoryStops } from '../utils/bonusRuleHelpers';
 
 interface DowntimeAnalyticsModalProps {
   isOpen: boolean;
@@ -244,6 +245,8 @@ export const DowntimeAnalyticsModal: React.FC<DowntimeAnalyticsModalProps> = ({
     // Process Ribbon Cutting Entries (Corte de Fita)
     ribbonEntries.forEach(e => {
       if (!e || !e.date) return;
+      const eff = getRibbonEffectiveCategoryStops(e);
+      if (eff.totalDeductibleMin <= 0) return;
       const year = e.date.substring(0, 4);
       const month = e.date.substring(5, 7);
       const machine = 'Corte de Fita';
@@ -255,7 +258,7 @@ export const DowntimeAnalyticsModal: React.FC<DowntimeAnalyticsModalProps> = ({
           id: `ribbon-${e.id}-stop`,
           reason: e.stoppedReason.trim(),
           category: 'Outros',
-          minutes: Number(e.stoppedMinutes || 0),
+          minutes: eff.totalDeductibleMin,
           date: e.date,
           year,
           month,

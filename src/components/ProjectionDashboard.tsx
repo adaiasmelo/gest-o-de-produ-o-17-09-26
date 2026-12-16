@@ -21,9 +21,17 @@ import {
   formatAvailabilityMinutesShort,
   formatAvailabilityHoursDecimal,
 } from '../utils/plantAvailabilityUtils';
+import { getRibbonEffectiveCategoryStops } from '../utils/bonusRuleHelpers';
 import { CompanyNoticeModal } from './CompanyNoticeModal';
 import { WeeklyProductionSummaryModal } from './WeeklyProductionSummaryModal';
 import { QualityProjectionSlide } from './QualityProjectionSlide';
+import {
+  DowntimeOverviewSlide,
+  DowntimeSectorsDailySlide,
+  DowntimeParetoSlide,
+  DOWNTIME_SECTORS_STEPS,
+  DOWNTIME_PARETO_STEPS,
+} from './DowntimeProjectionSlides';
 import { Plus, Megaphone, CheckCircle2, FileText, Camera, Upload, Trash2, Presentation } from 'lucide-react';
 
 interface ProjectionDashboardProps {
@@ -65,7 +73,7 @@ interface ProjectionDashboardProps {
   onChangeSlideDuration?: (nextDuration: number) => void;
 }
 
-const DEFAULT_SLIDE_ORDER = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+const DEFAULT_SLIDE_ORDER = [0, 1, 2, 3, 4, 5, 11, 12, 6, 7, 8, 9, 10];
 const SLIDE_ORDER_STORAGE_KEY = 'manupackaging_projection_slide_order';
 const SLIDE_ARCHIVED_STORAGE_KEY = 'manupackaging_projection_archived_slides';
 const SLIDE_DURATION_STORAGE_KEY = 'manupackaging_projection_slide_duration';
@@ -82,7 +90,9 @@ const SLIDE_TITLES_BY_ID: Record<number, string> = {
   2: 'Disponibilidade da Planta (%)',
   3: 'Setor Corte de Fita',
   4: 'Tendência Evolutiva (MoM/YoY)',
-  5: 'Histórico de parada de máquina',
+  5: 'Paradas de Máquina · Visão Geral',
+  11: 'Paradas · Diário & Setores',
+  12: 'Paradas · Pareto de Motivos',
   6: 'Eco B vs Tubetes Eco B',
   7: 'Ranking de Operadores',
   8: 'Avisos de RH',
@@ -90,19 +100,32 @@ const SLIDE_TITLES_BY_ID: Record<number, string> = {
   10: 'Gestão da Qualidade',
 };
 
+const VALID_SLIDE_IDS_SET = new Set<number>(DEFAULT_SLIDE_ORDER);
+
 const normalizeSlideOrder = (raw: unknown): number[] => {
   if (!Array.isArray(raw)) return [...DEFAULT_SLIDE_ORDER];
   const validSet = new Set<number>();
   const cleaned: number[] = [];
   for (const item of raw) {
     const num = Number(item);
-    if (Number.isInteger(num) && num >= 0 && num < DEFAULT_SLIDE_ORDER.length && !validSet.has(num)) {
+    if (Number.isInteger(num) && VALID_SLIDE_IDS_SET.has(num) && !validSet.has(num)) {
       validSet.add(num);
       cleaned.push(num);
     }
   }
   for (const id of DEFAULT_SLIDE_ORDER) {
-    if (!validSet.has(id)) cleaned.push(id);
+    if (!validSet.has(id)) {
+      if (id === 11 && validSet.has(5)) {
+        cleaned.splice(cleaned.indexOf(5) + 1, 0, id);
+      } else if (id === 12 && validSet.has(11)) {
+        cleaned.splice(cleaned.indexOf(11) + 1, 0, id);
+      } else if (id === 12 && validSet.has(5)) {
+        cleaned.splice(cleaned.indexOf(5) + 1, 0, id);
+      } else {
+        cleaned.push(id);
+      }
+      validSet.add(id);
+    }
   }
   return cleaned;
 };
@@ -113,7 +136,7 @@ const normalizeArchivedSlides = (raw: unknown): number[] => {
   const cleaned: number[] = [];
   for (const item of raw) {
     const num = Number(item);
-    if (Number.isInteger(num) && num >= 0 && num < DEFAULT_SLIDE_ORDER.length && !validSet.has(num)) {
+    if (Number.isInteger(num) && VALID_SLIDE_IDS_SET.has(num) && !validSet.has(num)) {
       validSet.add(num);
       cleaned.push(num);
     }
@@ -485,6 +508,8 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
   const [activeRhIndex, setActiveRhIndex] = useState<number>(0);
   const [activeSafetyIndex, setActiveSafetyIndex] = useState<number>(0);
   const [activeQualityPage, setActiveQualityPage] = useState<0 | 1>(0);
+  const [downtimeSectorsStep, setDowntimeSectorsStep] = useState<number>(0);
+  const [downtimeParetoStep, setDowntimeParetoStep] = useState<number>(0);
 
   // Auto-rotate RH notices within Slide 8 if multiple notices exist
   useEffect(() => {
@@ -592,34 +617,67 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
     }
   };
 
-  // Auto-play slides logic (respeita a ordem personalizada, ignora telas arquivadas e alterna sub-telas do Slide 10)
+  // Auto-play countdown tick (StrictMode-safe: apenas decrementa até 0)
   useEffect(() => {
     if (!isAutoPlay || viewMode === 'grid') return;
-    if (visibleSlideOrder.length <= 1 && activeSlideId !== 10) return;
+    if (visibleSlideOrder.length <= 1 && activeSlideId !== 10 && activeSlideId !== 11 && activeSlideId !== 12) return;
 
     const interval = setInterval(() => {
-      setTimeRemaining((prev) => {
-        if (prev <= 1) {
-          if (visibleSlideOrder.length > 1) {
-            setCurrentSlide((slide) => {
-              const nextPos = (slide + 1) % visibleSlideOrder.length;
-              const nextId = visibleSlideOrder[nextPos];
-              if (nextId === 8) setActiveRhIndex(0);
-              if (nextId === 9) setActiveSafetyIndex(0);
-              if (nextId === 10) setActiveQualityPage(0);
-              return nextPos;
-            });
-          } else if (activeSlideId === 10) {
-            setActiveQualityPage((p) => (p === 0 ? 1 : 0));
-          }
-          return slideDuration;
-        }
-        return prev - 1;
-      });
+      setTimeRemaining((prev) => (prev > 0 ? prev - 1 : 0));
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [isAutoPlay, slideDuration, viewMode, visibleSlideOrder, activeSlideId]);
+  }, [isAutoPlay, viewMode, visibleSlideOrder.length, activeSlideId]);
+
+  // Transição sincronizada ao zerar o cronômetro:
+  // - Slide 11 alterna automaticamente os 4 estágios (Máquinas % -> Diário % -> Máquinas Min -> Diário Min) antes de ir ao Slide 12
+  // - Slide 12 alterna automaticamente os 10 estágios do Pareto (Freq, Tempo, Todas, Manutenção e cada uma das 6 máquinas) antes de avançar
+  useEffect(() => {
+    if (!isAutoPlay || viewMode === 'grid') return;
+    if (timeRemaining > 0) return;
+
+    if (activeSlideId === 11) {
+      if (downtimeSectorsStep < DOWNTIME_SECTORS_STEPS.length - 1) {
+        setDowntimeSectorsStep((s) => s + 1);
+        setTimeRemaining(slideDuration);
+        return;
+      }
+      setDowntimeSectorsStep(0);
+    } else if (activeSlideId === 12) {
+      if (downtimeParetoStep < DOWNTIME_PARETO_STEPS.length - 1) {
+        setDowntimeParetoStep((s) => s + 1);
+        setTimeRemaining(slideDuration);
+        return;
+      }
+      setDowntimeParetoStep(0);
+    }
+
+    if (visibleSlideOrder.length > 1) {
+      setCurrentSlide((slide) => {
+        const nextPos = (slide + 1) % visibleSlideOrder.length;
+        const nextId = visibleSlideOrder[nextPos];
+        if (nextId === 8) setActiveRhIndex(0);
+        if (nextId === 9) setActiveSafetyIndex(0);
+        if (nextId === 10) setActiveQualityPage(0);
+        if (nextId === 11) setDowntimeSectorsStep(0);
+        if (nextId === 12) setDowntimeParetoStep(0);
+        return nextPos;
+      });
+    } else if (activeSlideId === 10) {
+      setActiveQualityPage((p) => (p === 0 ? 1 : 0));
+    }
+
+    setTimeRemaining(slideDuration);
+  }, [
+    timeRemaining,
+    isAutoPlay,
+    viewMode,
+    activeSlideId,
+    downtimeSectorsStep,
+    downtimeParetoStep,
+    visibleSlideOrder,
+    slideDuration,
+  ]);
 
   // Reset timer on manual slide change or duration change
   const handleSlideChange = (newSlidePos: number) => {
@@ -631,6 +689,8 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
     if (targetId === 8) setActiveRhIndex(0);
     if (targetId === 9) setActiveSafetyIndex(0);
     if (targetId === 10) setActiveQualityPage(0);
+    if (targetId === 11) setDowntimeSectorsStep(0);
+    if (targetId === 12) setDowntimeParetoStep(0);
   };
 
   const handleDurationChange = (newDuration: number) => {
@@ -1008,12 +1068,10 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
         else ribbonDailyMap[r.date].outros += prod;
       }
 
-      const mMin = r.manutencaoMin || 0;
-      const pMin = r.processoMin || 0;
-      const oMin = r.outrosMin || (mMin === 0 && pMin === 0 && r.stoppedMinutes ? r.stoppedMinutes : 0);
-      ribbonManutencaoMin += mMin;
-      ribbonProcessoMin += pMin;
-      ribbonOutrosMin += oMin;
+      const effStops = getRibbonEffectiveCategoryStops(r);
+      ribbonManutencaoMin += effStops.manutMin;
+      ribbonProcessoMin += effStops.procMin;
+      ribbonOutrosMin += effStops.outrosMin;
 
       if (r.operator && r.operator.trim() && prod > 0) {
         const opName = r.operator.trim();
@@ -3532,145 +3590,47 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                   </div>
                 )}
 
-                {/* SLIDE 5: HISTÓRICO DE PARADA DE MÁQUINA (EXTRUSÃO + CORTE DE FITA) */}
+                {/* SLIDE 5: PARADAS DE MÁQUINA (1/3) — VISÃO GERAL DA PLANTA + DISPONIBILIDADE & OEE */}
                 {activeSlideId === 5 && (
-                  <div className="w-full flex-1 flex flex-col justify-between gap-2.5 md:gap-3 h-full min-h-0 overflow-hidden">
-                    <div className="flex items-center justify-between border-b-2 border-[#005A7D]/20 pb-2 shrink-0 relative">
-                      <div className="flex items-center gap-3">
-                        <span className="w-2 h-7 bg-gradient-to-b from-[#005A7D] to-[#A8D419] rounded-xs shrink-0" />
-                        <h2 className="text-lg md:text-2xl lg:text-3xl font-black text-[#003E58] uppercase tracking-tight flex items-center gap-2.5">
-                          <Clock className="w-6 h-6 md:w-7 md:h-7 text-rose-600" /> Histórico de Parada de Máquina
-                        </h2>
-                      </div>
-                      <span className="hidden sm:inline-block text-xs md:text-sm font-mono font-black text-[#005A7D] uppercase tracking-widest">
-                        Extrusão &amp; Corte de Fita · Gestão de Paradas
-                      </span>
-                      <div className="absolute bottom-[-2px] left-0 w-40 h-[3px] bg-[#A8D419]" />
-                    </div>
+                  <DowntimeOverviewSlide
+                    productionData={productionData}
+                    ribbonEntries={ribbonEntries}
+                    dashboardMonth={dashboardMonth}
+                    availableShifts={availableShifts}
+                    isTvMode={effectiveTvMode}
+                  />
+                )}
 
-                    {/* TOP: Chart occupying upper area */}
-                    <div className="w-full flex-1 flex flex-col justify-between bg-white border border-[#005A7D]/25 rounded-2xl shadow-sm min-h-0 overflow-hidden">
-                      <div className="bg-gradient-to-r from-[#003E58] via-[#005A7D] to-[#007399] border-b-2 border-[#A8D419] px-4 py-2 flex items-center justify-between shrink-0 flex-wrap gap-2">
-                        <h3 className="text-xs md:text-sm lg:text-base font-black text-white uppercase tracking-wider flex items-center gap-2">
-                          <Activity className="w-4 h-4 md:w-5 md:h-5 text-[#C5F028]" /> Distribuição Mensal de Minutos Parados (Extrusão)
-                        </h3>
-                        <div className="flex items-center gap-4 text-xs md:text-sm font-extrabold text-white">
-                          <span className="flex items-center gap-1.5 text-rose-200">
-                            <span className="w-3 h-3 rounded-xs bg-rose-500"></span> Manutenção
-                          </span>
-                          <span className="flex items-center gap-1.5 text-amber-200">
-                            <span className="w-3 h-3 rounded-xs bg-amber-500"></span> Processo
-                          </span>
-                          <span className="flex items-center gap-1.5 text-[#CBE7F2]">
-                            <span className="w-3 h-3 rounded-xs bg-[#3895B8]"></span> Outros
-                          </span>
-                        </div>
-                      </div>
+                {/* SLIDE 11: PARADAS DE MÁQUINA (2/3) — EVOLUÇÃO DIÁRIA MANUTENÇÃO + EXTRUSÃO & CORTE DE FITA */}
+                {activeSlideId === 11 && (
+                  <DowntimeSectorsDailySlide
+                    productionData={productionData}
+                    ribbonEntries={ribbonEntries}
+                    dashboardMonth={dashboardMonth}
+                    availableShifts={availableShifts}
+                    isTvMode={effectiveTvMode}
+                    activeStep={downtimeSectorsStep}
+                    onChangeStep={(nextStep) => {
+                      setDowntimeSectorsStep(nextStep);
+                      setTimeRemaining(slideDuration);
+                    }}
+                  />
+                )}
 
-                      <div className="w-full flex-1 min-h-0 p-2 md:p-3">
-                        <ResponsiveContainer width="100%" height="100%">
-                          <BarChart data={metrics.monthlyTimelineData} margin={{ top: 25, right: 20, left: 10, bottom: 0 }}>
-                            <CartesianGrid strokeDasharray="3 3" stroke="#D2E4EC" vertical={false} />
-                            <XAxis dataKey="fullLabel" stroke="#005A7D" tick={{ fill: '#042838', fontSize: 13, fontWeight: 800 }} />
-                            <YAxis stroke="#005A7D" tick={{ fill: '#003E58', fontSize: 13, fontWeight: 700 }} tickFormatter={(val: number) => `${val} min`} />
-                            <Tooltip
-                              contentStyle={{ backgroundColor: '#ffffff', borderColor: '#005A7D', borderRadius: '0.75rem', fontSize: '14px', fontWeight: 'bold' }}
-                              formatter={(value: number, name: string) => [`${value} min (${(value / 60).toFixed(1)} h)`, name]}
-                            />
-                            <Bar dataKey="manutencao" name="Manutenção" fill="#DC2626" stackId="stoppage" radius={[0, 0, 0, 0]} />
-                            <Bar dataKey="processo" name="Processo" fill="#D97706" stackId="stoppage" radius={[0, 0, 0, 0]} />
-                            <Bar dataKey="outros" name="Outros" fill="#3895B8" stackId="stoppage" radius={[6, 6, 0, 0]}>
-                              <LabelList
-                                dataKey="paradasTotal"
-                                position="top"
-                                formatter={(val: number) => (val > 0 ? `${val} min` : '')}
-                                style={{ fontSize: 13, fontWeight: 900, fill: '#991B1B' }}
-                              />
-                            </Bar>
-                          </BarChart>
-                        </ResponsiveContainer>
-                      </div>
-                    </div>
-
-                    {/* BOTTOM: 12-Col Breakdown (Extrusão Total + Extrusão Categorias + Corte de Fita) */}
-                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 w-full shrink-0 lg:h-[156px] xl:h-[168px]">
-                      {/* Total Extrusão Card (3 cols) */}
-                      <div className="lg:col-span-3 bg-white border border-[#005A7D]/25 rounded-2xl shadow-sm flex flex-col justify-between h-full overflow-hidden">
-                        <div className="bg-[#991B1B] border-b-2 border-[#A8D419] px-3.5 py-1.5 shrink-0">
-                          <span className="text-[11px] font-black text-white uppercase tracking-wider block">
-                            Indisponibilidade Extrusão
-                          </span>
-                        </div>
-                        <div className="px-3.5 text-3xl lg:text-4xl font-mono tabular-nums font-black text-rose-700 my-auto leading-none">
-                          {metrics.totalParadasMin} <span className="text-sm lg:text-base font-black text-rose-600">min</span>
-                        </div>
-                        <p className="bg-rose-50 text-xs font-extrabold text-[#042838] border-t border-rose-200 px-3.5 py-1.5 flex justify-between items-center shrink-0">
-                          <span>Equivalente:</span>
-                          <strong className="text-rose-800 font-mono tabular-nums font-black text-sm lg:text-base">{metrics.totalParadasHoras} h</strong>
-                        </p>
-                      </div>
-
-                      {/* Detalhamento Extrusão (5 cols) */}
-                      <div className="lg:col-span-5 bg-white border border-[#005A7D]/25 rounded-2xl shadow-sm flex flex-col justify-between h-full overflow-hidden">
-                        <div className="bg-[#005A7D] border-b-2 border-[#A8D419] px-3.5 py-1.5 shrink-0">
-                          <h4 className="text-[11px] font-black text-white uppercase tracking-wider">
-                            Detalhamento Extrusão (Mês)
-                          </h4>
-                        </div>
-                        <div className="grid grid-cols-3 divide-x divide-[#005A7D]/15 flex-1">
-                          <div className="flex flex-col justify-between p-2.5 bg-rose-50/40">
-                            <div>
-                              <span className="text-[11px] font-black text-rose-900 uppercase block">Manutenção</span>
-                              <span className="text-[9px] font-bold text-slate-600 uppercase">Corret./Prev.</span>
-                            </div>
-                            <span className="text-xl lg:text-2xl font-mono tabular-nums font-black text-rose-700 leading-none">{metrics.totalManutencaoMin}<span className="text-xs ml-0.5">m</span></span>
-                          </div>
-
-                          <div className="flex flex-col justify-between p-2.5 bg-amber-50/40">
-                            <div>
-                              <span className="text-[11px] font-black text-amber-900 uppercase block">Processo</span>
-                              <span className="text-[9px] font-bold text-slate-600 uppercase">Ajustes/Trocas</span>
-                            </div>
-                            <span className="text-xl lg:text-2xl font-mono tabular-nums font-black text-amber-700 leading-none">{metrics.totalProcessoMin}<span className="text-xs ml-0.5">m</span></span>
-                          </div>
-
-                          <div className="flex flex-col justify-between p-2.5 bg-[#E7F3F8]/60">
-                            <div>
-                              <span className="text-[11px] font-black text-[#003E58] uppercase block">Outros</span>
-                              <span className="text-[9px] font-bold text-slate-600 uppercase">Diversos</span>
-                            </div>
-                            <span className="text-xl lg:text-2xl font-mono tabular-nums font-black text-[#005A7D] leading-none">{metrics.totalOutrosMin}<span className="text-xs ml-0.5">m</span></span>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Paradas Setor Corte de Fita (4 cols) */}
-                      <div className="lg:col-span-4 bg-white border-2 border-[#A8D419] rounded-2xl shadow-sm flex flex-col justify-between h-full overflow-hidden">
-                        <div className="bg-gradient-to-r from-[#003E58] to-[#005A7D] border-b-2 border-[#A8D419] px-3.5 py-1.5 flex items-center justify-between shrink-0">
-                          <span className="text-[11px] font-black text-[#C5F028] uppercase tracking-wider">
-                            Paradas · Corte de Fita (Mês)
-                          </span>
-                          <span className="text-xs font-mono tabular-nums font-black text-white bg-white/15 px-2 py-0.5 rounded">
-                            {metrics.ribbonTotalParadasHoras} h
-                          </span>
-                        </div>
-                        <div className="px-3.5 py-1.5 flex items-baseline justify-between my-auto">
-                          <div className="text-2xl lg:text-3xl font-mono tabular-nums font-black text-[#003E58] leading-none">
-                            {metrics.ribbonTotalParadasMin} <span className="text-xs font-black text-[#005A7D]">min</span>
-                          </div>
-                          <div className="flex items-center gap-2 text-[11px] font-mono tabular-nums font-black">
-                            <span className="text-rose-700 bg-rose-50 px-1.5 py-0.5 rounded border border-rose-200" title="Manutenção">M: {metrics.ribbonManutencaoMin}m</span>
-                            <span className="text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200" title="Processo">P: {metrics.ribbonProcessoMin}m</span>
-                            <span className="text-[#005A7D] bg-[#E7F3F8] px-1.5 py-0.5 rounded border border-[#005A7D]/20" title="Outros">O: {metrics.ribbonOutrosMin}m</span>
-                          </div>
-                        </div>
-                        <div className="bg-[#F3FBE3] border-t border-[#A8D419]/50 px-3.5 py-1 text-[11px] font-extrabold text-[#003E58] flex items-center justify-between shrink-0">
-                          <span>Lintech · Ghezzi · Wultec</span>
-                          <span className="font-black text-[#4B7000] uppercase">Mês Atual</span>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
+                {/* SLIDE 12: PARADAS DE MÁQUINA (3/3) — PARETO DE MOTIVOS DE PARADA (80/20) */}
+                {activeSlideId === 12 && (
+                  <DowntimeParetoSlide
+                    productionData={productionData}
+                    ribbonEntries={ribbonEntries}
+                    dashboardMonth={dashboardMonth}
+                    availableShifts={availableShifts}
+                    isTvMode={effectiveTvMode}
+                    activeStep={downtimeParetoStep}
+                    onChangeStep={(nextStep) => {
+                      setDowntimeParetoStep(nextStep);
+                      setTimeRemaining(slideDuration);
+                    }}
+                  />
                 )}
 
                 {/* SLIDE 6: CORRELAÇÃO ESTRUTURADA: ECO B VS TUBETES ECO B */}

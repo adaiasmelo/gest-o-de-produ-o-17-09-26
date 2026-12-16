@@ -2,6 +2,7 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { RibbonCuttingEntry, ProductionEntry, SystemUser } from '../types';
 import { calcJumboUnits, formatJumboUnits, getRibbonMachineGoal, getRibbonTotalGoal } from './ribbonGoalsUtils';
+import { getRibbonEffectiveCategoryStops } from './bonusRuleHelpers';
 
 interface RibbonReportParams {
   dashboardMonth: string;
@@ -413,7 +414,7 @@ export const generateRibbonMonthlyReportPDF = async ({
       rejectedM2 += nc.total;
       tipo1M2 += nc.tipo1;
       tipo2M2 += nc.tipo2;
-      stopsMin += (e.stoppedMinutes || 0) || ((e.manutencaoMin || 0) + (e.processoMin || 0) + (e.outrosMin || 0));
+      stopsMin += getRibbonEffectiveCategoryStops(e).totalDeductibleMin;
     });
 
     const monthGross = m.month + rejectedM2;
@@ -535,7 +536,7 @@ export const generateRibbonMonthlyReportPDF = async ({
     shiftMap[sName].rejected += pRej;
     shiftMap[sName].gross += pNet + pRej;
     shiftMap[sName].waste += getRibbonEntryWasteWeight(e);
-    shiftMap[sName].stops += (e.stoppedMinutes || 0) || ((e.manutencaoMin || 0) + (e.processoMin || 0) + (e.outrosMin || 0));
+    shiftMap[sName].stops += getRibbonEffectiveCategoryStops(e).totalDeductibleMin;
   });
 
   const shiftList = Object.values(shiftMap);
@@ -650,10 +651,11 @@ export const generateRibbonMonthlyReportPDF = async ({
     op.waste += getRibbonEntryWasteWeight(e);
     op.jumbo += (e.jumboM2 || 0);
     op.rolls += getRibbonEntryRollsCount(e);
-    op.manut += (e.manutencaoMin || 0);
-    op.proc += (e.processoMin || 0);
-    op.outros += (e.outrosMin || 0);
-    op.stops += (e.stoppedMinutes || 0) || ((e.manutencaoMin || 0) + (e.processoMin || 0) + (e.outrosMin || 0));
+    const eff = getRibbonEffectiveCategoryStops(e);
+    op.manut += eff.manutMin;
+    op.proc += eff.procMin;
+    op.outros += eff.outrosMin;
+    op.stops += eff.totalDeductibleMin;
   });
 
   const opList = Object.values(opMap).sort((a, b) => b.prod - a.prod);
@@ -761,9 +763,10 @@ export const generateRibbonMonthlyReportPDF = async ({
     let mProc = 0;
     let mOutros = 0;
     currentMonthEntries.filter(e => isMachineMatch(e.machine, mKey as any)).forEach(e => {
-      mManut += (e.manutencaoMin || 0);
-      mProc += (e.processoMin || 0);
-      mOutros += (e.outrosMin || 0);
+      const eff = getRibbonEffectiveCategoryStops(e);
+      mManut += eff.manutMin;
+      mProc += eff.procMin;
+      mOutros += eff.outrosMin;
     });
     const totalM = mManut + mProc + mOutros;
     const label = mKey === 'ghezzi' ? 'Ghezzi' : mKey === 'lintech' ? 'Lintech' : 'Wultec';
@@ -1101,7 +1104,7 @@ export const generateIntegratedMonthlyReportPDF = async ({
       ribMacMap[mKey].waste += getRibbonEntryWasteWeight(e);
       ribMacMap[mKey].wasteM2 += wM2;
       ribMacMap[mKey].rolls += getRibbonEntryRollsCount(e);
-      ribMacMap[mKey].stops += (e.stoppedMinutes || 0) || ((e.manutencaoMin || 0) + (e.processoMin || 0) + (e.outrosMin || 0));
+      ribMacMap[mKey].stops += getRibbonEffectiveCategoryStops(e).totalDeductibleMin;
     }
   });
 
@@ -1844,7 +1847,7 @@ export const generateIntegratedMonthlyReportPDF = async ({
     ribOps[op].waste += getRibbonEntryWasteWeight(e);
     ribOps[op].wasteM2 += wM2;
     ribOps[op].rolls += getRibbonEntryRollsCount(e);
-    ribOps[op].stops += (e.stoppedMinutes || 0) || ((e.manutencaoMin || 0) + (e.processoMin || 0) + (e.outrosMin || 0));
+    ribOps[op].stops += getRibbonEffectiveCategoryStops(e).totalDeductibleMin;
   });
 
   const ribOpsList = Object.values(ribOps).sort((a, b) => b.prodNet - a.prodNet);

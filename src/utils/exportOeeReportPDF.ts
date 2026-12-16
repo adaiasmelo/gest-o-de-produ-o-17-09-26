@@ -1,5 +1,6 @@
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
+import { getRibbonEffectiveCategoryStops } from './bonusRuleHelpers';
 
 export interface OeeReportParams {
   productionData: any[];
@@ -176,16 +177,13 @@ export function calculateOeeMetrics(params: OeeReportParams): {
           return;
         }
 
-        const mMin = Number(e.manutencaoMin) || 0;
-        const pMin = Number(e.processoMin) || 0;
-        const oMin = Number(e.outrosMin) || 0;
-        const totalStop = Number(e.stoppedMinutes) || (mMin + pMin + oMin);
-        stoppedMin += totalStop;
-        manutMin += mMin;
-        procMin += pMin;
-        outrosMin += oMin;
+        const eff = getRibbonEffectiveCategoryStops(e);
+        stoppedMin += eff.totalDeductibleMin;
+        manutMin += eff.manutMin;
+        procMin += eff.procMin;
+        outrosMin += eff.outrosMin;
 
-        if (mMin > 0) failureCount += 1;
+        if (eff.manutMin > 0) failureCount += 1;
       });
     }
 

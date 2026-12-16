@@ -1850,7 +1850,7 @@ export const App: React.FC = () => {
         if (Array.isArray(parsed) && parsed.length > 0) return parsed;
       }
     } catch {}
-    return [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    return [0, 1, 2, 3, 4, 5, 11, 12, 6, 7, 8, 9, 10];
   });
 
   const handleChangeProjectionSlideOrder = useCallback((nextOrder: number[]) => {

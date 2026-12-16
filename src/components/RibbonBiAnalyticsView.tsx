@@ -11,6 +11,11 @@ import {
 } from 'recharts';
 import { RibbonCuttingEntry, Employee } from '../types';
 import { StoppageParetoCard } from './StoppageParetoCard';
+import {
+  getRibbonEffectiveCategoryStops,
+  isRibbonStopExcludedFromAbatement,
+  parseStopsFromField,
+} from '../utils/bonusRuleHelpers';
 
 interface RibbonBiAnalyticsViewProps {
   ribbonEntries: RibbonCuttingEntry[];
@@ -213,16 +218,13 @@ export const RibbonBiAnalyticsView: React.FC<RibbonBiAnalyticsViewProps> = ({
         acc[m].wasteM2 += calculateLostM2(e.wasteWeight || 0, e.jumboType || '');
       }
 
-      const mMin = e.manutencaoMin || 0;
-      const pMin = e.processoMin || 0;
-      const oMin = e.outrosMin || 0;
-      const entryTotalStoppage = (mMin || pMin || oMin) ? (mMin + pMin + oMin) : (e.stoppedMinutes || 0);
+      const eff = getRibbonEffectiveCategoryStops(e);
 
-      acc[m].manutencaoMin += mMin;
-      acc[m].processoMin += pMin;
-      acc[m].outrosMin += oMin;
-      acc[m].totalStoppage += entryTotalStoppage;
-      acc[m].stoppedMinutes += entryTotalStoppage;
+      acc[m].manutencaoMin += eff.manutMin;
+      acc[m].processoMin += eff.procMin;
+      acc[m].outrosMin += eff.outrosMin;
+      acc[m].totalStoppage += eff.totalDeductibleMin;
+      acc[m].stoppedMinutes += eff.totalDeductibleMin;
 
       // Handle items-specific jumbo items list
       if (e.jumboItems && e.jumboItems.length > 0) {
@@ -414,10 +416,7 @@ export const RibbonBiAnalyticsView: React.FC<RibbonBiAnalyticsViewProps> = ({
     { id: 'jumboM2', label: 'Jumbo Consumido (m²)', getValue: (e: RibbonCuttingEntry) => e.jumboM2 || 0, formatter: (val: number) => val.toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' m²' },
     { id: 'rollsCount', label: 'Quantidade de Rolos Produzidos', getValue: (e: RibbonCuttingEntry) => e.rollsCount || 0, formatter: (val: number) => val.toLocaleString('pt-BR', { maximumFractionDigits: 0 }) + ' un' },
     { id: 'stoppedMinutes', label: 'Tempo sob Paradas (min)', getValue: (e: RibbonCuttingEntry) => {
-      const mMin = e.manutencaoMin || 0;
-      const pMin = e.processoMin || 0;
-      const oMin = e.outrosMin || 0;
-      return (mMin + pMin + oMin) > 0 ? (mMin + pMin + oMin) : (e.stoppedMinutes || 0);
+      return getRibbonEffectiveCategoryStops(e).totalDeductibleMin;
     }, formatter: formatMinutes },
     { id: 'rate_rejeito', label: 'Índice de Não Conforme (%)', getValue: null, formatter: (val: number) => `${val.toFixed(2).replace('.', ',')}%` },
     { id: 'rate_yield', label: 'Rendimento / Aproveitamento (%)', getValue: null, formatter: (val: number) => `${val.toFixed(2).replace('.', ',')}%` },
@@ -483,28 +482,42 @@ export const RibbonBiAnalyticsView: React.FC<RibbonBiAnalyticsViewProps> = ({
       let totalMinutes = 0;
 
       ribbonEntries.filter(e => e.date.startsWith(mStr)).forEach(e => {
-        const mMin = e.manutencaoMin || 0;
-        const pMin = e.processoMin || 0;
-        const oMin = e.outrosMin || 0;
-        const entryTotal = (mMin || pMin || oMin) ? (mMin + pMin + oMin) : (e.stoppedMinutes || 0);
+        const eff = getRibbonEffectiveCategoryStops(e);
+        const entryTotal = eff.totalDeductibleMin;
 
         if (entryTotal > 0) {
           totalMinutes += entryTotal;
-          if (mMin > 0) {
-            const r = e.manutencaoMotivo || 'Manutenção Corretiva / Ajuste';
-            reasons[r] = (reasons[r] || 0) + mMin;
-          }
-          if (pMin > 0) {
-            const r = e.processoMotivo || 'Processo / Regulagem do Cabeçote';
-            reasons[r] = (reasons[r] || 0) + pMin;
-          }
-          if (oMin > 0) {
-            const r = e.outrosMotivo || 'Outros Motivos Operacionais';
-            reasons[r] = (reasons[r] || 0) + oMin;
-          }
-          if (!mMin && !pMin && !oMin) {
-            const r = e.stoppedReason || 'Não justificado';
-            reasons[r] = (reasons[r] || 0) + entryTotal;
+
+          if (e.isNoWorkDay) {
+            const nwLabel = (e.noWorkReason || e.stoppedReason || 'Máquina Parada (Dia Sem Produção)').trim();
+            reasons[nwLabel] = (reasons[nwLabel] || 0) + entryTotal;
+          } else {
+            const addCategoryItems = (motivo: string | undefined, rawMin: number | undefined, effMin: number, fallbackLabel: string) => {
+              if (effMin <= 0) return;
+              const items = parseStopsFromField(motivo, rawMin || 0).filter(
+                (p) => !p.noGoalAbatement && !isRibbonStopExcludedFromAbatement(p.rawCombinedText || p.motivo, e.date)
+              );
+              if (items.length > 0) {
+                items.forEach((p) => {
+                  const dur = Math.max(0, Number(p.durationMinutes) || 0);
+                  if (dur > 0) {
+                    const label = (p.motivo || fallbackLabel).trim();
+                    reasons[label] = (reasons[label] || 0) + dur;
+                  }
+                });
+              } else {
+                const label = (motivo && !motivo.trim().startsWith('[') ? motivo.trim() : '') || fallbackLabel;
+                reasons[label] = (reasons[label] || 0) + effMin;
+              }
+            };
+
+            addCategoryItems(e.manutencaoMotivo, e.manutencaoMin, eff.manutMin, 'Manutenção Corretiva / Ajuste');
+            addCategoryItems(e.processoMotivo, e.processoMin, eff.procMin, 'Processo / Regulagem do Cabeçote');
+            addCategoryItems(e.outrosMotivo, e.outrosMin, eff.outrosMin, 'Outros Motivos Operacionais');
+
+            if (!(e.manutencaoMin || 0) && !(e.processoMin || 0) && !(e.outrosMin || 0)) {
+              addCategoryItems(e.stoppedReason, e.stoppedMinutes, entryTotal, 'Não justificado');
+            }
           }
 
           const mach = e.machine || 'Cortadeira Padrão';

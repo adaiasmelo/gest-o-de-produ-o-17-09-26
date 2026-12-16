@@ -1672,3 +1672,100 @@ export const evaluateEmployeeDailyGoalEntry = (entry: any): DailyGoalAuditItem =
   };
 };
 
+export interface RibbonEffectiveCategoryStopsResult {
+  manutMin: number;
+  procMin: number;
+  outrosMin: number;
+  totalDeductibleMin: number;
+}
+
+/**
+ * Retorna true se a parada de Corte de Fita NÃO deve abater meta/disponibilidade
+ * (Intervalo / Refeição em qualquer data, ou Troca de Jumbo a partir de 01/11/2026).
+ */
+export const isRibbonStopExcludedFromAbatement = (
+  reasonText?: string,
+  dateStr?: string
+): boolean => {
+  if (!reasonText) return false;
+  if (isBreakOrMealStoppage(reasonText)) return true;
+  const isFromNov2026 = !dateStr || dateStr >= BONUS_RULES_EFFECTIVE_DATE;
+  if (isFromNov2026 && isRibbonIncludedInGoalStoppage(reasonText)) return true;
+  return false;
+};
+
+/**
+ * Calcula os minutos efetivos de parada do Corte de Fita separados por categoria
+ * (Manutenção, Processo e Outros), já descontando Intervalo/Refeição, Troca de Jumbo
+ * (>= 01/11/2026) e paradas marcadas como `noGoalAbatement`.
+ */
+export const getRibbonEffectiveCategoryStops = (entry: {
+  date?: string;
+  manutencaoMin?: number;
+  processoMin?: number;
+  outrosMin?: number;
+  manutencaoMotivo?: string;
+  processoMotivo?: string;
+  outrosMotivo?: string;
+  stoppedMinutes?: number;
+  stoppedReason?: string;
+}): RibbonEffectiveCategoryStopsResult => {
+  const entryDate = entry?.date || '';
+
+  const evalCat = (motivo: string | undefined, storedVal: number | undefined): number => {
+    const storedMin = Math.max(0, Number(storedVal) || 0);
+    const parsed = parseStopsFromField(motivo, storedMin);
+    let parsedTotal = 0;
+    let deductible = 0;
+
+    if (parsed.length > 0) {
+      parsed.forEach((p) => {
+        const dur = Math.max(0, Number(p.durationMinutes) || 0);
+        if (dur <= 0) return;
+        parsedTotal += dur;
+        if (p.noGoalAbatement) return;
+        if (isRibbonStopExcludedFromAbatement(p.rawCombinedText || p.motivo, entryDate)) return;
+        deductible += dur;
+      });
+
+      if (storedMin > parsedTotal) {
+        const extra = storedMin - parsedTotal;
+        const isWholeExcluded =
+          typeof motivo === 'string' &&
+          !motivo.trim().startsWith('[') &&
+          isRibbonStopExcludedFromAbatement(motivo, entryDate);
+        if (!isWholeExcluded) {
+          deductible += extra;
+        }
+      }
+      return Math.round(deductible);
+    }
+
+    if (storedMin > 0 && !isRibbonStopExcludedFromAbatement(motivo, entryDate)) {
+      return Math.round(storedMin);
+    }
+    return 0;
+  };
+
+  const manutMin = evalCat(entry?.manutencaoMotivo, entry?.manutencaoMin);
+  const procMin = evalCat(entry?.processoMotivo, entry?.processoMin);
+  let outrosMin = evalCat(entry?.outrosMotivo, entry?.outrosMin);
+
+  const rawCategorized =
+    (Number(entry?.manutencaoMin) || 0) +
+    (Number(entry?.processoMin) || 0) +
+    (Number(entry?.outrosMin) || 0);
+  const uncategorized = Math.max(0, (Number(entry?.stoppedMinutes) || 0) - rawCategorized);
+  if (uncategorized > 0 && !isRibbonStopExcludedFromAbatement(entry?.stoppedReason, entryDate)) {
+    outrosMin += Math.round(uncategorized);
+  }
+
+  return {
+    manutMin,
+    procMin,
+    outrosMin,
+    totalDeductibleMin: manutMin + procMin + outrosMin,
+  };
+};
+
+
