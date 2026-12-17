@@ -26,6 +26,7 @@ import {
   COMMERCIAL_DURATION_MINUTES,
   COMMERCIAL_FLEXIBLE_DURATION_MINUTES,
   SHIFT_RULES,
+  getCommercialShiftSchedule,
   getCanonicalShiftCategory,
   calculateCommercialFlexibleEnd,
   calculateOvertimeHoursDetailed,
@@ -128,7 +129,7 @@ export const OvertimeRequests: React.FC<OvertimeRequestsProps> = ({
   const [shiftTypeChoice, setShiftTypeChoice] = useState<'Comercial' | 'Diurno' | 'Noturno'>('Comercial');
   const [isCommercialFlexible, setIsCommercialFlexible] = useState<boolean>(false);
   const [customFlexibleStart, setCustomFlexibleStart] = useState<string>('07:30');
-  const [calculatedNormalEnd, setCalculatedNormalEnd] = useState<string>('17:18');
+  const [calculatedNormalEnd, setCalculatedNormalEnd] = useState<string>('16:54');
   const [overtimeExplanation, setOvertimeExplanation] = useState<string>('');
   const [reasonCategory, setReasonCategory] = useState<string>(DOC076_REASON_CATEGORIES[0]);
   const [reasonDetails, setReasonDetails] = useState<string>('');
@@ -303,6 +304,10 @@ export const OvertimeRequests: React.FC<OvertimeRequestsProps> = ({
     return getPayrollCycleFromDate(date || new Date().toISOString().split('T')[0]);
   }, [date]);
 
+  const commercialScheduleForFormDate = useMemo(() => {
+    return getCommercialShiftSchedule(date || new Date().toISOString().split('T')[0]);
+  }, [date]);
+
   // Cálculo automático de horas estimadas baseado no Turno (Comercial, Diurno, Noturno) e Modalidade
   useEffect(() => {
     if (!autoCalculateHours || !startTime || !endTime) return;
@@ -314,7 +319,8 @@ export const OvertimeRequests: React.FC<OvertimeRequestsProps> = ({
         isCommercialFlexible: shiftTypeChoice === 'Comercial' && isCommercialFlexible,
         actualStartTime: startTime,
         actualEndTime: endTime,
-        customNormalStartTime: isCommercialFlexible ? (customFlexibleStart || startTime) : undefined
+        customNormalStartTime: isCommercialFlexible ? (customFlexibleStart || startTime) : undefined,
+        workDate: date || undefined
       });
 
       setEstimatedHours(result.estimatedHours);
@@ -327,6 +333,7 @@ export const OvertimeRequests: React.FC<OvertimeRequestsProps> = ({
       // mantém valor anterior em caso de dado inconsistente temporário
     }
   }, [
+    date,
     startTime,
     endTime,
     autoCalculateHours,
@@ -576,12 +583,13 @@ export const OvertimeRequests: React.FC<OvertimeRequestsProps> = ({
       setIsCommercialFlexible(isFlex);
 
       // Atualiza horários de acordo com o modo de hora extra atual
+      const commSched = getCommercialShiftSchedule(date || undefined);
       if (overtimeMode === 'pos_turno') {
         if (detectedCategory === 'Comercial') {
-          const start = isFlex ? '07:30' : '07:30';
+          const start = isFlex ? '07:30' : commSched.startTime;
           setCustomFlexibleStart(start);
           setStartTime(start);
-          setEndTime('19:18'); // 2h extras após o término regular 17:18
+          setEndTime(commSched.endTimePlus2h); // 2h extras após o término regular
         } else if (detectedCategory === 'Noturno') {
           setStartTime('18:00');
           setEndTime('08:00'); // 2h extras após o término regular 06:00
@@ -593,8 +601,8 @@ export const OvertimeRequests: React.FC<OvertimeRequestsProps> = ({
       } else {
         // Modo 'integral'
         if (detectedCategory === 'Comercial') {
-          setStartTime('07:30');
-          setEndTime('17:18');
+          setStartTime(commSched.startTime);
+          setEndTime(commSched.endTime);
         } else if (detectedCategory === 'Noturno') {
           setStartTime('18:00');
           setEndTime('06:00');
@@ -615,10 +623,11 @@ export const OvertimeRequests: React.FC<OvertimeRequestsProps> = ({
   const handleToggleOvertimeMode = (mode: 'integral' | 'pos_turno') => {
     setOvertimeMode(mode);
     setAutoCalculateHours(true);
+    const commSched = getCommercialShiftSchedule(date || undefined);
     if (mode === 'integral') {
       if (shiftTypeChoice === 'Comercial') {
-        setStartTime('07:30');
-        setEndTime('17:18');
+        setStartTime(commSched.startTime);
+        setEndTime(commSched.endTime);
       } else if (shiftTypeChoice === 'Noturno') {
         setStartTime('18:00');
         setEndTime('06:00');
@@ -629,9 +638,9 @@ export const OvertimeRequests: React.FC<OvertimeRequestsProps> = ({
     } else {
       // pos_turno: colaborador cumpre a jornada normal e estende além
       if (shiftTypeChoice === 'Comercial') {
-        const start = isCommercialFlexible ? customFlexibleStart : '07:30';
+        const start = isCommercialFlexible ? customFlexibleStart : commSched.startTime;
         setStartTime(start);
-        setEndTime('19:18');
+        setEndTime(commSched.endTimePlus2h);
       } else if (shiftTypeChoice === 'Noturno') {
         setStartTime('18:00');
         setEndTime('08:00');
@@ -649,10 +658,11 @@ export const OvertimeRequests: React.FC<OvertimeRequestsProps> = ({
     const shiftLabel = cat === 'Comercial' ? (isFlex ? 'Comercial Flexível' : 'Comercial') : cat;
     setShift(shiftLabel);
     setAutoCalculateHours(true);
+    const commSched = getCommercialShiftSchedule(date || undefined);
 
     if (overtimeMode === 'pos_turno') {
       if (cat === 'Comercial') {
-        const start = isFlex ? (customFlexibleStart || '06:00') : '07:30';
+        const start = isFlex ? (customFlexibleStart || '06:00') : commSched.startTime;
         setStartTime(start);
         if (isFlex) {
           // Em Comercial Flexível, a jornada regular é de 10h (8h de trabalho + almoço incluso). Ex: 06:00 às 16:00.
@@ -663,7 +673,7 @@ export const OvertimeRequests: React.FC<OvertimeRequestsProps> = ({
           const endMin = endTotalM % 60;
           setEndTime(`${String(endH).padStart(2, '0')}:${String(endMin).padStart(2, '0')}`);
         } else {
-          setEndTime('19:18');
+          setEndTime(commSched.endTimePlus2h);
         }
       } else if (cat === 'Noturno') {
         setStartTime('18:00');
@@ -675,8 +685,8 @@ export const OvertimeRequests: React.FC<OvertimeRequestsProps> = ({
     } else {
       // integral
       if (cat === 'Comercial') {
-        setStartTime('07:30');
-        setEndTime('17:18');
+        setStartTime(commSched.startTime);
+        setEndTime(commSched.endTime);
       } else if (cat === 'Noturno') {
         setStartTime('18:00');
         setEndTime('06:00');
@@ -2855,7 +2865,7 @@ ${htmlBody}
                     </h4>
                   </div>
                   <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
-                    Turno Atual: {shiftTypeChoice === 'Comercial' ? (isCommercialFlexible ? 'Comercial Flexível (9h48m)' : 'Comercial Padrão (07:30 - 17:18)') : shiftTypeChoice === 'Noturno' ? 'Noturno (18:00 - 06:00)' : 'Diurno (06:00 - 18:00)'}
+                    Turno Atual: {shiftTypeChoice === 'Comercial' ? (isCommercialFlexible ? 'Comercial Flexível (10h)' : `Comercial Padrão (${commercialScheduleForFormDate.startTime} - ${commercialScheduleForFormDate.endTime})`) : shiftTypeChoice === 'Noturno' ? 'Noturno (18:00 - 06:00)' : 'Diurno (06:00 - 18:00)'}
                   </span>
                 </div>
 
@@ -2937,7 +2947,7 @@ ${htmlBody}
                         <span>🏢</span> Comercial Padrão
                       </div>
                       <div className="text-[9.5px] font-bold text-slate-500 mt-0.5">
-                        07:30 às 17:18 (9h48m)
+                        {commercialScheduleForFormDate.rangeLabel}
                       </div>
                     </button>
 
@@ -3221,8 +3231,8 @@ ${htmlBody}
                           <button
                             type="button"
                             onClick={() => {
-                              setStartTime('07:30');
-                              setEndTime('17:18');
+                              setStartTime(commercialScheduleForFormDate.startTime);
+                              setEndTime(commercialScheduleForFormDate.endTime);
                             }}
                             className="text-[9px] font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 px-1.5 py-0.5 rounded cursor-pointer"
                           >

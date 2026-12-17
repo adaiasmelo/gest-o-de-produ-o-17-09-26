@@ -2,16 +2,60 @@
  * Utilitário central de regras de horários e turnos do sistema
  * 
  * Regras Oficiais:
- * - Turno Comercial: Padronizado das 07:30 às 17:18 (duração de 9h48m = 588 minutos).
+ * - Turno Comercial (Escala 5×2 a partir de 16/12/2026): 07:30 às 11:30 / 12:30 às 16:54 (permanência bruta 9h24m = 564 min; 504 min úteis / 8h24m líquidos). Antes de 16/12/2026: 07:30 às 17:18 (9h48m = 588 min; 528 min úteis).
  * - Turno Comercial Flexível: Sem horário fixo de entrada. Cumpre 10 horas de permanência bruta (8h de trabalho + intervalo de almoço já contabilizado = 600 minutos). O excedente após as 10h é computado como hora extra.
  * - Turno Diurno (Diurno 1, Diurno 2, Diurno): Das 06:00 às 18:00 (duração de 12h = 720 minutos).
  * - Turno Noturno (Noturno 1, Noturno 2, Noturno): Das 18:00 às 06:00 (duração de 12h = 720 minutos).
  * - Liderança: Obrigatoriamente no Turno Comercial.
  */
 
-export const COMMERCIAL_DURATION_MINUTES = 588; // 9h e 48min (07:30 às 17:18)
+export const COMMERCIAL_5X2_EFFECTIVE_DATE = '2026-12-16';
+export const COMMERCIAL_5X2_DURATION_MINUTES = 564; // 9h e 24min bruto (07:30 às 16:54, com 1h almoço = 504 min úteis)
+export const COMMERCIAL_LEGACY_DURATION_MINUTES = 588; // 9h e 48min bruto (07:30 às 17:18, com 1h almoço = 528 min úteis)
+export const COMMERCIAL_DURATION_MINUTES = COMMERCIAL_5X2_DURATION_MINUTES;
 export const COMMERCIAL_FLEXIBLE_DURATION_MINUTES = 600; // 10h de permanência para Comercial Flexível (8h de trabalho + intervalo de almoço incluso)
 export const TWELVE_HOURS_MINUTES = 720; // 12h (06:00 às 18:00 ou 18:00 às 06:00)
+
+export interface CommercialShiftSchedule {
+  is5x2: boolean;
+  startTime: string;
+  endTime: string;
+  endTimePlus2h: string;
+  durationMinutes: number;
+  durationLabel: string;
+  usefulMinutes: number;
+  usefulHours: number;
+  rangeLabel: string;
+}
+
+export function getCommercialShiftSchedule(dateStr?: string): CommercialShiftSchedule {
+  const clean = (dateStr || '').trim().substring(0, 10);
+  const is5x2 = !clean || clean >= COMMERCIAL_5X2_EFFECTIVE_DATE;
+  if (is5x2) {
+    return {
+      is5x2: true,
+      startTime: '07:30',
+      endTime: '16:54',
+      endTimePlus2h: '18:54',
+      durationMinutes: COMMERCIAL_5X2_DURATION_MINUTES,
+      durationLabel: '9h24m',
+      usefulMinutes: 504,
+      usefulHours: 8.4,
+      rangeLabel: '07:30 às 16:54 (9h24m • 5×2)',
+    };
+  }
+  return {
+    is5x2: false,
+    startTime: '07:30',
+    endTime: '17:18',
+    endTimePlus2h: '19:18',
+    durationMinutes: COMMERCIAL_LEGACY_DURATION_MINUTES,
+    durationLabel: '9h48m',
+    usefulMinutes: 528,
+    usefulHours: 8.8,
+    rangeLabel: '07:30 às 17:18 (9h48m)',
+  };
+}
 
 export interface ShiftRuleDefinition {
   type: 'Comercial' | 'Diurno' | 'Noturno';
@@ -27,9 +71,9 @@ export const SHIFT_RULES: Record<'Comercial' | 'Diurno' | 'Noturno', ShiftRuleDe
     type: 'Comercial',
     name: 'Turno Comercial',
     defaultStartTime: '07:30',
-    defaultEndTime: '17:18',
-    durationMinutes: COMMERCIAL_DURATION_MINUTES,
-    description: '07:30 às 17:18 (Jornada de 9h48min • Segunda a Sexta)'
+    defaultEndTime: '16:54',
+    durationMinutes: COMMERCIAL_5X2_DURATION_MINUTES,
+    description: '07:30 às 11:30 / 12:30 às 16:54 (Escala 5×2 • 8h24m úteis / 9h24m)'
   },
   Diurno: {
     type: 'Diurno',
@@ -122,8 +166,9 @@ export interface OvertimeCalcParams {
   shiftCategory: 'Comercial' | 'Diurno' | 'Noturno';
   isCommercialFlexible?: boolean;
   actualStartTime: string;  // Horário em que começou (ex: 07:30 ou flexível 08:00)
-  actualEndTime: string;    // Horário em que saiu (ex: 19:18)
+  actualEndTime: string;    // Horário em que saiu (ex: 18:54)
   customNormalStartTime?: string; // Para flexível
+  workDate?: string; // YYYY-MM-DD para definir Escala 5x2 (16:54 a partir de 2026-12-16) vs anterior (17:18)
 }
 
 export interface OvertimeCalcResult {
@@ -182,7 +227,8 @@ export function calculateOvertimeHoursDetailed(params: OvertimeCalcParams): Over
     isCommercialFlexible,
     actualStartTime,
     actualEndTime,
-    customNormalStartTime
+    customNormalStartTime,
+    workDate
   } = params;
 
   // 1. Determinar o início e fim da jornada normal do turno
@@ -195,8 +241,9 @@ export function calculateOvertimeHoursDetailed(params: OvertimeCalcParams): Over
       normalStart = customNormalStartTime || actualStartTime || '06:00';
       normalEnd = calculateCommercialFlexibleEnd(normalStart);
     } else {
-      normalStart = '07:30';
-      normalEnd = '17:18';
+      const commercialSchedule = getCommercialShiftSchedule(workDate);
+      normalStart = commercialSchedule.startTime;
+      normalEnd = commercialSchedule.endTime;
     }
   } else if (shiftCategory === 'Noturno') {
     normalStart = '18:00';

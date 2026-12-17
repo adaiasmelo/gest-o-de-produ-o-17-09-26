@@ -16,6 +16,7 @@ import {
   isRibbonStopExcludedFromAbatement,
   isStopNoGoalAbatement,
 } from './bonusRuleHelpers';
+import { getRibbonShiftConfigForDate } from './ribbonStandardGoals';
 
 const formatDateBR = (ymd: string): string => {
   if (!ymd || !ymd.includes('-')) return ymd || '-';
@@ -401,7 +402,7 @@ export const generateWeeklyExecutiveBoardReportPDF = async (
     let nw = 0;
     let totStop = eff.totalDeductibleMin;
     if (e.isNoWorkDay) {
-      nw = totStop > 0 ? totStop : 528;
+      nw = totStop > 0 ? totStop : getRibbonShiftConfigForDate(e.date).usefulMinutes;
       outros = 0;
       totStop = nw;
     }

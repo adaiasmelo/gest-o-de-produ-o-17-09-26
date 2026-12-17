@@ -921,10 +921,10 @@ export const SettingsModal: React.FC<{
                   <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 border-b border-slate-200 pb-3">
                     <div>
                       <span className="text-[11px] font-black uppercase text-slate-800 block tracking-wider">
-                        📑 Matriz Técnica de Produtividade (Estudos de Engenharia)
+                        📑 Matriz Técnica de Produtividade — Escala 5×2 (Vigência 16/12/2026)
                       </span>
-                      <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest mt-0.5">
-                        Metas técnicas em m² baseadas nos PDFs oficiais com tempos de setup de 40 min
+                      <p className="text-[9px] font-bold text-slate-500 uppercase tracking-widest mt-0.5">
+                        Turno 07:30–11:30 / 12:30–16:54 (504 min úteis / 8,4h) • Metas oficiais em m²/dia (Datas anteriores preservam 528 min)
                       </p>
                     </div>
                     <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-slate-200 shadow-2xs">
@@ -951,9 +951,9 @@ export const SettingsModal: React.FC<{
                         <tr className="bg-slate-100 text-slate-700 uppercase font-black tracking-wider border-b border-slate-200">
                           <th className="p-2.5">Formato / Dimensão</th>
                           <th className="p-2.5">Material / Jumbo</th>
-                          <th className="p-2.5 text-right">Meta Técnica (m²)</th>
+                          <th className="p-2.5 text-right">Meta Diária 5×2 (m²)</th>
                           <th className="p-2.5 text-right">Consumo / Setups</th>
-                          <th className="p-2.5">Produção Resultante</th>
+                          <th className="p-2.5">Produção Resultante (v/r • Caixas)</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 font-bold text-slate-700">
@@ -972,7 +972,7 @@ export const SettingsModal: React.FC<{
                               {preset.jumbosConsumed} jumbos • {preset.setupsDescription}
                             </td>
                             <td className="p-2.5 text-slate-500 font-medium">
-                              {preset.boxesDescription || preset.notes || '-'}
+                              {[preset.palletsDescription, preset.boxesDescription || preset.notes].filter(Boolean).join(' • ') || '-'}
                             </td>
                           </tr>
                         ))}

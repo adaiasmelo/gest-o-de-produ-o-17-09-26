@@ -27,6 +27,7 @@
 import {
   calculateProportionalRibbonGoals,
   getEremaStandardGoal,
+  getRibbonShiftConfigForDate,
   DEFAULT_EREMA_STANDARD_GOAL,
 } from './ribbonStandardGoals';
 
@@ -436,8 +437,11 @@ export const isRibbonIncludedInGoalStoppage = (text?: string): boolean => {
 const getRawStopDurationMinutes = (item: any): number => {
   if (!item) return 0;
   const manual = Number(item.durationMinutes ?? item.minutos ?? item.minutes ?? 0);
-  if (item.de === '07:30' && item.ate === '17:18' && manual === 528) {
-    return 528;
+  if (
+    (item.de === '07:30' && item.ate === '16:54' && manual === 504) ||
+    (item.de === '07:30' && item.ate === '17:18' && manual === 528)
+  ) {
+    return manual;
   }
   if (item.isAvulso || (!item.de && !item.ate)) {
     return isNaN(manual) ? 0 : Math.max(0, manual);
@@ -1065,10 +1069,13 @@ export const recalculateNov2026RibbonTargets = (entry: {
     : 0;
   const effectiveStoppedMinForGoal = deductibleStopsMin + generalObservationDeductedMin;
 
+  const shiftCfg = getRibbonShiftConfigForDate(entryDate);
+  const grossShiftHours = shiftCfg.usefulHours;
+
   if (!isFromNov2026 || entry.isNoWorkDay || entry.isMaintenanceEntry) {
     const legacyDeductible = Math.max(0, totalStopsMin - noAbatementFaultStopsMin);
-    const netH = Number(entry.netWorkingHours) || Math.max(0, Number((8.8 - legacyDeductible / 60).toFixed(2)));
-    const avail = Number(entry.availabilityFactor) || (8.8 > 0 ? Math.min(1, Math.max(0, netH / 8.8)) : 1);
+    const netH = Number(entry.netWorkingHours) || Math.max(0, Number((grossShiftHours - legacyDeductible / 60).toFixed(2)));
+    const avail = Number(entry.availabilityFactor) || (grossShiftHours > 0 ? Math.min(1, Math.max(0, netH / grossShiftHours)) : 1);
     const effective = storedTarget || nominalBase;
     return {
       nominalBaseTargetM2: nominalBase,
@@ -1092,7 +1099,8 @@ export const recalculateNov2026RibbonTargets = (entry: {
       items: entry.jumboItems,
       stoppedMinutes: effectiveStoppedMinForGoal,
       fallbackTargetM2: nominalBase,
-      defaultShiftHours: 8.8,
+      defaultShiftHours: grossShiftHours,
+      date: entryDate,
     });
     return {
       nominalBaseTargetM2: prop.nominalBaseTargetM2 || nominalBase,
@@ -1110,7 +1118,6 @@ export const recalculateNov2026RibbonTargets = (entry: {
     };
   }
 
-  const grossShiftHours = 8.8;
   const stoppedHours = Number((effectiveStoppedMinForGoal / 60).toFixed(2));
   const netWorkingHours = Math.max(0, Number((grossShiftHours - stoppedHours).toFixed(2)));
   const availabilityFactor = grossShiftHours > 0 ? Math.min(1, Math.max(0, netWorkingHours / grossShiftHours)) : 1;
@@ -1518,7 +1525,7 @@ export const evaluateEmployeeDailyGoalEntry = (entry: any): DailyGoalAuditItem =
       evaluatedLoss: tapeEval.totalLossM2,
       lossLabel: `${tapeEval.totalLossM2.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} m²`,
       stopsSummary,
-      effectiveHoursLabel: `${tapeEval.netWorkingHours.toFixed(1)}h / 8,8h`,
+      effectiveHoursLabel: `${tapeEval.netWorkingHours.toFixed(1)}h / ${getRibbonShiftConfigForDate(entryDate).shortHoursLabel}`,
       statusBadge: tapeEval.isTargetMet
         ? `META BATIDA ✅ (${tapeEval.attainmentPercent.toFixed(0)}%)`
         : `NÃO BATEU ❌ (Falta ${formatAuditM2(deficit)})`,

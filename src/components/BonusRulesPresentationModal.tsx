@@ -495,22 +495,22 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-black uppercase text-purple-700 tracking-wider">3. Corte de Fita</span>
-                  <span className="px-2 py-0.5 rounded-full bg-purple-50 text-purple-800 text-[11px] font-bold">8,8h (528m) • m²</span>
+                  <span className="px-2 py-0.5 rounded-full bg-purple-50 text-purple-800 text-[11px] font-bold">8,4h (504m) • m²</span>
                 </div>
                 <div className="p-2 rounded-xl bg-slate-900 text-purple-300 font-mono text-[11px] xl:text-xs font-bold">
-                  Meta Ajustada = Meta Nominal × (Horas Úteis ÷ 8,8h)
+                  Meta Ajustada = Meta Nominal × (Horas Úteis ÷ 8,4h)
                 </div>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  Todas as paradas abatem 100% dos 528 min. Se houver vários jumbos no turno, o sistema pondera automaticamente.
+                  Escala 5×2 (vigência 16/12): todas as paradas elegíveis abatem 100% dos 504 min úteis. Múltiplos jumbos são ponderados automaticamente.
                 </p>
               </div>
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1">
-                <div className="font-black text-slate-800">Exemplo no Dia (Lintech · 50.000 m²):</div>
-                <div className="text-slate-600">• 52,8 min parados = <strong>7,92h úteis (90%)</strong></div>
-                <div className="text-slate-700">• Meta Ajustada: <strong>45.000 m²</strong></div>
-                <div className="text-slate-700">• Produzido Real: <strong>42.750 m²</strong></div>
+                <div className="font-black text-slate-800">Exemplo no Dia (Ghezzi · 52.050 m²):</div>
+                <div className="text-slate-600">• 50,4 min parados = <strong>7,56h úteis (90%)</strong></div>
+                <div className="text-slate-700">• Meta Ajustada: <strong>46.845 m²</strong></div>
+                <div className="text-slate-700">• Produzido Real: <strong>44.503 m²</strong></div>
                 <div className="text-rose-700 font-black border-t border-slate-200 pt-1">
-                  ➔ Faltaram 2.250 m² no dia (-5,0%)
+                  ➔ Faltaram 2.342 m² no dia (-5,0%)
                 </div>
               </div>
             </div>

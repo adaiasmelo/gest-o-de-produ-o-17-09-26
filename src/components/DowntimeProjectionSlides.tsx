@@ -811,11 +811,12 @@ export const DowntimeSectorsDailySlide: React.FC<DowntimeSectorsDailySlideProps>
               <div className="w-full flex-1 min-h-0 px-3 pt-2 pb-0.5">
                 {extrusionData.length > 0 ? (
                   <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={extrusionData} margin={{ top: 20, right: 12, left: -14, bottom: 2 }}>
+                    <BarChart data={extrusionData} margin={{ top: chartMode === 'min' ? 20 : 12, right: 12, left: -14, bottom: 2 }}>
                       <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2eef4" />
                       <XAxis dataKey="name" stroke="#005A7D" tick={{ fill: '#042838', fontSize: 11, fontWeight: 800 }} />
                       <YAxis
-                        domain={chartMode === 'pct' ? [0, 112] : [0, 'auto']}
+                        domain={chartMode === 'pct' ? [0, 100] : [0, 'auto']}
+                        ticks={chartMode === 'pct' ? [0, 25, 50, 75, 100] : undefined}
                         tickFormatter={(tick) => (chartMode === 'pct' ? `${tick}%` : `${tick}m`)}
                         stroke="#005A7D"
                         tick={{ fill: '#003E58', fontSize: 10, fontWeight: 700 }}
@@ -867,12 +868,14 @@ export const DowntimeSectorsDailySlide: React.FC<DowntimeSectorsDailySlideProps>
                           dataKey={chartMode === 'pct' ? 'outrosPct' : 'outrosMin'}
                           content={makeInsideBarLabel(chartMode, '#ffffff', 16, groupBy === 'machine' ? 32 : 16)}
                         />
-                        <LabelList
-                          dataKey="totalMin"
-                          position="top"
-                          formatter={(v: number) => (v > 0 ? formatMinNumber(v) : '')}
-                          style={{ fontSize: 10, fontWeight: 900, fill: '#003E58' }}
-                        />
+                        {chartMode === 'min' && (
+                          <LabelList
+                            dataKey="totalMin"
+                            position="top"
+                            formatter={(v: number) => (v > 0 ? formatMinNumber(v) : '')}
+                            style={{ fontSize: 10, fontWeight: 900, fill: '#003E58' }}
+                          />
+                        )}
                       </Bar>
                     </BarChart>
                   </ResponsiveContainer>
@@ -883,7 +886,7 @@ export const DowntimeSectorsDailySlide: React.FC<DowntimeSectorsDailySlideProps>
                 )}
               </div>
 
-              {/* Faixa de Leitura Direta na TV (Sem Mouse) */}
+              {/* Faixa de Leitura Direta na TV (Sem Mouse) — % exclusivo na tela %, Min exclusivo na tela Min */}
               <div className="bg-[#F6FAFC] border-t border-[#005A7D]/15 px-3 py-1.5 shrink-0">
                 {groupBy === 'machine' ? (
                   <div className="grid grid-cols-3 gap-2 tabular-nums">
@@ -891,7 +894,9 @@ export const DowntimeSectorsDailySlide: React.FC<DowntimeSectorsDailySlideProps>
                       <div key={m.name} className="bg-white border border-slate-200 rounded-lg px-2 py-1 text-[10px]">
                         <div className="flex items-center justify-between font-black text-[#003E58] border-b border-slate-100 pb-0.5 mb-0.5">
                           <span>{m.name}</span>
-                          <span className="font-mono text-[#005A7D]">{formatAvailabilityMinutesShort(m.totalMin)}</span>
+                          <span className="font-mono text-[#005A7D]">
+                            {chartMode === 'pct' ? (m.totalMin > 0 ? '100%' : '0%') : formatMinNumber(m.totalMin)}
+                          </span>
                         </div>
                         <div className="flex items-center justify-between gap-1 font-mono font-bold">
                           <span className="text-red-700">
@@ -910,13 +915,13 @@ export const DowntimeSectorsDailySlide: React.FC<DowntimeSectorsDailySlideProps>
                 ) : (
                   <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums font-bold">
                     <span className="text-red-700">
-                      Manutenção: {formatPctComma(extSectorTotals.manutPct)} ({formatMinNumber(extSectorTotals.manut)})
+                      Manutenção: {chartMode === 'pct' ? formatPctComma(extSectorTotals.manutPct) : formatMinNumber(extSectorTotals.manut)}
                     </span>
                     <span className="text-amber-700">
-                      Processo: {formatPctComma(extSectorTotals.procPct)} ({formatMinNumber(extSectorTotals.proc)})
+                      Processo: {chartMode === 'pct' ? formatPctComma(extSectorTotals.procPct) : formatMinNumber(extSectorTotals.proc)}
                     </span>
                     <span className="text-slate-600">
-                      Outros: {formatPctComma(extSectorTotals.outrosPct)} ({formatMinNumber(extSectorTotals.outros)})
+                      Outros: {chartMode === 'pct' ? formatPctComma(extSectorTotals.outrosPct) : formatMinNumber(extSectorTotals.outros)}
                     </span>
                   </div>
                 )}
@@ -935,11 +940,12 @@ export const DowntimeSectorsDailySlide: React.FC<DowntimeSectorsDailySlideProps>
               <div className="w-full flex-1 min-h-0 px-3 pt-2 pb-0.5">
                 {ribbonData.length > 0 ? (
                   <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={ribbonData} margin={{ top: 20, right: 12, left: -14, bottom: 2 }}>
+                    <BarChart data={ribbonData} margin={{ top: chartMode === 'min' ? 20 : 12, right: 12, left: -14, bottom: 2 }}>
                       <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2eef4" />
                       <XAxis dataKey="name" stroke="#005A7D" tick={{ fill: '#042838', fontSize: 11, fontWeight: 800 }} />
                       <YAxis
-                        domain={chartMode === 'pct' ? [0, 112] : [0, 'auto']}
+                        domain={chartMode === 'pct' ? [0, 100] : [0, 'auto']}
+                        ticks={chartMode === 'pct' ? [0, 25, 50, 75, 100] : undefined}
                         tickFormatter={(tick) => (chartMode === 'pct' ? `${tick}%` : `${tick}m`)}
                         stroke="#005A7D"
                         tick={{ fill: '#003E58', fontSize: 10, fontWeight: 700 }}
@@ -991,12 +997,14 @@ export const DowntimeSectorsDailySlide: React.FC<DowntimeSectorsDailySlideProps>
                           dataKey={chartMode === 'pct' ? 'outrosPct' : 'outrosMin'}
                           content={makeInsideBarLabel(chartMode, '#ffffff', 16, groupBy === 'machine' ? 32 : 16)}
                         />
-                        <LabelList
-                          dataKey="totalMin"
-                          position="top"
-                          formatter={(v: number) => (v > 0 ? formatMinNumber(v) : '')}
-                          style={{ fontSize: 10, fontWeight: 900, fill: '#003E58' }}
-                        />
+                        {chartMode === 'min' && (
+                          <LabelList
+                            dataKey="totalMin"
+                            position="top"
+                            formatter={(v: number) => (v > 0 ? formatMinNumber(v) : '')}
+                            style={{ fontSize: 10, fontWeight: 900, fill: '#003E58' }}
+                          />
+                        )}
                       </Bar>
                     </BarChart>
                   </ResponsiveContainer>
@@ -1007,7 +1015,7 @@ export const DowntimeSectorsDailySlide: React.FC<DowntimeSectorsDailySlideProps>
                 )}
               </div>
 
-              {/* Faixa de Leitura Direta na TV (Sem Mouse) */}
+              {/* Faixa de Leitura Direta na TV (Sem Mouse) — % exclusivo na tela %, Min exclusivo na tela Min */}
               <div className="bg-[#F6FAFC] border-t border-[#005A7D]/15 px-3 py-1.5 shrink-0">
                 {groupBy === 'machine' ? (
                   <div className="grid grid-cols-3 gap-2 tabular-nums">
@@ -1015,7 +1023,9 @@ export const DowntimeSectorsDailySlide: React.FC<DowntimeSectorsDailySlideProps>
                       <div key={m.name} className="bg-white border border-slate-200 rounded-lg px-2 py-1 text-[10px]">
                         <div className="flex items-center justify-between font-black text-[#003E58] border-b border-slate-100 pb-0.5 mb-0.5">
                           <span>{m.name}</span>
-                          <span className="font-mono text-[#005A7D]">{formatAvailabilityMinutesShort(m.totalMin)}</span>
+                          <span className="font-mono text-[#005A7D]">
+                            {chartMode === 'pct' ? (m.totalMin > 0 ? '100%' : '0%') : formatMinNumber(m.totalMin)}
+                          </span>
                         </div>
                         <div className="flex items-center justify-between gap-1 font-mono font-bold">
                           <span className="text-red-700">
@@ -1034,13 +1044,13 @@ export const DowntimeSectorsDailySlide: React.FC<DowntimeSectorsDailySlideProps>
                 ) : (
                   <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums font-bold">
                     <span className="text-red-700">
-                      Manutenção: {formatPctComma(ribSectorTotals.manutPct)} ({formatMinNumber(ribSectorTotals.manut)})
+                      Manutenção: {chartMode === 'pct' ? formatPctComma(ribSectorTotals.manutPct) : formatMinNumber(ribSectorTotals.manut)}
                     </span>
                     <span className="text-amber-700">
-                      Processo: {formatPctComma(ribSectorTotals.procPct)} ({formatMinNumber(ribSectorTotals.proc)})
+                      Processo: {chartMode === 'pct' ? formatPctComma(ribSectorTotals.procPct) : formatMinNumber(ribSectorTotals.proc)}
                     </span>
                     <span className="text-slate-600">
-                      Outros: {formatPctComma(ribSectorTotals.outrosPct)} ({formatMinNumber(ribSectorTotals.outros)})
+                      Outros: {chartMode === 'pct' ? formatPctComma(ribSectorTotals.outrosPct) : formatMinNumber(ribSectorTotals.outros)}
                     </span>
                   </div>
                 )}

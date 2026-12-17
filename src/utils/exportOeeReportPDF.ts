@@ -1,6 +1,7 @@
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
 import { getRibbonEffectiveCategoryStops } from './bonusRuleHelpers';
+import { getRibbonShiftConfigForDate } from './ribbonStandardGoals';
 
 export interface OeeReportParams {
   productionData: any[];
@@ -110,7 +111,7 @@ export function calculateOeeMetrics(params: OeeReportParams): {
   // Cast 1: 1.200 kg/h
   // Cast 2: 1.400 kg/h
   // Erema: 350 kg/h
-  // Fita: 8.8h/dia jornada comercial útil (60.000 m²/dia -> ~6.818 m²/h)
+  // Fita: 8.4h/dia (504 min) a partir de 16/12/2026 (Escala 5x2) ou 8.8h/dia (528 min) antes
   const machinesConfig: Array<{
     name: string;
     sector: 'Extrusão' | 'Reciclagem' | 'Corte de Fita';
@@ -121,13 +122,19 @@ export function calculateOeeMetrics(params: OeeReportParams): {
     { name: 'Cast 1', sector: 'Extrusão', hoursPerDay: 24, nominalCapPerHour: 1200, unit: 'kg' },
     { name: 'Cast 2', sector: 'Extrusão', hoursPerDay: 24, nominalCapPerHour: 1400, unit: 'kg' },
     { name: 'Erema', sector: 'Reciclagem', hoursPerDay: 24, nominalCapPerHour: 350, unit: 'kg' },
-    { name: 'Ghezzi', sector: 'Corte de Fita', hoursPerDay: 8.8, nominalCapPerHour: 6818, unit: 'm²' },
-    { name: 'Lintech', sector: 'Corte de Fita', hoursPerDay: 8.8, nominalCapPerHour: 6818, unit: 'm²' },
-    { name: 'Wultec', sector: 'Corte de Fita', hoursPerDay: 8.8, nominalCapPerHour: 6818, unit: 'm²' },
+    { name: 'Ghezzi', sector: 'Corte de Fita', hoursPerDay: 8.4, nominalCapPerHour: 6818, unit: 'm²' },
+    { name: 'Lintech', sector: 'Corte de Fita', hoursPerDay: 8.4, nominalCapPerHour: 6818, unit: 'm²' },
+    { name: 'Wultec', sector: 'Corte de Fita', hoursPerDay: 8.4, nominalCapPerHour: 6818, unit: 'm²' },
   ];
 
+  const ribbonPlannedHoursTotal = sortedDates.length > 0
+    ? Number(sortedDates.reduce((sum, d) => sum + getRibbonShiftConfigForDate(d).usefulHours, 0).toFixed(1))
+    : Number((daysCount * getRibbonShiftConfigForDate().usefulHours).toFixed(1));
+
   const results: MachineOeeStats[] = machinesConfig.map((cfg) => {
-    const plannedHours = Number((daysCount * cfg.hoursPerDay).toFixed(1));
+    const plannedHours = cfg.sector === 'Corte de Fita'
+      ? ribbonPlannedHoursTotal
+      : Number((daysCount * cfg.hoursPerDay).toFixed(1));
     let stoppedMin = 0;
     let manutMin = 0;
     let procMin = 0;
@@ -171,7 +178,7 @@ export function calculateOeeMetrics(params: OeeReportParams): {
         lossVal += Number(e.rejectedM2) || 0;
 
         if (e.isNoWorkDay) {
-          const nwStop = Number(e.stoppedMinutes) || 528;
+          const nwStop = Number(e.stoppedMinutes) || getRibbonShiftConfigForDate(e.date).usefulMinutes;
           stoppedMin += nwStop;
           outrosMin += nwStop;
           return;

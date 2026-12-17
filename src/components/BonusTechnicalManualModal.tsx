@@ -789,12 +789,12 @@ export const BonusTechnicalManualModal: React.FC<BonusTechnicalManualModalProps>
       '• Abatimento = 6.000 × (90 ÷ 720) = 750 kg -> Meta Ajustada = 5.250 kg.',
     ]);
 
-    addSubHeading('3. Corte de Fita (Ghezzi, Lintech e Wultec · Jornada de 8,8 horas)', 'Unidade: m²');
-    addParagraph('Fórmula: Meta Ajustada (m²) = Meta Base Nominal (m²) × (Horas Úteis ÷ 8,8h)');
-    addParagraph('Todas as paradas registradas (Manutenção, Processo e Outros) descontam 100% do turno de 8,8h (528 min). Quando há múltiplos jumbos diferentes no mesmo turno, o sistema pondera a meta proporcional de cada jumbo automaticamente.');
-    addCalloutBox('Exemplo prático — Lintech (Meta Nominal = 40.000 m²)', [
-      '• Turno de 8,8h teve 52,8 min parados (0,88h). Horas úteis = 7,92h (90% de disponibilidade).',
-      '• Meta Ajustada = 40.000 × 0,90 = 36.000 m².',
+    addSubHeading('3. Corte de Fita (Ghezzi, Lintech e Wultec · Jornada 5×2 de 8,4 horas)', 'Unidade: m²');
+    addParagraph('Fórmula: Meta Ajustada (m²) = Meta Base Nominal (m²) × (Horas Úteis ÷ 8,4h)');
+    addParagraph('A partir de 16/12/2026 (Escala 5×2 · 07:30–11:30 / 12:30–16:54), todas as paradas elegíveis descontam 100% do turno de 8,4h (504 min úteis; datas anteriores preservam 8,8h / 528 min). Quando há múltiplos jumbos no mesmo turno, o sistema pondera a meta proporcional de cada jumbo automaticamente.');
+    addCalloutBox('Exemplo prático — Lintech (Meta Nominal = 36.445 m²)', [
+      '• Turno 5×2 de 8,4h (504 min) teve 50,4 min parados (0,84h). Horas úteis = 7,56h (90% de disponibilidade).',
+      '• Meta Ajustada = 36.445 × 0,90 = 32.801 m².',
     ]);
 
     drawDivider();
@@ -1233,16 +1233,16 @@ export const BonusTechnicalManualModal: React.FC<BonusTechnicalManualModalProps>
               <p className="text-xs text-slate-600 leading-relaxed">
                 <strong>Fórmula:</strong>{' '}
                 <span className="font-mono bg-slate-100 px-1.5 py-0.5 rounded text-slate-900">
-                  Meta Ajustada (m²) = Meta Base Nominal (m²) × (Horas Úteis ÷ 8,8h)
+                  Meta Ajustada (m²) = Meta Base Nominal (m²) × (Horas Úteis ÷ 8,4h)
                 </span>
               </p>
               <p className="text-xs text-slate-700 leading-relaxed">
-                Todas as paradas registradas (Manutenção, Processo e Outros) descontam 100% do turno de 8,8h (528 min). Quando há múltiplos jumbos diferentes no mesmo turno, o sistema pondera a meta proporcional de cada jumbo automaticamente.
+                Na Escala 5×2 (a partir de 16/12/2026: 07:30–11:30 / 12:30–16:54), todas as paradas elegíveis descontam 100% do turno de 8,4h (504 min úteis; datas anteriores mantêm 8,8h / 528 min). Quando há múltiplos jumbos diferentes no mesmo turno, o sistema pondera a meta proporcional de cada jumbo automaticamente.
               </p>
               <div className="p-3 rounded-lg bg-[#065266]/[0.03] border border-[#5299B0]/30 border-l-4 border-l-[#9DBB28] text-xs text-slate-700 space-y-0.5">
-                <div className="font-bold text-[#065266]">Exemplo prático — Lintech (Meta Nominal = 40.000 m²):</div>
-                <div>• Turno de 8,8h teve <strong>52,8 min</strong> parados (<span className="font-mono tabular-nums">0,88h</span>). Horas úteis = <span className="font-mono tabular-nums">7,92h</span> (90% de disponibilidade).</div>
-                <div>• Meta Ajustada = <span className="font-mono tabular-nums font-bold text-[#065266]">40.000 × 0,90 = 36.000 m²</span>.</div>
+                <div className="font-bold text-[#065266]">Exemplo prático — Lintech (Meta Nominal = 36.445 m²):</div>
+                <div>• Turno 5×2 de 8,4h teve <strong>50,4 min</strong> parados (<span className="font-mono tabular-nums">0,84h</span>). Horas úteis = <span className="font-mono tabular-nums">7,56h</span> (90% de disponibilidade).</div>
+                <div>• Meta Ajustada = <span className="font-mono tabular-nums font-bold text-[#065266]">36.445 × 0,90 = 32.801 m²</span>.</div>
               </div>
             </div>
           </section>

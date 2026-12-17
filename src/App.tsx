@@ -105,6 +105,8 @@ import {
   calculateProportionalRibbonGoals,
   calcHoursBetween,
   calcStopsTotalMinutes,
+  getRibbonShiftConfigForDate,
+  getTechnicalRibbonPresetsForMachine,
   ProportionalCalculationResult
 } from './utils/ribbonStandardGoals';
 import { generateRibbonMonthlyReportPDF, generateIntegratedMonthlyReportPDF } from './utils/monthlyReportsPdf';
@@ -1651,11 +1653,13 @@ export const App: React.FC = () => {
   const [ribbonNoWorkReason, setRibbonNoWorkReason] = useState('');
   const [ribbonNoWorkFullPeriod, setRibbonNoWorkFullPeriod] = useState(true);
   const [ribbonNoWorkStartTime, setRibbonNoWorkStartTime] = useState('07:30');
-  const [ribbonNoWorkEndTime, setRibbonNoWorkEndTime] = useState('17:18');
+  const [ribbonNoWorkEndTime, setRibbonNoWorkEndTime] = useState(() => getRibbonShiftConfigForDate().endTime);
+
+  const ribbonShiftCfg = useMemo(() => getRibbonShiftConfigForDate(ribbonDate), [ribbonDate]);
 
   const ribbonStopBreakdown = useMemo(() => {
-    // REGRA DE METAS (Corte de Fita a partir de 01/11/2026):
-    // Paradas de TROCA DE JUMBO e INTERVALO / DESCANSO / REFEIÇÃO já estão incluídas na meta diária (8,8h),
+    // REGRA DE METAS (Corte de Fita a partir de 01/11/2026; Escala 5x2 8,4h / 504 min a partir de 16/12/2026):
+    // Paradas de TROCA DE JUMBO e INTERVALO / DESCANSO / REFEIÇÃO já estão incluídas na meta diária,
     // portanto NÃO abatem a meta e contabilizam como máquina rodando. Demais paradas abatem 100%.
     return calculateRibbonStopBreakdownFromArrays(
       ribbonManutencaoStops,
@@ -1689,9 +1693,10 @@ export const App: React.FC = () => {
       items: ribbonJumboItems,
       stoppedMinutes: totalRibbonDeductibleStopsMinutes + ribbonGeneralObsDeductedMinutes,
       fallbackTargetM2: parseFloat(ribbonTargetDailyM2) || 50000,
-      defaultShiftHours: 8.8
+      defaultShiftHours: ribbonShiftCfg.usefulHours,
+      date: ribbonDate
     });
-  }, [ribbonMachine, ribbonJumboItems, ribbonTargetDailyM2, totalRibbonDeductibleStopsMinutes, ribbonGeneralObsDeductedMinutes]);
+  }, [ribbonMachine, ribbonJumboItems, ribbonTargetDailyM2, totalRibbonDeductibleStopsMinutes, ribbonGeneralObsDeductedMinutes, ribbonShiftCfg.usefulHours, ribbonDate]);
   
   const [editingRibbonId, setEditingRibbonId] = useState<string | null>(null);
   const [showRibbonForm, setShowRibbonForm] = useState(false);
@@ -6536,8 +6541,11 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
   const calcTotalMinutes = (stops: StopItem[]): number => {
     return stops.reduce((sum, item) => {
       const manual = Number(item.durationMinutes);
-      if (item.de === '07:30' && item.ate === '17:18' && manual === 528) {
-        return sum + 528;
+      if (
+        (item.de === '07:30' && item.ate === '16:54' && manual === 504) ||
+        (item.de === '07:30' && item.ate === '17:18' && manual === 528)
+      ) {
+        return sum + manual;
       }
       if (item.isAvulso || (!item.de && !item.ate)) {
         return sum + (isNaN(manual) ? 0 : manual);
@@ -7658,7 +7666,8 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
         productiveHours = 1;
       }
 
-      const nominalPerHour = recalc.nominalBaseTargetM2 > 0 ? recalc.nominalBaseTargetM2 / 8.8 : 0;
+      const entryShiftHours = getRibbonShiftConfigForDate(e.date).usefulHours;
+      const nominalPerHour = recalc.nominalBaseTargetM2 > 0 ? recalc.nominalBaseTargetM2 / entryShiftHours : 0;
       const expectedM2 = nominalPerHour * productiveHours;
 
       const opLabels = items.length > 0
@@ -7721,7 +7730,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
 
     const machineComparisonData = machineKeys.map(k => {
       const acc = machineAccMap[k];
-      const defaultCapPerHour = Math.round(defaultNominalDailyByMachine[k] / 8.8);
+      const defaultCapPerHour = Math.round(defaultNominalDailyByMachine[k] / getRibbonShiftConfigForDate().usefulHours);
       const actualNetPerHour = acc.productiveHours > 0 ? Math.round(acc.netProdM2 / acc.productiveHours) : 0;
       const actualGrossPerHour = acc.productiveHours > 0 ? Math.round(acc.grossProdM2 / acc.productiveHours) : 0;
       const targetPerHour = acc.productiveHours > 0 && acc.expectedM2 > 0
@@ -8181,11 +8190,12 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
 
       entriesList.forEach(e => {
         if (e.isNoWorkDay) {
-          const nwMin = Number(e.stoppedMinutes || 528);
+          const entryShiftCfg = getRibbonShiftConfigForDate(e.date);
+          const nwMin = Number(e.stoppedMinutes || entryShiftCfg.usefulMinutes);
           totalStops += nwMin;
           allStopsList.push({
-            de: '07:30',
-            ate: '17:18',
+            de: entryShiftCfg.startTime,
+            ate: entryShiftCfg.endTime,
             motivo: (e.noWorkReason || e.stoppedReason || 'Máquina Parada (Período Completo)').trim(),
             min: nwMin,
           });
@@ -8723,7 +8733,7 @@ Atenciosamente,
     setRibbonNoWorkReason('');
     setRibbonNoWorkFullPeriod(true);
     setRibbonNoWorkStartTime('07:30');
-    setRibbonNoWorkEndTime('17:18');
+    setRibbonNoWorkEndTime(getRibbonShiftConfigForDate().endTime);
     setEditingRibbonId(null);
   };
 
@@ -8731,7 +8741,9 @@ Atenciosamente,
     const updateFn = (prev: StopItem[]) => prev.map(item => {
       if (item.id !== id) return item;
       const updated: StopItem = { ...item, [field]: value };
-      if ((field === 'de' || field === 'ate') && !(updated.de === '07:30' && updated.ate === '17:18')) {
+      const isFullCommercialRange =
+        updated.de === '07:30' && (updated.ate === '16:54' || updated.ate === '17:18');
+      if ((field === 'de' || field === 'ate') && !isFullCommercialRange) {
         updated.durationMinutes = undefined;
       }
       return updated;
@@ -8801,8 +8813,9 @@ Atenciosamente,
 
     if (ribbonIsNoWorkDay) {
       const noWorkReasonClean = ribbonNoWorkReason.trim();
+      const shiftCfgForSave = getRibbonShiftConfigForDate(ribbonDate);
       const customNoWorkMin = getDiffMinutes(ribbonNoWorkStartTime, ribbonNoWorkEndTime);
-      const noWorkStopMin = ribbonNoWorkFullPeriod ? 528 : (customNoWorkMin > 0 ? customNoWorkMin : 528);
+      const noWorkStopMin = ribbonNoWorkFullPeriod ? shiftCfgForSave.usefulMinutes : (customNoWorkMin > 0 ? customNoWorkMin : shiftCfgForSave.usefulMinutes);
 
       payload = {
         id: entryId,
@@ -9028,7 +9041,7 @@ Atenciosamente,
         screen: 'Corte de Fita',
         subScreen: 'Lançamentos',
         action: editingRibbonId ? 'Atualizou lançamento de corte de fita' : 'Novo lançamento de corte de fita',
-        details: `${payload.machine} - ${payload.isNoWorkDay ? `Parado (${payload.stoppedMinutes || 528} min)` : payload.isMaintenanceEntry ? `Manutenção (${payload.manutencaoMin || 0} min)` : `Op: ${payload.operator} (${payload.producedM2} m²)`}`
+        details: `${payload.machine} - ${payload.isNoWorkDay ? `Parado (${payload.stoppedMinutes || getRibbonShiftConfigForDate(payload.date).usefulMinutes} min)` : payload.isMaintenanceEntry ? `Manutenção (${payload.manutencaoMin || 0} min)` : `Op: ${payload.operator} (${payload.producedM2} m²)`}`
       });
       alert(editingRibbonId ? 'Lançamento de Corte de Fita atualizado!' : 'Lançamento de Corte de Fita cadastrado!');
       resetRibbonForm();
@@ -9249,9 +9262,10 @@ Atenciosamente,
     setRibbonIsMaintenanceEntry(Boolean(entry.isMaintenanceEntry));
     setRibbonIsNoWorkDay(Boolean(entry.isNoWorkDay));
     setRibbonNoWorkReason(entry.noWorkReason || '');
-    setRibbonNoWorkFullPeriod(!entry.stoppedMinutes || entry.stoppedMinutes === 528);
-    setRibbonNoWorkStartTime('07:30');
-    setRibbonNoWorkEndTime('17:18');
+    const editShiftCfg = getRibbonShiftConfigForDate(entry.date);
+    setRibbonNoWorkFullPeriod(!entry.stoppedMinutes || entry.stoppedMinutes === editShiftCfg.usefulMinutes || entry.stoppedMinutes === 504 || entry.stoppedMinutes === 528);
+    setRibbonNoWorkStartTime(editShiftCfg.startTime);
+    setRibbonNoWorkEndTime(editShiftCfg.endTime);
     setShowRibbonForm(true);
     window.scrollTo({ top: 300, behavior: 'smooth' });
   };
@@ -22833,11 +22847,11 @@ Atenciosamente,
                                     if (ribbonManutencaoStops.length === 0) {
                                       setRibbonManutencaoStops([{
                                         id: `stop-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-                                        de: '07:30',
-                                        ate: '17:18',
+                                        de: ribbonShiftCfg.startTime,
+                                        ate: ribbonShiftCfg.endTime,
                                         motivo: '',
                                         explicacao: '',
-                                        durationMinutes: 528,
+                                        durationMinutes: ribbonShiftCfg.usefulMinutes,
                                       }]);
                                     }
                                   }
@@ -22864,8 +22878,8 @@ Atenciosamente,
                                   if (checked) {
                                     setRibbonIsMaintenanceEntry(false);
                                     setRibbonNoWorkFullPeriod(true);
-                                    setRibbonNoWorkStartTime('07:30');
-                                    setRibbonNoWorkEndTime('17:18');
+                                    setRibbonNoWorkStartTime(ribbonShiftCfg.startTime);
+                                    setRibbonNoWorkEndTime(ribbonShiftCfg.endTime);
                                   }
                                 }}
                                 className="sr-only peer"
@@ -22884,7 +22898,20 @@ Atenciosamente,
                             type="date"
                             value={ribbonDate}
                             onChange={(e) => {
-                              setRibbonDate(e.target.value);
+                              const nextDate = e.target.value;
+                              setRibbonDate(nextDate);
+                              const nextCfg = getRibbonShiftConfigForDate(nextDate);
+                              if (ribbonNoWorkFullPeriod) {
+                                setRibbonNoWorkStartTime(nextCfg.startTime);
+                                setRibbonNoWorkEndTime(nextCfg.endTime);
+                              }
+                              if (selectedRibbonPresetId && ribbonMachine) {
+                                const updatedPresets = getTechnicalRibbonPresetsForMachine(ribbonMachine, nextDate);
+                                const matched = updatedPresets.find(p => p.id === selectedRibbonPresetId);
+                                if (matched) {
+                                  setRibbonTargetDailyM2(String(matched.dailyTargetM2));
+                                }
+                              }
                             }}
                             required
                             className="w-full px-4 py-3 sm:py-3.5 border border-slate-200 rounded-xl text-sm sm:text-base font-bold text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 shadow-2xs transition-all"
@@ -22995,7 +23022,7 @@ Atenciosamente,
                           </div>
                           <span className="px-3 py-1 rounded-full bg-red-600 text-white text-[10px] font-black uppercase tracking-wider">
                             {ribbonNoWorkFullPeriod
-                              ? 'Período Completo: 07:30 às 17:18 (528 min / 8,8h)'
+                              ? `Período Completo: ${ribbonShiftCfg.startTime} às ${ribbonShiftCfg.endTime} (${ribbonShiftCfg.usefulMinutes} min / ${ribbonShiftCfg.shortHoursLabel})`
                               : `Parada Parcial: ${ribbonNoWorkStartTime} às ${ribbonNoWorkEndTime} (${getDiffMinutes(ribbonNoWorkStartTime, ribbonNoWorkEndTime)} min)`}
                           </span>
                         </div>
@@ -23009,18 +23036,18 @@ Atenciosamente,
                                 const checked = e.target.checked;
                                 setRibbonNoWorkFullPeriod(checked);
                                 if (checked) {
-                                  setRibbonNoWorkStartTime('07:30');
-                                  setRibbonNoWorkEndTime('17:18');
+                                  setRibbonNoWorkStartTime(ribbonShiftCfg.startTime);
+                                  setRibbonNoWorkEndTime(ribbonShiftCfg.endTime);
                                 }
                               }}
                               className="w-4 h-4 text-red-600 rounded border-red-300 focus:ring-red-500 cursor-pointer"
                             />
                             <div>
                               <span className="text-xs sm:text-sm font-black text-red-900 uppercase block">
-                                Período Completo (07:30 às 17:18 • 528 min)
+                                Período Completo ({ribbonShiftCfg.startTime} às {ribbonShiftCfg.endTime} • {ribbonShiftCfg.usefulMinutes} min)
                               </span>
                               <span className="text-[11px] font-medium text-slate-500">
-                                Registra a máquina parada durante toda a jornada útil padrão (8,8 horas) sem exigir produção ou operador.
+                                Registra a máquina parada durante toda a jornada útil padrão ({ribbonShiftCfg.shortHoursLabel} • {ribbonShiftCfg.scheduleName}) sem exigir produção ou operador.
                               </span>
                             </div>
                           </label>
@@ -23085,16 +23112,16 @@ Atenciosamente,
                               onClick={() => {
                                 setRibbonManutencaoStops([{
                                   id: `stop-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-                                  de: '07:30',
-                                  ate: '17:18',
+                                  de: ribbonShiftCfg.startTime,
+                                  ate: ribbonShiftCfg.endTime,
                                   motivo: ribbonManutencaoStops[0]?.motivo || '',
                                   explicacao: ribbonManutencaoStops[0]?.explicacao || ribbonManutencaoStops[0]?.motivo || '',
-                                  durationMinutes: 528,
+                                  durationMinutes: ribbonShiftCfg.usefulMinutes,
                                 }]);
                               }}
                               className="inline-flex items-center gap-1.5 text-xs font-black text-orange-800 hover:text-orange-950 uppercase bg-orange-100 hover:bg-orange-200 border border-orange-300 px-3 py-1.5 rounded-xl transition-all cursor-pointer"
                             >
-                              <Clock size={13} /> Período Completo (07:30 às 17:18 • 528 min)
+                              <Clock size={13} /> Período Completo ({ribbonShiftCfg.startTime} às {ribbonShiftCfg.endTime} • {ribbonShiftCfg.usefulMinutes} min)
                             </button>
                             <button
                               type="button"
@@ -23113,8 +23140,10 @@ Atenciosamente,
                         ) : (
                           <div className="space-y-3.5">
                             {ribbonManutencaoStops.map((stop) => {
-                              const isFullPeriod = stop.de === '07:30' && stop.ate === '17:18' && Number(stop.durationMinutes) === 528;
-                              const min = isFullPeriod ? 528 : getDiffMinutes(stop.de, stop.ate);
+                              const isFullPeriod =
+                                (stop.de === '07:30' && stop.ate === '16:54' && Number(stop.durationMinutes) === 504) ||
+                                (stop.de === '07:30' && stop.ate === '17:18' && Number(stop.durationMinutes) === 528);
+                              const min = isFullPeriod ? Number(stop.durationMinutes) : getDiffMinutes(stop.de, stop.ate);
                               return (
                                 <div key={stop.id} className={`p-4 border rounded-2xl space-y-3 shadow-2xs transition-all ${stop.noGoalAbatement ? 'bg-rose-50/70 border-rose-400' : 'bg-white border-orange-200/80'}`}>
                                   <div className="flex flex-wrap items-center justify-between gap-3">
@@ -23233,13 +23262,7 @@ Atenciosamente,
                       const netAttainment = effectiveTargetM2 > 0 ? (effectiveProdM2 / effectiveTargetM2) * 100 : 0;
                       const hasMetGoal = effectiveTargetM2 > 0 && effectiveProdM2 >= effectiveTargetM2;
 
-                      const presetsForMachine = (() => {
-                        const norm = (ribbonMachine || '').toLowerCase();
-                        if (norm.includes('ghez')) return GHEZZI_TECHNICAL_PRESETS;
-                        if (norm.includes('lin')) return LINTECH_TECHNICAL_PRESETS;
-                        if (norm.includes('wut') || norm.includes('rebobinad')) return WUTEC_TECHNICAL_PRESETS;
-                        return [];
-                      })();
+                      const presetsForMachine = getTechnicalRibbonPresetsForMachine(ribbonMachine, ribbonDate);
 
                       return (
                         <div className={`border rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-xs animate-in fade-in duration-200 transition-all ${
@@ -23308,8 +23331,8 @@ Atenciosamente,
                                 >
                                   <option value="">
                                     {isMultiOP
-                                      ? `⚙️ Selecionar Metragem / Formato (${ribbonJumboItems.length + 1}º lançamento)...`
-                                      : '⚙️ Selecionar Formato Técnico do Estudo...'}
+                                      ? `⚙️ Selecionar Metragem / Formato (${ribbonJumboItems.length + 1}º lançamento · ${ribbonShiftCfg.scheduleName})...`
+                                      : `⚙️ Selecionar Formato Técnico (${ribbonShiftCfg.scheduleName} · ${ribbonShiftCfg.usefulMinutes} min)...`}
                                   </option>
                                   {presetsForMachine.map(p => (
                                     <option key={p.id} value={p.id}>
@@ -23690,11 +23713,12 @@ Atenciosamente,
                               machine: ribbonMachine,
                               jumboType: tempJumboType,
                               widthMm: w,
-                              lengthM: l
+                              lengthM: l,
+                              date: ribbonDate
                             });
                             const nominalGoal = detectedPreset?.dailyTargetM2 || (ribbonTargetDailyM2 ? parseFloat(ribbonTargetDailyM2) : 0);
                             const hours = parseFloat(tempDurationHours) || (tempStartTime && tempEndTime ? calcHoursBetween(tempStartTime, tempEndTime) : 0);
-                            const propGoal = (nominalGoal > 0 && hours > 0) ? Math.round(nominalGoal * (hours / 8.8)) : null;
+                            const propGoal = (nominalGoal > 0 && hours > 0) ? Math.round(nominalGoal * (hours / ribbonShiftCfg.usefulHours)) : null;
                             const currentProd = parseFloat(tempProducedM2) || 0;
                             const attPct = (propGoal && propGoal > 0 && currentProd > 0) ? ((currentProd / propGoal) * 100).toFixed(1) : null;
 
@@ -23708,7 +23732,7 @@ Atenciosamente,
                                     <span className="text-purple-700">{detectedPreset?.formatLabel || `${w}mm × ${l}m (${tempJumboType || 'Fita'})`}</span>
                                   </div>
                                   <div className="text-[11px] text-slate-600 font-semibold">
-                                    Meta Nominal do Turno (8,8h): <strong className="text-purple-900">{nominalGoal > 0 ? `${nominalGoal.toLocaleString('pt-BR')} m²` : 'Não definida'}</strong>
+                                    Meta Nominal do Turno ({ribbonShiftCfg.shortHoursLabel} • {ribbonShiftCfg.scheduleName}): <strong className="text-purple-900">{nominalGoal > 0 ? `${nominalGoal.toLocaleString('pt-BR')} m²` : 'Não definida'}</strong>
                                   </div>
                                 </div>
 
@@ -23776,12 +23800,13 @@ Atenciosamente,
                                 machine: ribbonMachine,
                                 jumboType: tempJumboType,
                                 widthMm: wVal,
-                                lengthM: lVal
+                                lengthM: lVal,
+                                date: ribbonDate
                               });
                               
                               const nominalGoal = detectedPreset?.dailyTargetM2 || (ribbonTargetDailyM2 ? parseFloat(ribbonTargetDailyM2) : undefined);
                               const propGoal = (nominalGoal && hoursVal && hoursVal > 0)
-                                ? Math.round(nominalGoal * (hoursVal / 8.8))
+                                ? Math.round(nominalGoal * (hoursVal / ribbonShiftCfg.usefulHours))
                                 : undefined;
 
                               const newItem = {
@@ -24054,7 +24079,7 @@ Atenciosamente,
                           <Clock size={16} /> 3. Paradas de Máquina (Abatimento no Horário & Meta)
                         </div>
                         <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider bg-slate-100 px-2.5 py-1 rounded-lg">
-                          Jornada Padrão: 8,8h (528 min)
+                          Jornada Padrão ({ribbonShiftCfg.scheduleName}): {ribbonShiftCfg.shortHoursLabel} ({ribbonShiftCfg.usefulMinutes} min)
                         </span>
                       </div>
 
@@ -24153,7 +24178,7 @@ Atenciosamente,
                                 )}
                               </div>
                               <div className="text-[11px] text-amber-900 font-semibold mt-0.5">
-                                Jornada Bruta: <strong>8,8h (528 min)</strong> ➔ 
+                                Jornada Bruta ({ribbonShiftCfg.scheduleName}): <strong>{ribbonShiftCfg.shortHoursLabel} ({ribbonShiftCfg.usefulMinutes} min)</strong> ➔ 
                                 Jornada Útil Real: <strong>{proportionalGoalsResult.netWorkingHours}h</strong> na meta ajustada
                               </div>
                             </div>

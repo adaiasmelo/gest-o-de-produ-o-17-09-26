@@ -22,6 +22,7 @@ import { BonusRulesPresentationModal } from './BonusRulesPresentationModal';
 import { BonusTechnicalManualModal } from './BonusTechnicalManualModal';
 import { downloadBonusTechnicalManualDocx } from '../utils/bonusManualDocx';
 import { generateConsolidatedBonusReportPDF } from '../utils/consolidatedBonusReportPdf';
+import { getRibbonShiftConfigForDate } from '../utils/ribbonStandardGoals';
 import { 
   parseStopsFromField, 
   evaluateCleaningStoppages, 
@@ -4112,11 +4113,12 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
           const eremaEval = isErema && rawEntry ? evaluateEremaProductivityAndStops(rawEntry) : null;
           const ecoAEval = !isFita && rawEntry ? evaluateEcoAForBonus(rawEntry) : null;
 
+          const ribbonShiftCfgForAudit = getRibbonShiftConfigForDate(audit.date);
           const getDefaultShiftHoursText = (shiftName?: string) => {
             const s = (shiftName || '').toLowerCase();
             if (s.includes('diurn')) return '06:00 às 18:00 (12h)';
             if (s.includes('noturn')) return '18:00 às 06:00 (12h)';
-            if (s.includes('comerc')) return isFita ? '07:30 às 17:18 (8,8h)' : '07:00 às 17:00';
+            if (s.includes('comerc')) return isFita ? `${ribbonShiftCfgForAudit.startTime} às ${ribbonShiftCfgForAudit.endTime} (${ribbonShiftCfgForAudit.shortHoursLabel})` : '07:00 às 17:00';
             return shiftName || '—';
           };
 
@@ -4191,7 +4193,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
 
           if (faultNoAbateMin > 0) {
             const estMissingPerMin = audit.nominalTarget > 0
-              ? Math.round((audit.nominalTarget / (isFita ? 528 : 720)) * faultNoAbateMin)
+              ? Math.round((audit.nominalTarget / (isFita ? ribbonShiftCfgForAudit.usefulMinutes : 720)) * faultNoAbateMin)
               : 0;
             diagnosticReasons.push({
               tone: 'rose',
@@ -4458,7 +4460,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                           <div className="bg-slate-50 rounded-xl p-2.5 border border-slate-200">
                             <span className="text-[10px] font-bold uppercase text-slate-400 block">Disponibilidade</span>
                             <span className="font-bold text-slate-800">
-                              {tapeEval ? `${(tapeEval.netWorkingHours / 8.8 * 100).toFixed(1)}% (${tapeEval.netWorkingHours.toFixed(1)}h)` : '—'}
+                              {tapeEval ? `${(tapeEval.netWorkingHours / ribbonShiftCfgForAudit.usefulHours * 100).toFixed(1)}% (${tapeEval.netWorkingHours.toFixed(1)}h)` : '—'}
                             </span>
                           </div>
                         </div>

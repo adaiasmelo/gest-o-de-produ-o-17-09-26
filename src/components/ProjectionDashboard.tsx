@@ -186,7 +186,13 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
   slideDuration: propSlideDuration,
   onChangeSlideDuration,
 }) => {
-  const effectiveTvMode = isTvMode || isStandaloneTv;
+  const isUrlTvRoute =
+    typeof window !== 'undefined' &&
+    (/^\/(tv|projecao)(\/|$)/i.test(window.location.pathname || '') ||
+      /#\/?(tv|projecao)(\/|$)/i.test(window.location.hash || '') ||
+      /[?&](tv=true|page=tv)/i.test(window.location.search || ''));
+  const effectiveStandaloneTv = isStandaloneTv || isUrlTvRoute;
+  const effectiveTvMode = isTvMode || effectiveStandaloneTv;
   const canConfigureProjection = !effectiveTvMode && !isReadOnly && !!isAdmin;
   const allowManageRhNotices = !effectiveTvMode && !isReadOnly && !!canManageRhNotices;
   const allowManageSafetyNotices = !effectiveTvMode && !isReadOnly && !!canManageSafetyNotices;
@@ -576,38 +582,75 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
 
   // Fullscreen & Key listener
   useEffect(() => {
+    const getFullscreenElement = () =>
+      document.fullscreenElement ||
+      (document as any).webkitFullscreenElement ||
+      (document as any).mozFullScreenElement ||
+      (document as any).msFullscreenElement;
+
     const handleFullscreenChange = () => {
-      setIsFullscreen(!!document.fullscreenElement);
+      setIsFullscreen(!!getFullscreenElement());
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' || e.key === 'Esc') {
-        if (document.fullscreenElement) {
-          document.exitFullscreen().catch(() => {});
+        if (getFullscreenElement()) {
+          const exitFs =
+            document.exitFullscreen ||
+            (document as any).webkitExitFullscreen ||
+            (document as any).mozCancelFullScreen ||
+            (document as any).msExitFullscreen;
+          if (exitFs) {
+            Promise.resolve(exitFs.call(document)).catch(() => {});
+          }
         }
         setIsFullscreen(false);
       }
     };
 
     document.addEventListener('fullscreenchange', handleFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
+    document.addEventListener('mozfullscreenchange', handleFullscreenChange);
+    document.addEventListener('MSFullscreenChange', handleFullscreenChange);
     window.addEventListener('keydown', handleKeyDown);
     return () => {
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
+      document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
+      document.removeEventListener('mozfullscreenchange', handleFullscreenChange);
+      document.removeEventListener('MSFullscreenChange', handleFullscreenChange);
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, []);
 
   const toggleFullscreen = async () => {
     try {
-      if (!document.fullscreenElement && !isFullscreen) {
-        if (document.documentElement.requestFullscreen) {
-          await document.documentElement.requestFullscreen();
-        } else {
-          setIsFullscreen(true);
+      const fsEl =
+        document.fullscreenElement ||
+        (document as any).webkitFullscreenElement ||
+        (document as any).mozFullScreenElement ||
+        (document as any).msFullscreenElement;
+      if (!fsEl && !isFullscreen) {
+        const docEl = document.documentElement as any;
+        if (docEl.requestFullscreen) {
+          await docEl.requestFullscreen();
+        } else if (docEl.webkitRequestFullscreen) {
+          docEl.webkitRequestFullscreen();
+        } else if (docEl.mozRequestFullScreen) {
+          docEl.mozRequestFullScreen();
+        } else if (docEl.msRequestFullscreen) {
+          docEl.msRequestFullscreen();
         }
+        setIsFullscreen(true);
       } else {
-        if (document.fullscreenElement) {
-          await document.exitFullscreen();
+        if (fsEl) {
+          const exitFs =
+            document.exitFullscreen ||
+            (document as any).webkitExitFullscreen ||
+            (document as any).mozCancelFullScreen ||
+            (document as any).msExitFullscreen;
+          if (exitFs) {
+            await exitFs.call(document);
+          }
         }
         setIsFullscreen(false);
       }
@@ -1758,9 +1801,9 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
       {/* Faixa Superior Institucional: Mistura Azul da Logo + Verde-Lima Claro */}
       <div className="h-1.5 w-full bg-gradient-to-r from-[#005A7D] via-[#0086B3] to-[#A8D419] shrink-0 z-20" />
 
-      {/* Top Bar: TV Mode Header OR System Tab Header */}
-      {effectiveTvMode ? (
-        /* Modo Gestão Visual TV Limpo (Para Smart TVs / Telões Industriais) */
+      {/* Top Bar: TV Mode / Tela Expandida (sem barra de opções das telas) OR System Tab Header */}
+      {effectiveTvMode || isFullscreen ? (
+        /* Modo Gestão Visual TV / Tela Expandida Limpo (Para Smart TVs / Telões Industriais) */
         <header className="relative bg-gradient-to-r from-[#003E58] via-[#005A7D] to-[#007399] border-b-[3px] border-[#A8D419] px-3 md:px-6 py-2 md:py-2.5 flex items-center justify-between shrink-0 shadow-md z-10 transition-all gap-2 max-w-full overflow-hidden">
           <div className="pointer-events-none absolute right-0 top-0 bottom-0 w-48 opacity-15 bg-[repeating-linear-gradient(-45deg,#A8D419_0px,#A8D419_6px,transparent_6px,transparent_14px)]" />
 
@@ -1804,7 +1847,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
               </div>
             </div>
 
-            {!isStandaloneTv && (
+            {!effectiveStandaloneTv && (
               <div className="flex items-center gap-1 sm:gap-1.5 bg-[#003247] p-1 sm:p-1.5 rounded-xl border border-white/15">
                 <button
                   onClick={() => setIsAutoPlay(!isAutoPlay)}

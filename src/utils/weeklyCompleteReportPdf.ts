@@ -18,6 +18,7 @@ import {
   isRibbonStopExcludedFromAbatement,
   isStopNoGoalAbatement,
 } from './bonusRuleHelpers';
+import { getRibbonShiftConfigForDate } from './ribbonStandardGoals';
 import {
   renderGroupedBarComboChart,
   renderAreaLineTrendChart,
@@ -826,7 +827,7 @@ export const generateWeeklyCompleteReportPDF = async (
       let nwMin = 0;
       let totStop = eff.totalDeductibleMin;
       if (e.isNoWorkDay) {
-        nwMin = totStop > 0 ? totStop : 528;
+        nwMin = totStop > 0 ? totStop : getRibbonShiftConfigForDate(e.date).usefulMinutes;
         outros = 0;
         totStop = nwMin;
       }
@@ -994,7 +995,18 @@ export const generateWeeklyCompleteReportPDF = async (
 
   const ribYieldPct =
     ribCurrAgg.prodGross > 0 ? (ribCurrAgg.prodNet / ribCurrAgg.prodGross) * 100 : 100;
-  const ribWeekPlannedMin = 3 * 5 * 528; // 3 machines x 5 work days x 8.8h
+  const ribSingleMachineWeekPlannedMin = (() => {
+    const dayKeys = Object.keys(ribDailyMap).sort();
+    const weekdayKeys = dayKeys.filter((d) => {
+      const dow = new Date(`${d}T12:00:00`).getDay();
+      return dow >= 1 && dow <= 5;
+    });
+    if (weekdayKeys.length > 0) {
+      return weekdayKeys.reduce((sum, d) => sum + getRibbonShiftConfigForDate(d).usefulMinutes, 0);
+    }
+    return 5 * getRibbonShiftConfigForDate(weekEnd).usefulMinutes;
+  })();
+  const ribWeekPlannedMin = 3 * ribSingleMachineWeekPlannedMin;
   const ribAvailPct =
     ribWeekPlannedMin > 0
       ? Math.max(0, Math.min(100, ((ribWeekPlannedMin - ribCurrAgg.totalStopsMin) / ribWeekPlannedMin) * 100))
@@ -1899,7 +1911,9 @@ export const generateWeeklyCompleteReportPDF = async (
   const ribMacRows = (['Ghezzi', 'Lintech', 'Wultec'] as const).map((k) => {
     const m = ribMacMap[k];
     const yld = m.prodGross > 0 ? (m.prodNet / m.prodGross) * 100 : 100;
-    const avail = Math.max(0, Math.min(100, ((5 * 528 - m.totalStopsMin) / (5 * 528)) * 100));
+    const avail = ribSingleMachineWeekPlannedMin > 0
+      ? Math.max(0, Math.min(100, ((ribSingleMachineWeekPlannedMin - m.totalStopsMin) / ribSingleMachineWeekPlannedMin) * 100))
+      : 100;
     const oeeM = weeklyOee.machines.find((o) => o.name === k);
     return [
       m.name.toUpperCase(),

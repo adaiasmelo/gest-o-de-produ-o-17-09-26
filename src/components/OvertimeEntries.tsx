@@ -57,6 +57,7 @@ import {
   COMMERCIAL_DURATION_MINUTES,
   COMMERCIAL_FLEXIBLE_DURATION_MINUTES,
   SHIFT_RULES,
+  getCommercialShiftSchedule,
   getCanonicalShiftCategory,
   calculateCommercialFlexibleEnd,
   calculateOvertimeHoursDetailed,
@@ -291,13 +292,13 @@ export const OvertimeEntries: React.FC<OvertimeEntriesProps> = ({
   const [shiftTypeChoice, setShiftTypeChoice] = useState<'Comercial' | 'Diurno' | 'Noturno'>('Comercial');
   const [isCommercialFlexible, setIsCommercialFlexible] = useState<boolean>(false);
   const [customFlexibleStart, setCustomFlexibleStart] = useState<string>('07:30');
-  const [calculatedNormalEnd, setCalculatedNormalEnd] = useState<string>('17:18');
+  const [calculatedNormalEnd, setCalculatedNormalEnd] = useState<string>('16:54');
   const [overtimeExplanation, setOvertimeExplanation] = useState<string>('');
   const [autoCalculateHours, setAutoCalculateHours] = useState<boolean>(true);
 
   // Horários de Início e Término
   const [startTime, setStartTime] = useState<string>('07:30');
-  const [endTime, setEndTime] = useState<string>('19:18');
+  const [endTime, setEndTime] = useState<string>('18:54');
 
   // Cálculos automáticos (60% dias normais seg a sáb, 110% domingos e feriados)
   const [workingHours, setWorkingHours] = useState<number>(11.8);
@@ -798,7 +799,8 @@ export const OvertimeEntries: React.FC<OvertimeEntriesProps> = ({
         isCommercialFlexible: shiftTypeChoice === 'Comercial' && isCommercialFlexible,
         actualStartTime: startTime,
         actualEndTime: endTime,
-        customNormalStartTime: isCommercialFlexible ? (customFlexibleStart || startTime) : undefined
+        customNormalStartTime: isCommercialFlexible ? (customFlexibleStart || startTime) : undefined,
+        workDate: date || undefined
       });
 
       setOvertimeHours(result.estimatedHours);
@@ -829,6 +831,7 @@ export const OvertimeEntries: React.FC<OvertimeEntriesProps> = ({
       // Mantém valores anteriores caso haja dado momentaneamente incompleto
     }
   }, [
+    date,
     startTime,
     endTime,
     autoCalculateHours,
@@ -839,16 +842,21 @@ export const OvertimeEntries: React.FC<OvertimeEntriesProps> = ({
     overtimePercentage
   ]);
 
+  const commercialScheduleForFormDate = useMemo(() => {
+    return getCommercialShiftSchedule(date || new Date().toISOString().split('T')[0]);
+  }, [date]);
+
   // ALTERAR MODALIDADE (Passando do Horário Normal vs Turno Integral)
   const handleToggleOvertimeMode = (newMode: OvertimeMode) => {
     setOvertimeMode(newMode);
     setAutoCalculateHours(true);
+    const commSched = getCommercialShiftSchedule(date || undefined);
 
     if (newMode === 'integral') {
       // Turno integral: 100% das horas trabalhadas são extras
       if (shiftTypeChoice === 'Comercial') {
-        setStartTime('07:30');
-        setEndTime('17:18');
+        setStartTime(commSched.startTime);
+        setEndTime(commSched.endTime);
       } else if (shiftTypeChoice === 'Noturno') {
         setStartTime('18:00');
         setEndTime('06:00');
@@ -859,9 +867,9 @@ export const OvertimeEntries: React.FC<OvertimeEntriesProps> = ({
     } else {
       // Passando do horário: cumpre jornada normal e estende
       if (shiftTypeChoice === 'Comercial') {
-        const start = isCommercialFlexible ? customFlexibleStart : '07:30';
+        const start = isCommercialFlexible ? customFlexibleStart : commSched.startTime;
         setStartTime(start);
-        setEndTime('19:18');
+        setEndTime(commSched.endTimePlus2h);
       } else if (shiftTypeChoice === 'Noturno') {
         setStartTime('18:00');
         setEndTime('08:00');
@@ -879,10 +887,11 @@ export const OvertimeEntries: React.FC<OvertimeEntriesProps> = ({
     const shiftLabel = cat === 'Comercial' ? (isFlex ? 'Comercial Flexível' : 'Comercial') : cat;
     setShift(shiftLabel);
     setAutoCalculateHours(true);
+    const commSched = getCommercialShiftSchedule(date || undefined);
 
     if (overtimeMode === 'pos_turno') {
       if (cat === 'Comercial') {
-        const start = isFlex ? (customFlexibleStart || '06:00') : '07:30';
+        const start = isFlex ? (customFlexibleStart || '06:00') : commSched.startTime;
         setStartTime(start);
         if (isFlex) {
           // Em Comercial Flexível, a jornada normal é de 10h de permanência. Ex: 06:00 às 16:00.
@@ -893,7 +902,7 @@ export const OvertimeEntries: React.FC<OvertimeEntriesProps> = ({
           const endMin = endTotalM % 60;
           setEndTime(`${String(endH).padStart(2, '0')}:${String(endMin).padStart(2, '0')}`);
         } else {
-          setEndTime('19:18');
+          setEndTime(commSched.endTimePlus2h);
         }
       } else if (cat === 'Noturno') {
         setStartTime('18:00');
@@ -905,8 +914,8 @@ export const OvertimeEntries: React.FC<OvertimeEntriesProps> = ({
     } else {
       // integral
       if (cat === 'Comercial') {
-        setStartTime('07:30');
-        setEndTime('17:18');
+        setStartTime(commSched.startTime);
+        setEndTime(commSched.endTime);
       } else if (cat === 'Noturno') {
         setStartTime('18:00');
         setEndTime('06:00');
@@ -1108,17 +1117,16 @@ export const OvertimeEntries: React.FC<OvertimeEntriesProps> = ({
     setOvertimeMode('pos_turno');
     setShiftTypeChoice('Comercial');
     setIsCommercialFlexible(false);
-    setCustomFlexibleStart('07:30');
-    setCalculatedNormalEnd('17:18');
-    setAutoCalculateHours(true);
-
     // Data atual
     const todayStr = new Date().toISOString().split('T')[0];
+    const todayCommSched = getCommercialShiftSchedule(todayStr);
     setDate(todayStr);
-    
+    setCalculatedNormalEnd(todayCommSched.endTime);
+    setAutoCalculateHours(true);
+
     // Horários padrão Comercial
-    setStartTime('07:30');
-    setEndTime('19:18');
+    setStartTime(todayCommSched.startTime);
+    setEndTime(todayCommSched.endTimePlus2h);
     
     // Dia da semana e feriado de hoje (60% Seg a Sáb, 110% Dom e Feriados)
     const todayDay = new Date().getDay();
@@ -1228,15 +1236,16 @@ export const OvertimeEntries: React.FC<OvertimeEntriesProps> = ({
     setFormError(null);
 
     // Determina o horário normal de referência do turno
-    let normalStart = '07:30';
-    let normalEnd = '17:18';
+    const commSchedForSave = getCommercialShiftSchedule(date);
+    let normalStart = commSchedForSave.startTime;
+    let normalEnd = commSchedForSave.endTime;
     if (shiftTypeChoice === 'Comercial') {
       if (isCommercialFlexible) {
         normalStart = customFlexibleStart || startTime;
         normalEnd = calculatedNormalEnd;
       } else {
-        normalStart = '07:30';
-        normalEnd = '17:18';
+        normalStart = commSchedForSave.startTime;
+        normalEnd = commSchedForSave.endTime;
       }
     } else if (shiftTypeChoice === 'Noturno') {
       normalStart = '18:00';
@@ -4316,7 +4325,7 @@ export const OvertimeEntries: React.FC<OvertimeEntriesProps> = ({
                     </h4>
                   </div>
                   <span className="text-[10px] font-black px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
-                    Turno Atual: {shiftTypeChoice === 'Comercial' ? (isCommercialFlexible ? 'Comercial Flexível (10h)' : 'Comercial Padrão (07:30 - 17:18)') : shiftTypeChoice === 'Noturno' ? 'Noturno (18:00 - 06:00)' : 'Diurno (06:00 - 18:00)'}
+                    Turno Atual: {shiftTypeChoice === 'Comercial' ? (isCommercialFlexible ? 'Comercial Flexível (10h)' : `Comercial Padrão (${commercialScheduleForFormDate.startTime} - ${commercialScheduleForFormDate.endTime})`) : shiftTypeChoice === 'Noturno' ? 'Noturno (18:00 - 06:00)' : 'Diurno (06:00 - 18:00)'}
                   </span>
                 </div>
 
@@ -4398,7 +4407,7 @@ export const OvertimeEntries: React.FC<OvertimeEntriesProps> = ({
                         <span>🏢</span> Comercial Padrão
                       </div>
                       <div className="text-[9.5px] font-bold text-slate-500 mt-0.5">
-                        07:30 às 17:18 (9h48m)
+                        {commercialScheduleForFormDate.rangeLabel}
                       </div>
                     </button>
 
@@ -4636,14 +4645,14 @@ export const OvertimeEntries: React.FC<OvertimeEntriesProps> = ({
                               className="absolute top-1 bottom-1 bg-slate-300 rounded-l-md"
                               style={{
                                 left: `${Math.max(0, Math.min(100, ((timeToDecimal(startTime) - 5) / 17) * 100))}%`,
-                                width: `${Math.max(2, Math.min(100, ((timeToDecimal(calculatedNormalEnd || '17:18') - timeToDecimal(startTime)) / 17) * 100))}%`
+                                width: `${Math.max(2, Math.min(100, ((timeToDecimal(calculatedNormalEnd || commercialScheduleForFormDate.endTime) - timeToDecimal(startTime)) / 17) * 100))}%`
                               }}
-                              title={`Jornada Normal: ${startTime} às ${calculatedNormalEnd || '17:18'}`}
+                              title={`Jornada Normal: ${startTime} às ${calculatedNormalEnd || commercialScheduleForFormDate.endTime}`}
                             />
                             <div
                               className={`absolute top-1 bottom-1 ${dateDayInfo.isSundayOrHoliday ? 'bg-amber-500' : 'bg-blue-600'} rounded-r-md shadow-xs`}
                               style={{
-                                left: `${Math.max(0, Math.min(100, ((timeToDecimal(calculatedNormalEnd || '17:18') - 5) / 17) * 100))}%`,
+                                left: `${Math.max(0, Math.min(100, ((timeToDecimal(calculatedNormalEnd || commercialScheduleForFormDate.endTime) - 5) / 17) * 100))}%`,
                                 width: `${Math.max(3, Math.min(100, (overtimeHours / 17) * 100))}%`
                               }}
                               title={`Horas Extras: +${overtimeHoursFormatted} (${overtimePercentage}%)`}

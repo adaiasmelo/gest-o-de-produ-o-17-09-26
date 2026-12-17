@@ -37,6 +37,7 @@ import {
   isRibbonStopExcludedFromAbatement,
   isStopNoGoalAbatement,
 } from '../utils/bonusRuleHelpers';
+import { getRibbonShiftConfigForDate } from '../utils/ribbonStandardGoals';
 
 export type PlantMachineId = 'Cast 1' | 'Cast 2' | 'Erema' | 'Ghezzi' | 'Lintech' | 'Wultec';
 export type PlantSectorId = 'Todos' | 'Extrusão' | 'Reciclagem' | 'Corte de Fita';
@@ -82,8 +83,8 @@ const MACHINE_SPECS: MachineSpec[] = [
   {
     id: 'Ghezzi',
     sector: 'Corte de Fita',
-    defaultShiftMinutes: 528,
-    hoursPerDay: 8.8,
+    defaultShiftMinutes: 504,
+    hoursPerDay: 8.4,
     nominalCapPerHour: 6818,
     unit: 'm²',
     accentColor: '#4f46e5',
@@ -91,8 +92,8 @@ const MACHINE_SPECS: MachineSpec[] = [
   {
     id: 'Lintech',
     sector: 'Corte de Fita',
-    defaultShiftMinutes: 528,
-    hoursPerDay: 8.8,
+    defaultShiftMinutes: 504,
+    hoursPerDay: 8.4,
     nominalCapPerHour: 6818,
     unit: 'm²',
     accentColor: '#0d9488',
@@ -100,8 +101,8 @@ const MACHINE_SPECS: MachineSpec[] = [
   {
     id: 'Wultec',
     sector: 'Corte de Fita',
-    defaultShiftMinutes: 528,
-    hoursPerDay: 8.8,
+    defaultShiftMinutes: 504,
+    hoursPerDay: 8.4,
     nominalCapPerHour: 6818,
     unit: 'm²',
     accentColor: '#7c3aed',
@@ -629,7 +630,14 @@ export const MaintenanceDowntimeAnalyticsView: React.FC<MaintenanceDowntimeAnaly
   ]);
 
   // Helper to get shift planned duration
-  const getShiftPlannedMinutes = (shiftName: string | undefined, sector: Exclude<PlantSectorId, 'Todos'>): number => {
+  const getShiftPlannedMinutes = (
+    shiftName: string | undefined,
+    sector: Exclude<PlantSectorId, 'Todos'>,
+    entryDate?: string
+  ): number => {
+    if (sector === 'Corte de Fita') {
+      return getRibbonShiftConfigForDate(entryDate).usefulMinutes;
+    }
     if (shiftName && availableShifts.length > 0) {
       const found = availableShifts.find((s) => s.name === shiftName);
       if (found) {
@@ -643,7 +651,7 @@ export const MaintenanceDowntimeAnalyticsView: React.FC<MaintenanceDowntimeAnaly
         }
       }
     }
-    return sector === 'Corte de Fita' ? 528 : 720;
+    return 720;
   };
 
   // Extract individual StopOccurrences across Extrusão + Reciclagem + Corte de Fita
@@ -658,7 +666,7 @@ export const MaintenanceDowntimeAnalyticsView: React.FC<MaintenanceDowntimeAnaly
       const operator = e.operator || 'Sem Operador';
 
       if (e.isNoWorkDay) {
-        const dur = getShiftPlannedMinutes(shift, spec.sector);
+        const dur = getShiftPlannedMinutes(shift, spec.sector, e.date);
         list.push({
           id: `prod-${e.id}-nowork`,
           date: e.date,
@@ -795,7 +803,7 @@ export const MaintenanceDowntimeAnalyticsView: React.FC<MaintenanceDowntimeAnaly
       if (e.isNoWorkDay) {
         const dur = Number(e.stoppedMinutes || 0) > 0
           ? Number(e.stoppedMinutes)
-          : getShiftPlannedMinutes(shift, 'Corte de Fita');
+          : getShiftPlannedMinutes(shift, 'Corte de Fita', e.date);
         list.push({
           id: `rib-${e.id}-nowork`,
           date: e.date,
@@ -1006,7 +1014,7 @@ export const MaintenanceDowntimeAnalyticsView: React.FC<MaintenanceDowntimeAnaly
         entriesCount = entries.length;
         entries.forEach((e) => {
           const slotKey = `${e.date}__${(e.shift || 'Turno').trim().toLowerCase()}`;
-          const slotDur = getShiftPlannedMinutes(e.shift, spec.sector);
+          const slotDur = getShiftPlannedMinutes(e.shift, spec.sector, e.date);
           if (!shiftSlotMinutes.has(slotKey)) {
             shiftSlotMinutes.set(slotKey, slotDur);
           }
@@ -1025,7 +1033,7 @@ export const MaintenanceDowntimeAnalyticsView: React.FC<MaintenanceDowntimeAnaly
         entriesCount = entries.length;
         entries.forEach((e) => {
           const slotKey = `${e.date}__${(e.shift || 'Comercial').trim().toLowerCase()}`;
-          const slotDur = getShiftPlannedMinutes(e.shift, 'Corte de Fita');
+          const slotDur = getShiftPlannedMinutes(e.shift, 'Corte de Fita', e.date);
           if (!shiftSlotMinutes.has(slotKey)) {
             shiftSlotMinutes.set(slotKey, slotDur);
           }

@@ -108,7 +108,7 @@ export const RibbonMachineProductivity: React.FC<RibbonMachineProductivityProps>
 
   // 2. Entradas Editáveis - Turno de Trabalho
   const [shiftStart, setShiftStart] = useState<string>('07:30');
-  const [shiftEnd, setShiftEnd] = useState<string>('17:18');
+  const [shiftEnd, setShiftEnd] = useState<string>('16:54');
   const [lunchBreakMinutes, setLunchBreakMinutes] = useState<number>(60);
 
   // 3. Formato Selecionado
@@ -155,7 +155,7 @@ export const RibbonMachineProductivity: React.FC<RibbonMachineProductivityProps>
   // Restaura padrões de fábrica / matriz de teste
   const handleResetToDefaults = () => {
     setShiftStart('07:30');
-    setShiftEnd('17:18');
+    setShiftEnd('16:54');
     setLunchBreakMinutes(60);
     setSelectedWidthMm(45);
     setSelectedLengthM(100);
@@ -209,7 +209,7 @@ export const RibbonMachineProductivity: React.FC<RibbonMachineProductivityProps>
     const jumboTotalWithSetupMinutes = jumboTotalWithSetupSeconds / 60;
 
     // 4. Quantidade de Jumbos e Ciclos no Turno
-    // No tempo útil do turno (ex: 528 min = 31.680s):
+    // No tempo útil do turno (ex: 504 min Escala 5x2 = 30.240s):
     // Cada jumbo completo gasta (jumboPureRunSeconds + 2400s de setup).
     let completedJumbos = 0;
     let setupsInShift = 0;

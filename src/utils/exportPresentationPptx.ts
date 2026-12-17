@@ -395,11 +395,11 @@ export const exportBonusRulesPptx = async () => {
         color: EMERALD
       },
       {
-        title: '3. CORTE DE FITA (8,8h / 528m)',
-        formula: 'Meta = Nominal × (Horas Úteis ÷ 8,8h)',
-        rule: 'Todas as paradas abatem 100% dos 528 min. Múltiplos jumbos são ponderados automaticamente.',
-        exTitle: 'Exemplo no Dia (Lintech · 50.000 m²):',
-        exLines: '• 52,8 min parados = 7,92h úteis (90%)\n• Meta Ajustada: 45.000 m²\n• Produzido Real: 42.750 m²\n➔ Faltaram 2.250 m² no dia (-5,0%)',
+        title: '3. CORTE DE FITA (8,4h / 504m)',
+        formula: 'Meta = Nominal × (Horas Úteis ÷ 8,4h)',
+        rule: 'Escala 5×2 (16/12): paradas elegíveis abatem 100% dos 504 min úteis. Múltiplos jumbos são ponderados.',
+        exTitle: 'Exemplo no Dia (Ghezzi · 52.050 m²):',
+        exLines: '• 50,4 min parados = 7,56h úteis (90%)\n• Meta Ajustada: 46.845 m²\n• Produzido Real: 44.503 m²\n➔ Faltaram 2.342 m² no dia (-5,0%)',
         color: PURPLE
       }
     ];

@@ -13,7 +13,7 @@ const ShiftModal: React.FC<ShiftModalProps> = ({ isOpen, onClose, onSave }) => {
   const [formData, setFormData] = useState<Omit<Shift, 'id'>>({
     name: '',
     startTime: '07:30',
-    endTime: '17:18',
+    endTime: '16:54',
     type: 'Comercial'
   });
 
@@ -25,7 +25,7 @@ const ShiftModal: React.FC<ShiftModalProps> = ({ isOpen, onClose, onSave }) => {
         ...prev,
         type,
         startTime: '07:30',
-        endTime: '17:18',
+        endTime: '16:54',
         name: prev.name || 'Comercial'
       }));
     } else if (type === 'Diurno') {
@@ -54,7 +54,7 @@ const ShiftModal: React.FC<ShiftModalProps> = ({ isOpen, onClose, onSave }) => {
       return;
     }
     onSave(formData);
-    setFormData({ name: '', startTime: '07:30', endTime: '17:18', type: 'Comercial' });
+    setFormData({ name: '', startTime: '07:30', endTime: '16:54', type: 'Comercial' });
     onClose();
   };
 
@@ -119,7 +119,7 @@ const ShiftModal: React.FC<ShiftModalProps> = ({ isOpen, onClose, onSave }) => {
                   className={`flex flex-col items-center justify-center gap-1 py-2.5 px-2 rounded-2xl font-black text-[10px] uppercase transition-all border ${formData.type === 'Comercial' ? 'bg-blue-50 border-blue-300 text-blue-700 shadow-sm' : 'bg-slate-50 border-slate-100 text-slate-400 hover:bg-slate-100'}`}
                 >
                   <Briefcase size={14} /> Comercial
-                  <span className="text-[8px] font-bold lowercase opacity-75">07:30 - 17:18</span>
+                  <span className="text-[8px] font-bold lowercase opacity-75">07:30 - 16:54 (5×2)</span>
                 </button>
                 <button
                   type="button"
