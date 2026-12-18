@@ -39,6 +39,20 @@ export class ErrorBoundary extends React.Component<Props, State> {
     }
   };
 
+  handleHardReload = async () => {
+    try {
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map(k => caches.delete(k)));
+      }
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map(r => r.update().catch(() => {})));
+      }
+    } catch {}
+    window.location.reload();
+  };
+
   render() {
     if (this.state.hasError) {
       return (
@@ -63,7 +77,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
               </div>
             )}
 
-            <div className="flex items-center gap-3 pt-2">
+            <div className="flex flex-wrap items-center gap-2.5 pt-2">
               {this.props.onClose && (
                 <button
                   type="button"
@@ -81,6 +95,14 @@ export class ErrorBoundary extends React.Component<Props, State> {
               >
                 <RefreshCw size={15} />
                 <span>Tentar Novamente</span>
+              </button>
+              <button
+                type="button"
+                onClick={this.handleHardReload}
+                className="w-full px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5"
+              >
+                <RefreshCw size={13} />
+                <span>Atualizar App e Limpar Cache</span>
               </button>
             </div>
           </div>

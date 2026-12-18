@@ -1,11 +1,18 @@
 
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { X, Save, Edit2, Package, Layers, Trash2, Clock, Wrench, CalendarX, Camera, Loader2, Search, Plus, ShieldAlert, AlertTriangle, ArrowLeft, Zap, Target, CheckCircle2, Info } from 'lucide-react';
-import { ProductionEntry, RibbonCuttingEntry, Shift, Collaborator, Employee, Vacation, EcoBItem } from '../types';
+import { ProductionEntry, RibbonCuttingEntry, Shift, Collaborator, Employee, Vacation, EcoBItem, ExtruderRecipeEntry } from '../types';
 import { extractProductionData } from '../services/aiService';
 import { extractDowntimeMotives } from '../constants/downtimeReasons';
 import { StopItemCard } from './StopItemCard';
 import { ReasonInputWithSave } from './ReasonInputWithSave';
+import {
+  ExtruderRecipeSection,
+  createEmptyExtruderRecipe,
+  hasExtruderRecipeData,
+  normalizeExtruderRecipes,
+  sanitizeExtruderRecipesForSave,
+} from './ExtruderRecipeSection';
 import { isEmployeeSilenced, isCollaboratorSilenced, getSilencedNamesSet } from '../utils/silenceUtils';
 import { isOperatorOnVacation, getVacationingOperatorNamesSet } from '../utils/vacationUtils';
 import { triggerHaptic } from '../utils/haptics';
@@ -388,6 +395,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
     tubetesEcoB: number;
   }>>([]);
   const [confirmDeleteMatId, setConfirmDeleteMatId] = useState<string | null>(null);
+  const [extruderRecipes, setExtruderRecipes] = useState<ExtruderRecipeEntry[]>(() => [createEmptyExtruderRecipe(1)]);
 
   const handleAddMaterial = () => {
     setMaterials(prev => [
@@ -709,6 +717,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
             tubetesEcoB: currentEntry.tubetesEcoB || 0,
           }];
       setMaterials(initMats);
+      setExtruderRecipes(normalizeExtruderRecipes(currentEntry.extruderRecipes));
       setFormData(prev => ({ ...prev, ...currentEntry }));
     }
   }, [isOpen, currentIndex, pendingEntries]);
@@ -741,7 +750,8 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
         materials.some(m => (m.volumes || 0) > 0 || (m.tubetes || 0) > 0) ||
         manutencaoStops.length > 0 ||
         processoStops.length > 0 ||
-        outrosStops.length > 0
+        outrosStops.length > 0 ||
+        extruderRecipes.some(r => hasExtruderRecipeData(r))
       );
 
     if (hasExistingUserInput && isFormInitializedRef.current && !hasInitialDataChanged) {
@@ -783,6 +793,9 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
           }
           if (Array.isArray(parsedDraft.ecoBPItems) && parsedDraft.ecoBPItems.length > 0) {
             setEcoBPItems(parsedDraft.ecoBPItems);
+          }
+          if (Array.isArray(parsedDraft.extruderRecipes) && parsedDraft.extruderRecipes.length > 0) {
+            setExtruderRecipes(normalizeExtruderRecipes(parsedDraft.extruderRecipes));
           }
           if (parsedDraft.selectedStopCategory) {
             setSelectedStopCategory(parsedDraft.selectedStopCategory);
@@ -859,6 +872,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
             tubetesEcoB: initialData.tubetesEcoB || 0,
           }];
       setMaterials(initMats);
+      setExtruderRecipes(normalizeExtruderRecipes(initialData.extruderRecipes));
 
       setFormData({
         date: initialData.date,
@@ -968,6 +982,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
         tubetes: 0,
         tubetesEcoB: 0,
       }]);
+      setExtruderRecipes([createEmptyExtruderRecipe(1)]);
 
       setFormData({
         date: initialDate,
@@ -1059,7 +1074,8 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
       materials.some(m => (m.volumes || 0) > 0 || (m.tubetes || 0) > 0) ||
       manutencaoStops.length > 0 ||
       processoStops.length > 0 ||
-      outrosStops.length > 0;
+      outrosStops.length > 0 ||
+      extruderRecipes.some(r => hasExtruderRecipeData(r));
 
     if (hasContent) {
       saveLaunchDraft({
@@ -1070,6 +1086,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
         processoStops,
         outrosStops,
         ecoBPItems,
+        extruderRecipes,
         selectedStopCategory,
         opSearchTerm,
         savedAt: Date.now()
@@ -1078,7 +1095,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
         setHasRestoredDraft(true);
       }
     }
-  }, [isOpen, initialData, formData, materials, manutencaoStops, processoStops, outrosStops, ecoBPItems, selectedStopCategory, opSearchTerm, presetMachine]);
+  }, [isOpen, initialData, formData, materials, manutencaoStops, processoStops, outrosStops, ecoBPItems, extruderRecipes, selectedStopCategory, opSearchTerm, presetMachine]);
 
   useEffect(() => {
     if (isErema) {
@@ -1268,6 +1285,9 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
         processoMotivo: finalProcessoMotivo,
         outrosMotivo: finalOutrosMotivo,
         materials: isCurrent ? materials : (data as any).materials || [],
+        extruderRecipes: !isErema
+          ? sanitizeExtruderRecipesForSave(isCurrent ? extruderRecipes : ((data as any).extruderRecipes || []))
+          : undefined,
         eremaDailyGoal: Number(data.eremaDailyGoal) || (getEremaStandardGoal() || DEFAULT_EREMA_STANDARD_GOAL),
         eremaNetTargetKg: eremaEvalForSave ? eremaEvalForSave.effectiveGoalKg : undefined,
         eremaDeductedStoppageKg: eremaEvalForSave ? eremaEvalForSave.deductedStoppageKg : undefined,
@@ -1315,6 +1335,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
         outrosMin: 0,
         isMaintenanceEntry: false,
         isStandaloneDowntime: false,
+        extruderRecipes: undefined,
       } : isStandaloneOrMaintenance ? {
         ...baseWithStops,
         grossWeight: 0,
@@ -1342,6 +1363,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
         outrosMin: baseWithStops.outrosMin || 0,
         isMaintenanceEntry: Boolean(data.isMaintenanceEntry || ((baseWithStops.manutencaoMin || 0) > 0 && (baseWithStops.processoMin || 0) === 0)),
         isStandaloneDowntime: true,
+        extruderRecipes: undefined,
       } : (isErema ? {
         ...baseWithStops,
         grossWeight: 0,
@@ -1362,7 +1384,8 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
         recycledBags: 0,
         volumes: 0,
         tubetes: 0,
-        tubetesEcoB: 0
+        tubetesEcoB: 0,
+        extruderRecipes: undefined,
       } : baseWithStops);
     };
 
@@ -1401,6 +1424,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
       setManutencaoStops([]);
       setProcessoStops([]);
       setOutrosStops([]);
+      setExtruderRecipes([createEmptyExtruderRecipe(1)]);
       setFormData({
         date: initialDate,
         operator: initialOperator,
@@ -2492,6 +2516,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
           )}
 
           {!formData.isNoWorkDay && (
+            <>
             <div className={`grid grid-cols-1 ${formData.isStandaloneDowntime ? 'lg:grid-cols-12 gap-3' : isErema ? 'md:grid-cols-2 gap-3' : 'md:grid-cols-2 xl:grid-cols-3 gap-2.5'} items-start`}>
               {formData.isStandaloneDowntime ? (
                 /* PAINEL DEDICADO DE LANÇAMENTO AVULSO */
@@ -3985,6 +4010,15 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                 </div>
               </div>
             </div>
+
+            {!isErema && !formData.isStandaloneDowntime && !formData.isMaintenanceEntry && (
+              <ExtruderRecipeSection
+                recipes={extruderRecipes}
+                onChange={setExtruderRecipes}
+                disabled={isReadOnly}
+              />
+            )}
+            </>
           )}
 
           </div>

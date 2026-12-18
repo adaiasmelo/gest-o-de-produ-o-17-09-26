@@ -55,16 +55,14 @@
               sessionStorage.removeItem('manupackaging_tv_mode');
             } catch(e) {}
           }
-          // Se houver vídeo de abertura registrado e ainda não reproduzido nesta sessão,
-          // inicializa o fundo como preto puro imediatamente para evitar qualquer piscar de tela
-          var alreadyPlayed = sessionStorage.getItem('manupackaging_intro_played') === 'true';
-          var hasIntro = localStorage.getItem('manupackaging_has_intro_video') === 'true' || Boolean(localStorage.getItem('manupackaging_intro_video_url'));
-          var meta = localStorage.getItem('manupackaging_intro_video_meta');
-          if (meta && meta.indexOf('"hasVideo":true') !== -1) hasIntro = true;
-          if (hasIntro && !alreadyPlayed) {
-            document.documentElement.classList.add('intro-video-active');
-            document.documentElement.style.backgroundColor = '#000000';
-          }
+          // Limpa qualquer resquício legado de vídeo de abertura para nunca travar o fundo em preto
+          try {
+            document.documentElement.classList.remove('intro-video-active');
+            document.documentElement.style.backgroundColor = '#f8fafc';
+            localStorage.removeItem('manupackaging_has_intro_video');
+            localStorage.removeItem('manupackaging_intro_video_url');
+            localStorage.removeItem('manupackaging_intro_video_meta');
+          } catch(e) {}
         } catch(e) {}
       })();
     </script>
@@ -83,6 +81,14 @@
             background-color: #f8fafc;
             color: #1e293b;
             -webkit-tap-highlight-color: transparent;
+        }
+        html:fullscreen, html:-webkit-full-screen,
+        body:fullscreen, body:-webkit-full-screen {
+            background-color: #f8fafc !important;
+            overflow-y: auto !important;
+        }
+        html::backdrop, body::backdrop {
+            background-color: #f8fafc !important;
         }
         #root {
             width: 100%;

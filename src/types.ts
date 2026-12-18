@@ -74,6 +74,33 @@ export interface ProductionEntry {
     reason: string;
     description?: string;
   };
+  extruderRecipes?: ExtruderRecipeEntry[];
+}
+
+export type ExtruderInsumoKey =
+  | 'buteno'
+  | 'hexeno'
+  | 'metaloceno'
+  | 'agente_pega'
+  | 'reciclado'
+  | 'dosadores'
+  | 'octeno';
+
+export interface ExtruderInsumoRow {
+  tipo: ExtruderInsumoKey;
+  label: string;
+  extA?: string;
+  extB?: string;
+  extC?: string;
+  extD?: string;
+  lote?: string;
+}
+
+export interface ExtruderRecipeEntry {
+  id: string;
+  label?: string;
+  rows: ExtruderInsumoRow[];
+  tubeteCode?: string;
 }
 
 export interface EcoBItem {

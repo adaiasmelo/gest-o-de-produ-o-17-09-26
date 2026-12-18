@@ -50,6 +50,7 @@ import {
   renderSectorIcon
 } from './utils/customSectors';
 import LaunchModal from './components/LaunchModal';
+import { ExtruderRecipePreviewModal } from './components/ExtruderRecipeSection';
 import EmployeeModal from './components/EmployeeModal';
 import CollaboratorModal from './components/CollaboratorModal';
 import RecentCollaboratorsModal from './components/RecentCollaboratorsModal';
@@ -2426,6 +2427,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
   const [evalSelectedOperator, setEvalSelectedOperator] = useState('');
   const [showEremaChart, setShowEremaChart] = useState(false);
   const [editingEntry, setEditingEntry] = useState<ProductionEntry | null>(null);
+  const [recipePreviewEntry, setRecipePreviewEntry] = useState<ProductionEntry | null>(null);
   const [selectedEmployee, setSelectedEmployee] = useState<Employee | null>(null);
   const [selectedSlot, setSelectedSlot] = useState<any>(null);
   const [selectedEntries, setSelectedEntries] = useState<string[]>([]);
@@ -2910,31 +2912,13 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     return () => clearTimeout(timer);
   }, [isExternalTvView, isUpdateAvailable]);
 
-  // Tela cheia automática EXCLUSIVA para o aplicativo instalado (standalone/PWA).
-  // No navegador comum (!isStandalone), o sistema abre normalmente sem forçar tela cheia.
+  // Em aplicativos instalados (standalone/PWA), evita forçar requestFullscreen() automaticamente
+  // na abertura ou a cada tecla/clique (o que causa bug de tela preta no compositor do Chrome/Edge no Windows).
+  // Mantém apenas o atalho ESC para sair caso o usuário ative a tela cheia manualmente pelo botão.
   useEffect(() => {
     if (!isStandalone || isExternalTvView || isExternalCalculatorView || showInstallExperience) {
       return;
     }
-
-    if (!userExitedAppFullscreenRef.current) {
-      enterFullscreen(false);
-    }
-
-    const handleFirstAppInteraction = (ev: Event) => {
-      if (userExitedAppFullscreenRef.current) return;
-      const target = ev.target as HTMLElement | null;
-      if (target && target.closest('[data-fullscreen-toggle="true"]')) return;
-      if (ev instanceof KeyboardEvent) {
-        if (ev.key === 'Escape' || ev.key === 'F11' || ['Shift', 'Control', 'Alt', 'Meta', 'Tab'].includes(ev.key)) {
-          return;
-        }
-      }
-      const currentFs = document.fullscreenElement || (document as any).webkitFullscreenElement;
-      if (!currentFs) {
-        enterFullscreen(false);
-      }
-    };
 
     const handleEscapeExitFullscreen = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape') {
@@ -2945,13 +2929,9 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       }
     };
 
-    window.addEventListener('pointerdown', handleFirstAppInteraction, true);
-    window.addEventListener('keydown', handleFirstAppInteraction, true);
     window.addEventListener('keydown', handleEscapeExitFullscreen, true);
 
     return () => {
-      window.removeEventListener('pointerdown', handleFirstAppInteraction, true);
-      window.removeEventListener('keydown', handleFirstAppInteraction, true);
       window.removeEventListener('keydown', handleEscapeExitFullscreen, true);
     };
   }, [isStandalone, isExternalTvView, isExternalCalculatorView, showInstallExperience]);
@@ -21408,6 +21388,16 @@ Atenciosamente,
                                            {(entry.tubetesEcoB || 0) > 0 ? ` • ${entry.tubetesEcoB} Tub Eco B` : ''}
                                          </div>
                                        )}
+                                       {Array.isArray(entry.extruderRecipes) && entry.extruderRecipes.length > 0 && (
+                                         <button
+                                           type="button"
+                                           onClick={() => setRecipePreviewEntry(entry)}
+                                           className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-50 hover:bg-cyan-100 border border-cyan-200 text-cyan-800 text-[9px] font-black uppercase tracking-wide cursor-pointer transition-colors"
+                                           title="Clique para visualizar a Receita / Consumo de Insumos (Extrusoras A–D)"
+                                         >
+                                           🧪 {entry.extruderRecipes.length > 1 ? `Receitas (${entry.extruderRecipes.length})` : 'Receita'}
+                                         </button>
+                                       )}
                                      </td>
                                     <td className="px-4 py-3 text-right font-bold text-emerald-600 bg-emerald-50/15">
                                       {entry.recycledBags ? `${entry.recycledBags.toString().replace('.', ',')} bags` : entry.recycledUsed ? `${(entry.recycledUsed / 1100).toFixed(1).replace('.', ',')} bags` : ''}
@@ -29207,6 +29197,14 @@ Atenciosamente,
         editingEntry={editingQualityEntry}
         existingEntries={qualityOccurrences}
         loggedUserName={loggedUser?.name || 'Sistema'}
+      />
+
+      <ExtruderRecipePreviewModal
+        isOpen={Boolean(recipePreviewEntry)}
+        onClose={() => setRecipePreviewEntry(null)}
+        title={`Receita / Insumos — ${recipePreviewEntry?.machine || ''}`}
+        subtitle={recipePreviewEntry ? `${formatDateBR(recipePreviewEntry.date)} • ${recipePreviewEntry.shift} • ${recipePreviewEntry.operator}` : ''}
+        recipes={recipePreviewEntry?.extruderRecipes || []}
       />
 
       <LaunchModal isOpen={isModalOpen} onClose={() => { setIsModalOpen(false); setEditingEntry(null); }} onSave={async (e) => {

@@ -3,6 +3,28 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import './index.css';
 import { registerSW } from 'virtual:pwa-register';
+import ErrorBoundary from './components/ErrorBoundary';
+
+// Recuperação automática caso um cache antigo do PWA instalado tente carregar um chunk JS obsoleto
+if (typeof window !== 'undefined') {
+  window.addEventListener('vite:preloadError', (event) => {
+    try {
+      event.preventDefault();
+      const lastRecover = Number(sessionStorage.getItem('pwa_chunk_recover_ts') || '0');
+      if (Date.now() - lastRecover < 15000) return;
+      sessionStorage.setItem('pwa_chunk_recover_ts', String(Date.now()));
+      if (typeof caches !== 'undefined') {
+        caches.keys().then((keys) => Promise.all(keys.map((k) => caches.delete(k)))).finally(() => {
+          window.location.reload();
+        });
+      } else {
+        window.location.reload();
+      }
+    } catch {
+      window.location.reload();
+    }
+  });
+}
 
 // Polyfill/monkeypatch to prevent html2canvas oklch color parsing crash
 // Tailwind v4 uses oklch colors by default, which throws an error in html2canvas.
@@ -403,6 +425,8 @@ if (!rootElement) {
 const root = createRoot(rootElement);
 root.render(
   <React.StrictMode>
-    <RootApp />
+    <ErrorBoundary fallbackTitle="Falha temporária ao exibir o sistema">
+      <RootApp />
+    </ErrorBoundary>
   </React.StrictMode>
 );
