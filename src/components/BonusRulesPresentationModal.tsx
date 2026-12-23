@@ -315,7 +315,7 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
                   </tr>
                   <tr className="hover:bg-slate-50">
                     <td className="py-2 px-4 font-black text-slate-900">7. Erro Operacional</td>
-                    <td className="py-2 px-4 text-slate-700">Devoluções externas, desperdício, uso de celular (1ª vez) ou falhas na operação.</td>
+                    <td className="py-2 px-4 text-slate-700">Devoluções externas, desperdício ou falhas na operação.</td>
                     <td className="py-2 px-4 text-center font-black text-emerald-800 bg-emerald-50/70">10%</td>
                   </tr>
                   <tr className="hover:bg-slate-50">
@@ -335,7 +335,7 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
           <div className="p-3.5 xl:p-4 rounded-2xl bg-rose-50 border-2 border-rose-300 flex items-center gap-3 shadow-2xs">
             <AlertTriangle className="w-6 h-6 text-rose-600 shrink-0" />
             <p className="text-xs sm:text-sm xl:text-base text-rose-950 font-bold leading-snug">
-              ATENÇÃO: Faltas, atestados, atrasos não justificados, bem como faltas graves de segurança ou medidas disciplinares perdem 100% do bônus. Regra vigente a partir de 01/11/2026 (Ciclo Novembro/2026 em diante).
+              ATENÇÃO: Faltas, atestados, atrasos não justificados, uso de celular durante o horário de trabalho (falta grave: -100% + advertência), bem como faltas graves de segurança ou medidas disciplinares perdem 100% do bônus. Regra vigente a partir de 01/11/2026.
             </p>
           </div>
         </div>
@@ -1330,7 +1330,7 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
               </div>
               <div className="text-xl font-black text-rose-700">PERDE 100%</div>
               <p className="text-xs text-rose-950/80 leading-relaxed font-medium">
-                Advertência ou falta grave de segurança zera 100% do bônus.
+                Advertência, uso de celular no trabalho (falta grave + adv.) ou falta grave de segurança zera 100% do bônus.
               </p>
             </div>
           </div>
@@ -1373,35 +1373,35 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
       )
     },
 
-    // SLIDE 15: SEGURANÇA (10%) & ERRO OPERACIONAL CELULAR (10%)
+    // SLIDE 15: SEGURANÇA (10%) & FALTA GRAVE CELULAR (-100% + ADVERTÊNCIA)
     {
       id: 15,
-      category: 'Critérios 5 e 7 · Segurança & Conduta (10%)',
-      badgeColor: 'bg-amber-100 text-amber-800 border-amber-300',
-      title: 'Segurança (Teto 10%) & Normas Operacionais',
-      subtitle: 'Uso de EPIs, Tabagismo e Uso de Celular — Teto de 10% na 1ª Ocorrência e 100% em Falta Grave (Vigência: 01/11/2026+)',
+      category: 'Critério 5 · Segurança (10%) & Falta Grave (-100%)',
+      badgeColor: 'bg-rose-100 text-rose-800 border-rose-300',
+      title: 'Segurança (Teto 10%) & Normas Disciplinares',
+      subtitle: 'Uso de Celular = Falta Grave (-100% + Advertência) • EPIs e Tabagismo = Teto 10% na 1ª e 100% em Falta Grave',
       content: (
         <div className="space-y-4 xl:space-y-5 w-full flex-1 flex flex-col justify-between">
           <p className="text-slate-700 text-sm xl:text-base leading-relaxed font-medium">
-            A integridade física e a disciplina na linha de produção são inegociáveis. Na matriz de 100%, a primeira infração aplica o <strong>teto de 10%</strong> do respectivo critério, enquanto <strong>faltas graves de segurança ou reincidências aplicam 100%</strong>:
+            A integridade física e a disciplina na linha de produção são inegociáveis. <strong>O uso de celular durante o horário de trabalho é FALTA GRAVE (perda de 100% da meta/bônus + advertência)</strong>. Para EPIs e tabagismo, a 1ª infração aplica o <strong>teto de 10%</strong> e faltas graves/reincidências zeram <strong>100%</strong>:
           </p>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 xl:gap-5">
-            <div className="p-5 xl:p-6 rounded-2xl bg-white border border-slate-200 shadow-2xs space-y-3">
-              <div className="flex items-center gap-2 text-amber-800 font-black text-sm xl:text-base uppercase">
-                <Smartphone className="w-5 h-5 text-amber-600 shrink-0" />
-                Uso de Celular (Erro Op.)
+            <div className="p-5 xl:p-6 rounded-2xl bg-rose-50/70 border-2 border-rose-300 shadow-2xs space-y-3">
+              <div className="flex items-center gap-2 text-rose-800 font-black text-sm xl:text-base uppercase">
+                <Smartphone className="w-5 h-5 text-rose-600 shrink-0" />
+                Uso de Celular (Falta Grave)
               </div>
               <div className="space-y-2 text-xs xl:text-sm">
-                <div className="p-2.5 xl:p-3 rounded-xl bg-amber-50 border border-amber-200 font-bold text-amber-950">
-                  1ª Ocorrência: ➔ Perde 10% (Teto Erro Op.)
+                <div className="p-2.5 xl:p-3 rounded-xl bg-rose-600 text-white font-black shadow-2xs">
+                  Punição Imediata: ➔ Perde 100% da Meta/Bônus
                 </div>
-                <div className="p-2.5 xl:p-3 rounded-xl bg-rose-50 border border-rose-300 font-black text-rose-900">
-                  Reincidente / Grave: ➔ Perde 100%
+                <div className="p-2.5 xl:p-3 rounded-xl bg-rose-100 border border-rose-300 font-black text-rose-950">
+                  Medida Disciplinar: ➔ + Advertência Formal
                 </div>
               </div>
-              <p className="text-xs xl:text-sm text-slate-600 leading-relaxed font-medium">
-                Proibido uso de smartphone ou fones durante a operação das máquinas (risco de prensamento e falha operacional).
+              <p className="text-xs xl:text-sm text-rose-950/90 leading-relaxed font-semibold">
+                Uso de celular durante o horário de trabalho é falta grave e será punido com perda de 100% da meta/bônus mais advertência.
               </p>
             </div>
 
@@ -1442,12 +1442,12 @@ export const BonusRulesPresentationModal: React.FC<BonusRulesPresentationModalPr
             </div>
           </div>
 
-          <div className="p-4 xl:p-5 rounded-2xl bg-amber-50 border border-amber-200 text-xs xl:text-sm text-amber-950 flex items-center justify-between font-medium">
+          <div className="p-4 xl:p-5 rounded-2xl bg-rose-50 border border-rose-200 text-xs xl:text-sm text-rose-950 flex items-center justify-between font-medium">
             <span className="flex items-center gap-2">
-              <CheckCircle2 className="w-5 h-5 text-amber-700 shrink-0" />
+              <CheckCircle2 className="w-5 h-5 text-rose-700 shrink-0" />
               A segurança e a vida de cada colaborador estão sempre em 1º lugar.
             </span>
-            <span className="font-bold text-amber-800 uppercase tracking-wide text-xs">Teto 10% (1ª Ocorrência) • 100% (Falta Grave)</span>
+            <span className="font-bold text-rose-800 uppercase tracking-wide text-xs">Celular: -100% + Advertência • EPIs/Fumar: 10% (1ª) / 100% (Grave)</span>
           </div>
         </div>
       )

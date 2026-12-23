@@ -2,8 +2,17 @@ import Tesseract from 'tesseract.js';
 import express from "express";
 import path from "path";
 import fs from "fs";
+import crypto from "crypto";
 import { createServer as createViteServer } from "vite";
 import { GoogleGenAI, Type, ThinkingLevel } from "@google/genai";
+import {
+  buildExcelSyncDatasets,
+  buildExcelWorkbookUint8Array,
+  EXCEL_SYNC_TABLE_KEYS,
+  EXCEL_SYNC_TABLE_METADATA,
+  ExcelSyncTableKey,
+  rowsToExcelSafeCsv,
+} from "./src/utils/excelSyncDataBuilder";
 
 let aiClient: GoogleGenAI | null = null;
 let aiClientKey: string = '';
@@ -1436,10 +1445,605 @@ ${rawText}`;
     res.json({ success: true, mode: "supabase-realtime" });
   });
 
+  // =========================================================================
+  // SINCRONIZAÇÃO AUTOMÁTICA COM EXCEL (POWER QUERY — SOMENTE LEITURA)
+  // Consulta diretamente as tabelas ao vivo no Supabase a cada requisição
+  // =========================================================================
+  const EXCEL_SYNC_TABLE_SET = new Set<string>(EXCEL_SYNC_TABLE_KEYS);
+  const EXCEL_SYNC_CONFIG_KEY = 'excel_sync_config';
+
+  interface StoredExcelSyncConfig {
+    tokenHash: string;
+    tokenSalt: string;
+    tokenPrefix: string;
+    updatedAt: string;
+    updatedBy?: string;
+  }
+
+  function timingSafeEqualString(a: string, b: string): boolean {
+    const hashA = crypto.createHash('sha256').update(String(a)).digest();
+    const hashB = crypto.createHash('sha256').update(String(b)).digest();
+    return crypto.timingSafeEqual(hashA, hashB);
+  }
+
+  function hashExcelToken(token: string, saltHex: string): string {
+    return crypto.scryptSync(token, saltHex, 64).toString('hex');
+  }
+
+  async function fetchSupabaseRestSetting<T = any>(id: string): Promise<T | null> {
+    try {
+      const resp = await fetch(
+        `${SUPABASE_REST_URL}/rest/v1/settings?id=eq.${encodeURIComponent(id)}&select=data,updated_at`,
+        {
+          headers: {
+            apikey: SUPABASE_REST_KEY,
+            Authorization: `Bearer ${SUPABASE_REST_KEY}`,
+            Accept: 'application/json',
+          },
+        }
+      );
+      if (!resp.ok) return null;
+      const rows = (await resp.json()) as Array<{ data?: T }>;
+      return rows?.[0]?.data ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function upsertSupabaseRestSetting(id: string, data: Record<string, any>): Promise<boolean> {
+    try {
+      const resp = await fetch(`${SUPABASE_REST_URL}/rest/v1/settings?on_conflict=id`, {
+        method: 'POST',
+        headers: {
+          apikey: SUPABASE_REST_KEY,
+          Authorization: `Bearer ${SUPABASE_REST_KEY}`,
+          'Content-Type': 'application/json',
+          Prefer: 'resolution=merge-duplicates,return=minimal',
+        },
+        body: JSON.stringify({
+          id,
+          key: id,
+          data,
+          updated_at: new Date().toISOString(),
+        }),
+      });
+      return resp.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  async function fetchSupabaseRestTableAll(
+    table: string,
+    selectCols: string,
+    orderBy?: string
+  ): Promise<any[]> {
+    const pageSize = 1000;
+    const maxPages = 25;
+    let allRows: any[] = [];
+
+    for (let page = 0; page < maxPages; page++) {
+      const from = page * pageSize;
+      const to = from + pageSize - 1;
+      const params = new URLSearchParams();
+      params.set('select', selectCols);
+      if (orderBy) params.set('order', orderBy);
+
+      const resp = await fetch(`${SUPABASE_REST_URL}/rest/v1/${encodeURIComponent(table)}?${params.toString()}`, {
+        headers: {
+          apikey: SUPABASE_REST_KEY,
+          Authorization: `Bearer ${SUPABASE_REST_KEY}`,
+          Accept: 'application/json',
+          Range: `${from}-${to}`,
+        },
+      });
+
+      if (!resp.ok) {
+        if (resp.status === 416) break;
+        break;
+      }
+
+      const chunk = (await resp.json()) as any[];
+      if (!Array.isArray(chunk) || chunk.length === 0) break;
+      allRows = allRows.concat(chunk);
+      if (chunk.length < pageSize) break;
+    }
+
+    return allRows;
+  }
+
+  function extractExcelSyncTokenFromReq(req: express.Request): string {
+    const authHeader = req.header('authorization') || '';
+    if (/^bearer\s+/i.test(authHeader)) {
+      return authHeader.replace(/^bearer\s+/i, '').trim();
+    }
+    const headerToken = req.header('x-excel-token');
+    if (typeof headerToken === 'string' && headerToken.trim()) {
+      return headerToken.trim();
+    }
+    if (typeof req.query.token === 'string' && req.query.token.trim()) {
+      return req.query.token.trim();
+    }
+    return '';
+  }
+
+  async function getExcelSyncTokenMeta(): Promise<{
+    configured: boolean;
+    source: 'env' | 'managed' | 'none';
+    tokenPrefix: string | null;
+    updatedAt: string | null;
+    updatedBy: string | null;
+  }> {
+    const envToken = (process.env.EXCEL_SYNC_TOKEN || '').trim();
+    if (envToken.length > 0) {
+      return {
+        configured: true,
+        source: 'env',
+        tokenPrefix: `${envToken.slice(0, Math.min(8, envToken.length))}…`,
+        updatedAt: null,
+        updatedBy: 'Variável de Ambiente (Servidor)',
+      };
+    }
+
+    const stored = await fetchSupabaseRestSetting<StoredExcelSyncConfig>(EXCEL_SYNC_CONFIG_KEY);
+    if (stored && typeof stored.tokenHash === 'string' && typeof stored.tokenSalt === 'string' && stored.tokenHash.length > 0) {
+      return {
+        configured: true,
+        source: 'managed',
+        tokenPrefix: stored.tokenPrefix || 'mpk_****…',
+        updatedAt: stored.updatedAt || null,
+        updatedBy: stored.updatedBy || null,
+      };
+    }
+
+    return {
+      configured: false,
+      source: 'none',
+      tokenPrefix: null,
+      updatedAt: null,
+      updatedBy: null,
+    };
+  }
+
+  async function verifyExcelSyncToken(candidate: string): Promise<boolean> {
+    if (!candidate || typeof candidate !== 'string' || candidate.length > 256) return false;
+    const trimmed = candidate.trim();
+    if (!trimmed) return false;
+
+    const envToken = (process.env.EXCEL_SYNC_TOKEN || '').trim();
+    if (envToken.length > 0) {
+      return timingSafeEqualString(trimmed, envToken);
+    }
+
+    const stored = await fetchSupabaseRestSetting<StoredExcelSyncConfig>(EXCEL_SYNC_CONFIG_KEY);
+    if (!stored || !stored.tokenHash || !stored.tokenSalt) return false;
+    try {
+      const derived = hashExcelToken(trimmed, stored.tokenSalt);
+      return timingSafeEqualString(derived, stored.tokenHash);
+    } catch {
+      return false;
+    }
+  }
+
+  async function verifySupabaseAdminPassword(
+    registration: string,
+    password: string
+  ): Promise<{ valid: boolean; adminName?: string }> {
+    const cleanReg = String(registration || '').trim();
+    const cleanPass = String(password || '');
+    if (!cleanReg || !cleanPass) return { valid: false };
+
+    const rows = await fetchSupabaseRestTableAll('system_users', 'id,email,name,role,permissions');
+    for (const row of rows) {
+      const perms = row?.permissions && typeof row.permissions === 'object' ? row.permissions : {};
+      const meta = perms.__userMeta && typeof perms.__userMeta === 'object' ? perms.__userMeta : {};
+      const rowReg = String(
+        meta.registration || row.registration || (row.email ? String(row.email).replace(/@user\.local$/, '') : '')
+      ).trim();
+      const rowRole = String(row.role || '').toLowerCase();
+      const isAdmin = rowReg === '1010' || rowRole.includes('administrador');
+      if (!isAdmin || rowReg !== cleanReg) continue;
+
+      const storedPass = String(meta.password ?? '').trim();
+      if (!storedPass) continue;
+
+      if (timingSafeEqualString(storedPass, cleanPass) || timingSafeEqualString(storedPass, cleanPass.trim())) {
+        return { valid: true, adminName: String(row.name || `Admin (${cleanReg})`) };
+      }
+    }
+    return { valid: false };
+  }
+
+  function applyNoCacheReadOnlyHeaders(res: express.Response): void {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+  }
+
+  async function requireExcelSyncToken(
+    req: express.Request,
+    res: express.Response,
+    next: express.NextFunction
+  ) {
+    applyNoCacheReadOnlyHeaders(res);
+    const token = extractExcelSyncTokenFromReq(req);
+    const isValid = await verifyExcelSyncToken(token);
+    if (!isValid) {
+      return res.status(401).json({
+        error: 'Acesso negado. Informe uma chave de sincronização Excel válida via cabeçalho X-Excel-Token, Authorization: Bearer ou parâmetro ?token=.',
+      });
+    }
+    return next();
+  }
+
+  function parseExcelDateFilters(req: express.Request): {
+    ok: boolean;
+    scope: 'all' | 'year' | 'month';
+    year?: string;
+    month?: string;
+    error?: string;
+  } {
+    const rawYear = typeof req.query.year === 'string' ? req.query.year.trim() : '';
+    const rawMonth = typeof req.query.month === 'string' ? req.query.month.trim() : '';
+
+    if (rawMonth) {
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(rawMonth)) {
+        return { ok: false, scope: 'all', error: 'Parâmetro "month" inválido. Use o formato YYYY-MM (ex: 2026-12).' };
+      }
+      return { ok: true, scope: 'month', month: rawMonth, year: rawMonth.slice(0, 4) };
+    }
+
+    if (rawYear) {
+      if (!/^\d{4}$/.test(rawYear)) {
+        return { ok: false, scope: 'all', error: 'Parâmetro "year" inválido. Use 4 dígitos (ex: 2026).' };
+      }
+      return { ok: true, scope: 'year', year: rawYear };
+    }
+
+    return { ok: true, scope: 'all' };
+  }
+
+  function normalizeMaintenanceRow(row: any) {
+    const base =
+      row?.raw_data && typeof row.raw_data === 'object' && Object.keys(row.raw_data).length > 0
+        ? { ...row.raw_data }
+        : { ...row };
+    const rawStatus = String(base.status || row.status || 'Pendente').trim();
+    const status =
+      rawStatus === 'Concluído' ? 'Resolvido' : rawStatus === 'Em Execução' ? 'Em Andamento' : rawStatus || 'Pendente';
+    const rawPriority = String(base.priority || row.priority || 'Média').trim();
+    const priority = rawPriority === 'Urgente' ? 'Crítica' : rawPriority || 'Média';
+    return {
+      ...base,
+      id: String(row.id || base.id || ''),
+      machine: String(base.machine || row.machine || 'Geral / Nenhuma'),
+      cause: String(base.cause || base.description || row.description || ''),
+      priority,
+      status,
+      reporter: String(base.reporter || base.requester || row.requester || 'Operador'),
+      sector: String(base.sector || 'Geral'),
+      createdAt: String(base.createdAt || base.created_at || row.created_at || row.updated_at || ''),
+      resolvedAt: base.resolvedAt || base.completedAt || '',
+    };
+  }
+
+  async function loadLiveExcelDatasetsFromSupabase(filters: {
+    scope: 'all' | 'year' | 'month';
+    year?: string;
+    month?: string;
+  }) {
+    const [
+      prodRows,
+      ribRows,
+      empRows,
+      collabRows,
+      vacRows,
+      penaltyRows,
+      maintRows,
+      stockRows,
+      globalSettings,
+      qualityKv,
+      bonusIncidentsKv,
+      deletedProdKv,
+    ] = await Promise.all([
+      fetchSupabaseRestTableAll('production_entries', 'id,date,updated_at,raw_data', 'date.desc'),
+      fetchSupabaseRestTableAll('ribbon_cutting_entries', 'id,date,updated_at,raw_data', 'date.desc'),
+      fetchSupabaseRestTableAll('employees', 'id,raw_data'),
+      fetchSupabaseRestTableAll('collaborators', 'id,raw_data'),
+      fetchSupabaseRestTableAll('vacations', 'id,raw_data'),
+      fetchSupabaseRestTableAll('operator_penalties', 'id,operator_name,reason,severity,date,notes,raw_data'),
+      fetchSupabaseRestTableAll('maintenance_requests', 'id,machine,description,priority,status,requester,created_at,updated_at,raw_data', 'created_at.desc'),
+      fetchSupabaseRestTableAll('stock_entries', 'id,date,raw_data', 'date.desc'),
+      fetchSupabaseRestSetting<Record<string, any>>('global'),
+      fetchSupabaseRestSetting<{ items?: any[] }>('kv_quality_occurrences'),
+      fetchSupabaseRestSetting<{ items?: any[] }>('kv_bonus_incidents'),
+      fetchSupabaseRestSetting<{ items?: any[] }>('kv_deletedProductionEntries'),
+    ]);
+
+    const deletedIds = new Set<string>(readSharedDeleted());
+    if (Array.isArray(deletedProdKv?.items)) {
+      deletedProdKv.items.forEach((item: any) => {
+        const id = typeof item === 'string' ? item : item?.id;
+        if (id) deletedIds.add(String(id));
+      });
+    }
+
+    const unwrapRaw = (row: any) => {
+      if (!row) return null;
+      const base = row.raw_data && typeof row.raw_data === 'object' ? { ...row.raw_data } : { ...row };
+      return { ...base, id: row.id || base.id };
+    };
+
+    const prodMap = new Map<string, any>();
+    for (const row of prodRows) {
+      const entry = unwrapRaw(row);
+      if (entry && entry.id && !deletedIds.has(String(entry.id))) {
+        prodMap.set(String(entry.id), {
+          ...entry,
+          date: row.date || entry.date,
+          updatedAt: row.updated_at || entry.updatedAt || '',
+        });
+      }
+    }
+    // Inclui lançamentos recém-sincronizados via cache local do servidor caso ainda estejam propagando
+    for (const localEntry of readSharedProduction()) {
+      if (localEntry?.id && !deletedIds.has(String(localEntry.id)) && !prodMap.has(String(localEntry.id))) {
+        prodMap.set(String(localEntry.id), localEntry);
+      }
+    }
+
+    const productionData = Array.from(prodMap.values());
+    const ribbonEntries = ribRows.map(unwrapRaw).filter(Boolean);
+    const employees = empRows.map(unwrapRaw).filter(Boolean);
+    const collaborators = collabRows.map(unwrapRaw).filter(Boolean);
+    const vacations = vacRows.map(unwrapRaw).filter(Boolean);
+    const operatorPenalties = penaltyRows
+      .map((row: any) => {
+        const base = unwrapRaw(row);
+        if (!base) return null;
+        return {
+          ...base,
+          operator: base.operator || base.operatorName || row.operator_name || '',
+          reason: base.reason || row.reason || '',
+          date: base.date || row.date || '',
+        };
+      })
+      .filter(Boolean);
+    const maintenanceIssues = maintRows.map(normalizeMaintenanceRow).filter(Boolean);
+    const stockEntries = stockRows.map(unwrapRaw).filter(Boolean);
+    const qualityOccurrences = Array.isArray(qualityKv?.items) ? qualityKv.items : [];
+    const bonusIncidents = Array.isArray(bonusIncidentsKv?.items) ? bonusIncidentsKv.items : [];
+
+    const gs = globalSettings && typeof globalSettings === 'object' ? globalSettings : {};
+
+    return buildExcelSyncDatasets({
+      scope: filters.scope,
+      year: filters.year,
+      month: filters.month,
+      productionData,
+      ribbonEntries,
+      employees,
+      collaborators,
+      vacations,
+      operatorPenalties,
+      bonusIncidents,
+      qualityOccurrences,
+      stockEntries,
+      maintenanceIssues,
+      goals: gs.goals && typeof gs.goals === 'object' ? gs.goals : {},
+      eremaGoals: gs.eremaGoals && typeof gs.eremaGoals === 'object' ? gs.eremaGoals : {},
+      ribbonGoals: gs.ribbonGoals && typeof gs.ribbonGoals === 'object' ? gs.ribbonGoals : {},
+      extrusionWasteLimit: Number(gs.extrusionWasteLimit) || 8.0,
+      extrusionWasteLimits: gs.extrusionWasteLimits && typeof gs.extrusionWasteLimits === 'object' ? gs.extrusionWasteLimits : {},
+      eremaDailyStandardGoal: Number(gs.eremaStandardGoal) || undefined,
+    });
+  }
+
+  // Metadados públicos (sem segredos e sem dados de produção) para exibir o status na UI
+  app.get("/api/excel-sync/status", async (_req, res) => {
+    applyNoCacheReadOnlyHeaders(res);
+    try {
+      const meta = await getExcelSyncTokenMeta();
+      return res.json({
+        ...meta,
+        readOnly: true,
+        realTime: true,
+        tables: EXCEL_SYNC_TABLE_KEYS.map((key) => ({
+          key,
+          label: EXCEL_SYNC_TABLE_METADATA[key].label,
+          sheetName: EXCEL_SYNC_TABLE_METADATA[key].sheetName,
+          description: EXCEL_SYNC_TABLE_METADATA[key].description,
+          columns: EXCEL_SYNC_TABLE_METADATA[key].headers,
+        })),
+      });
+    } catch {
+      return res.status(500).json({ error: 'Não foi possível verificar o status da sincronização Excel.' });
+    }
+  });
+
+  // Gera ou renova a chave somente leitura do Excel Sync (armazena apenas hash scrypt + salt no Supabase)
+  app.post("/api/excel-sync/rotate-token", async (req, res) => {
+    applyNoCacheReadOnlyHeaders(res);
+    try {
+      const envToken = (process.env.EXCEL_SYNC_TOKEN || '').trim();
+      if (envToken.length > 0) {
+        return res.status(409).json({
+          error: 'A chave de sincronização Excel está definida pela variável de ambiente EXCEL_SYNC_TOKEN no servidor. Atualize-a em Settings > Secrets.',
+        });
+      }
+
+      const existing = await fetchSupabaseRestSetting<StoredExcelSyncConfig>(EXCEL_SYNC_CONFIG_KEY);
+      const isInitialSetup = !(existing && existing.tokenHash && existing.tokenSalt);
+
+      const adminRegistration = typeof req.body?.adminRegistration === 'string' ? req.body.adminRegistration.trim() : '';
+      const adminPassword = typeof req.body?.adminPassword === 'string' ? req.body.adminPassword : '';
+      const currentToken =
+        (typeof req.body?.currentToken === 'string' ? req.body.currentToken.trim() : '') ||
+        extractExcelSyncTokenFromReq(req);
+
+      let updatedBy = 'Administrador';
+
+      if (!isInitialSetup) {
+        let authorized = false;
+        if (currentToken && (await verifyExcelSyncToken(currentToken))) {
+          authorized = true;
+          updatedBy = adminRegistration ? `Renovação por chave (${adminRegistration})` : 'Renovação por chave ativa';
+        } else if (adminRegistration && adminPassword) {
+          const check = await verifySupabaseAdminPassword(adminRegistration, adminPassword);
+          if (check.valid) {
+            authorized = true;
+            updatedBy = check.adminName || `Admin (${adminRegistration})`;
+          }
+        }
+
+        if (!authorized) {
+          return res.status(403).json({
+            error: 'Para renovar a chave já existente, informe a matrícula e senha de um Administrador ou a chave de sincronização atual.',
+          });
+        }
+      } else {
+        if (adminRegistration && adminPassword) {
+          const check = await verifySupabaseAdminPassword(adminRegistration, adminPassword);
+          if (check.valid) {
+            updatedBy = check.adminName || `Admin (${adminRegistration})`;
+          }
+        } else if (adminRegistration) {
+          updatedBy = `Configuração inicial (${adminRegistration})`;
+        } else {
+          updatedBy = 'Configuração inicial';
+        }
+      }
+
+      const newToken = `mpk_${crypto.randomBytes(24).toString('hex')}`;
+      const saltHex = crypto.randomBytes(16).toString('hex');
+      const tokenHash = hashExcelToken(newToken, saltHex);
+      const tokenPrefix = `${newToken.slice(0, 10)}…`;
+      const updatedAt = new Date().toISOString();
+
+      const saved = await upsertSupabaseRestSetting(EXCEL_SYNC_CONFIG_KEY, {
+        tokenHash,
+        tokenSalt: saltHex,
+        tokenPrefix,
+        updatedAt,
+        updatedBy,
+      });
+
+      if (!saved) {
+        return res.status(503).json({
+          error: 'Não foi possível salvar a chave no banco de dados. Tente novamente ou defina EXCEL_SYNC_TOKEN em Settings > Secrets.',
+        });
+      }
+
+      return res.json({
+        success: true,
+        token: newToken,
+        tokenPrefix,
+        updatedAt,
+        updatedBy,
+      });
+    } catch {
+      return res.status(500).json({ error: 'Erro ao gerar a chave de sincronização Excel.' });
+    }
+  });
+
+  // Endpoint consolidado JSON (todas as bases em tempo real)
+  app.get("/api/excel-sync/all", requireExcelSyncToken, async (req, res) => {
+    const filters = parseExcelDateFilters(req);
+    if (!filters.ok) {
+      return res.status(400).json({ error: filters.error });
+    }
+    try {
+      const datasets = await loadLiveExcelDatasetsFromSupabase(filters);
+      return res.json({
+        generatedAt: datasets.generatedAt,
+        scope: filters.scope,
+        scopeLabel: datasets.scopeLabel,
+        readOnly: true,
+        counts: datasets.counts,
+        totalRows: datasets.totalRows,
+        tables: datasets.tables,
+      });
+    } catch {
+      return res.status(500).json({ error: 'Erro ao consultar as bases em tempo real.' });
+    }
+  });
+
+  // Endpoint por base individual (JSON ou CSV PT-BR com colunas estáveis)
+  app.get("/api/excel-sync/tables/:table", requireExcelSyncToken, async (req, res) => {
+    const rawTable = String(req.params.table || '').trim().toLowerCase();
+    if (!EXCEL_SYNC_TABLE_SET.has(rawTable)) {
+      return res.status(400).json({
+        error: 'Tabela solicitada não encontrada.',
+        availableTables: EXCEL_SYNC_TABLE_KEYS,
+      });
+    }
+
+    const rawFormat = typeof req.query.format === 'string' ? req.query.format.trim().toLowerCase() : 'json';
+    if (rawFormat !== 'json' && rawFormat !== 'csv') {
+      return res.status(400).json({ error: 'Formato inválido. Utilize format=json ou format=csv.' });
+    }
+
+    const filters = parseExcelDateFilters(req);
+    if (!filters.ok) {
+      return res.status(400).json({ error: filters.error });
+    }
+
+    try {
+      const tableKey = rawTable as ExcelSyncTableKey;
+      const meta = EXCEL_SYNC_TABLE_METADATA[tableKey];
+      const datasets = await loadLiveExcelDatasetsFromSupabase(filters);
+      const rows = datasets.tables[tableKey];
+
+      if (rawFormat === 'csv') {
+        const csvContent = rowsToExcelSafeCsv(rows, meta.headers);
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename="${meta.sheetName}.csv"`);
+        return res.send(csvContent);
+      }
+
+      return res.json({
+        table: tableKey,
+        label: meta.label,
+        sheetName: meta.sheetName,
+        generatedAt: datasets.generatedAt,
+        scopeLabel: datasets.scopeLabel,
+        columns: meta.headers,
+        count: rows.length,
+        rows,
+      });
+    } catch {
+      return res.status(500).json({ error: 'Erro ao consultar a tabela solicitada em tempo real.' });
+    }
+  });
+
+  // Endpoint direto de planilha multi-abas .xlsx ao vivo (ideal para Power Query: Dados > Obter Dados > Da Web)
+  app.get("/api/excel-sync/workbook.xlsx", requireExcelSyncToken, async (req, res) => {
+    const filters = parseExcelDateFilters(req);
+    if (!filters.ok) {
+      return res.status(400).json({ error: filters.error });
+    }
+
+    try {
+      const datasets = await loadLiveExcelDatasetsFromSupabase(filters);
+      const bytes = buildExcelWorkbookUint8Array(datasets);
+      const suffix =
+        filters.scope === 'month' && filters.month
+          ? filters.month
+          : filters.scope === 'year' && filters.year
+            ? filters.year
+            : 'Completa';
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', `attachment; filename="Gestao_Producao_Excel_${suffix}.xlsx"`);
+      return res.send(Buffer.from(bytes));
+    } catch {
+      return res.status(500).json({ error: 'Erro ao montar a planilha Excel sincronizada em tempo real.' });
+    }
+  });
+
   // Garante resposta JSON adequada para requisições /api/* antes do fallback SPA
   app.options("/api/{*path}", (req, res) => {
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Excel-Token");
     return res.status(204).end();
   });
 

@@ -1056,7 +1056,7 @@ export const downloadBonusTechnicalManualDocx = async (
         ],
         [
           { text: '7. Erro Operacional', bold: true, color: COL_PETROL },
-          { text: 'Devoluções externas, desperdício, uso de celular (1ª vez) ou falhas na operação.' },
+          { text: 'Devoluções externas, desperdício ou falhas na operação.' },
           { text: '10%', align: AlignmentType.CENTER, bold: true, mono: true, color: COL_PETROL },
         ],
         [
@@ -1078,7 +1078,7 @@ export const downloadBonusTechnicalManualDocx = async (
       [
         [
           {
-            text: 'Faltas, atestados, atrasos não justificados, bem como faltas graves de segurança ou medidas disciplinares perdem 100% do bônus no ciclo (a Cesta Básica de R$ 236,00 permanece preservada).',
+            text: 'Faltas, atestados, atrasos não justificados, uso de celular durante o horário de trabalho (falta grave: perda de 100% da meta/bônus + advertência), bem como faltas graves de segurança ou medidas disciplinares perdem 100% do bônus no ciclo (a Cesta Básica de R$ 236,00 permanece preservada).',
             bold: true,
             color: COL_ROSE,
           },
@@ -1493,6 +1493,11 @@ export const downloadBonusTechnicalManualDocx = async (
           { text: 'Eliminatório (Regra Geral): zera integralmente o bônus do mês' },
         ],
         [
+          { text: 'Uso de Celular no Horário de Trabalho (Falta Grave)', bold: true, color: COL_ROSE },
+          { text: '-100% + Advertência', align: AlignmentType.RIGHT, bold: true, mono: true, color: COL_ROSE },
+          { text: 'Eliminatório (Falta Grave): perda de 100% da meta/bônus + advertência formal', bold: true },
+        ],
+        [
           { text: 'Medida Disciplinar / Adv. / Falta Grave / Fraude', bold: true },
           { text: '-100%', align: AlignmentType.RIGHT, bold: true, mono: true, color: COL_ROSE },
           { text: 'Eliminatório (Regra Geral): perda integral imediata do bônus' },
@@ -1513,9 +1518,9 @@ export const downloadBonusTechnicalManualDocx = async (
           { text: 'Qualidade (Teto 20%): não conformidade técnica ou retrabalho' },
         ],
         [
-          { text: 'Devolução Externa / Uso de Celular (1ª vez)', bold: true },
+          { text: 'Devolução Externa / Falha na Operação', bold: true },
           { text: '-10%', align: AlignmentType.RIGHT, bold: true, mono: true, color: COL_AMBER },
-          { text: 'Erro Operacional (Teto 10%): reincidência grave zera 100%' },
+          { text: 'Erro Operacional (Teto 10%): desperdício ou falhas operacionais' },
         ],
         [
           { text: 'Não Uso de EPIs / Fumar em Área Proibida (1ª vez)', bold: true },

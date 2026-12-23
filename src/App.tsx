@@ -113,6 +113,9 @@ import {
 import { generateRibbonMonthlyReportPDF, generateIntegratedMonthlyReportPDF } from './utils/monthlyReportsPdf';
 import { generateWeeklyCompleteReportPDF } from './utils/weeklyCompleteReportPdf';
 import { generateWeeklyExecutiveBoardReportPDF } from './utils/weeklyExecutiveBoardReportPdf';
+import { generateAnnualProcessReportPDF, getAvailableReportYears } from './utils/annualProcessReportPdf';
+import { exportOfficialExcelDatabase } from './utils/exportOfficialExcelDatabase';
+import { ExcelSyncPanel } from './components/ExcelSyncPanel';
 import { recalculateNov2026RibbonTargets, calculateRibbonStopBreakdownFromArrays, calcGeneralObsTimeDiffMinutes } from './utils/bonusRuleHelpers';
 import { 
   getScreensaverSettings, 
@@ -1932,6 +1935,16 @@ export const App: React.FC = () => {
   const [weeklyReportRefDate, setWeeklyReportRefDate] = useState<string>(() => new Date().toLocaleDateString('sv-SE'));
   const [isGeneratingWeeklyPdf, setIsGeneratingWeeklyPdf] = useState(false);
 
+  const [isAnnualReportModalOpen, setIsAnnualReportModalOpen] = useState(false);
+  const [annualReportYear, setAnnualReportYear] = useState<string>(() => String(new Date().getFullYear()));
+  const [isGeneratingAnnualPdf, setIsGeneratingAnnualPdf] = useState(false);
+
+  const [isOfficialExcelModalOpen, setIsOfficialExcelModalOpen] = useState(false);
+  const [officialExcelModalTab, setOfficialExcelModalTab] = useState<'export' | 'powerquery'>('export');
+  const [officialExcelScope, setOfficialExcelScope] = useState<'all' | 'year' | 'month'>('all');
+  const [officialExcelYear, setOfficialExcelYear] = useState<string>(() => String(new Date().getFullYear()));
+  const [isExportingOfficialExcel, setIsExportingOfficialExcel] = useState(false);
+
   const selectedWeeklyRange = useMemo(() => getWeekRange(weeklyReportRefDate), [weeklyReportRefDate]);
 
   const openReportDropdownMenu = (
@@ -1945,7 +1958,7 @@ export const App: React.FC = () => {
     }
     const rect = e.currentTarget.getBoundingClientRect();
     const menuWidth = 325;
-    const menuApproxHeight = source === 'extrusion' ? 305 : 365;
+    const menuApproxHeight = source === 'extrusion' ? 440 : 510;
     const left = Math.min(
       Math.max(12, rect.right - menuWidth),
       Math.max(12, window.innerWidth - menuWidth - 12)
@@ -12930,6 +12943,91 @@ Atenciosamente,
     }
   };
 
+  const exportAnnualProcessReportToPDF = async (
+    targetYear: string,
+    mode: 'download' | 'preview' = 'download'
+  ) => {
+    if (isReadOnlyAccount) {
+      handleBlockedReadOnlyAction('Download Bloqueado', 'No Modo de Leitura não é permitido baixar ou exportar relatórios.');
+      return;
+    }
+    setIsGeneratingAnnualPdf(true);
+    try {
+      const doc = await generateAnnualProcessReportPDF({
+        year: targetYear,
+        productionData,
+        ribbonEntries,
+        goals,
+        eremaGoals,
+        ribbonGoals,
+        extrusionWasteLimit,
+        extrusionWasteLimits,
+        loggedUser,
+        systemLogo,
+      });
+      const filename = `Relatorio_Anual_Processo_Manupackaging_${targetYear}.pdf`;
+      setIsAnnualReportModalOpen(false);
+      if (mode === 'download') {
+        doc.save(filename);
+      } else {
+        setPdfModal({
+          isOpen: true,
+          doc,
+          filename,
+          title: `Relatório Anual de Processo — Ano Base ${targetYear}`,
+        });
+      }
+    } catch (err) {
+      console.error('Erro ao gerar relatório anual de processo:', err);
+      alert('Ocorreu um erro ao gerar o Relatório Anual de Processo em PDF.');
+    } finally {
+      setIsGeneratingAnnualPdf(false);
+    }
+  };
+
+  const handleExportOfficialExcelDatabase = async () => {
+    if (isReadOnlyAccount) {
+      handleBlockedReadOnlyAction('Exportação Bloqueada', 'A exportação da Base Oficial em Excel não é permitida no Modo de Leitura.');
+      return;
+    }
+    setIsExportingOfficialExcel(true);
+    try {
+      const [maintenanceIssues, bonusIncidents] = await Promise.all([
+        fetchMaintenanceIssuesFromSupabase().catch(() => [] as MaintenanceIssue[]),
+        fetchKvCollectionFromSupabase<any>('bonus_incidents').catch(() => []),
+      ]);
+      const res = exportOfficialExcelDatabase({
+        scope: officialExcelScope,
+        year: officialExcelYear,
+        month: dashboardMonth,
+        productionData,
+        ribbonEntries,
+        employees,
+        collaborators,
+        vacations,
+        operatorPenalties,
+        bonusIncidents,
+        qualityOccurrences,
+        stockEntries,
+        maintenanceIssues,
+        goals,
+        eremaGoals,
+        ribbonGoals,
+        extrusionWasteLimit,
+        extrusionWasteLimits,
+      });
+      setIsOfficialExcelModalOpen(false);
+      addNotification(
+        `Planilha "${res.filename}" baixada com ${res.sheetCount} abas estruturadas (${res.totalRows} registros).`
+      );
+    } catch (err) {
+      console.error('Erro ao exportar Excel Completo:', err);
+      alert('Ocorreu um erro ao gerar o Excel Completo (.xlsx).');
+    } finally {
+      setIsExportingOfficialExcel(false);
+    }
+  };
+
   const handleSaveTraining = async (data: Partial<TrainingRecord>) => {
     if (isReadOnlyAccount) {
       handleBlockedReadOnlyAction('Gravação Bloqueada', 'O Modo de Leitura não permite criar ou alterar fichas de treinamento.');
@@ -21116,7 +21214,18 @@ Atenciosamente,
                 )}
 
                 <button onClick={exportToCSV} className="px-6 py-3.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl font-black text-[11px] uppercase flex items-center justify-center gap-2 shadow-lg shadow-emerald-100 transition-all active:scale-95 whitespace-nowrap cursor-pointer">
-                  <FileDown size={18}/> Exportar Excel
+                  <FileDown size={18}/> Exportar Excel (Mês)
+                </button>
+                <button
+                  onClick={() => {
+                    setOfficialExcelYear(dashboardMonth?.slice(0, 4) || String(new Date().getFullYear()));
+                    setOfficialExcelModalTab('export');
+                    setIsOfficialExcelModalOpen(true);
+                  }}
+                  className="px-6 py-3.5 bg-[#065266] hover:bg-[#043b49] text-white rounded-2xl font-black text-[11px] uppercase flex items-center justify-center gap-2 shadow-lg transition-all active:scale-95 whitespace-nowrap cursor-pointer"
+                  title="Exportar Excel Completo (.xlsx multi-abas) ou conectar em tempo real no Power Query"
+                >
+                  <FileSpreadsheet size={18} className="text-[#C7D86D]" /> Exportar Excel Completo
                 </button>
                 <button onClick={downloadBackup} className="px-6 py-3.5 bg-indigo-600 text-white hover:bg-indigo-750 rounded-2xl font-black text-[11px] uppercase flex items-center justify-center gap-2 shadow-lg shadow-indigo-100 transition-all active:scale-95 whitespace-nowrap cursor-pointer" title="Extrair Backup Completo em formato JSON">
                   <Database size={18}/> Extrair Backup (JSON)
@@ -24751,9 +24860,9 @@ Atenciosamente,
                                   if (val === 'mau_preenchimento') defaultDiscount = 10;
                                   else if (val === 'parada_limpeza_nao_realizada') defaultDiscount = isRibbonFromNov2026 ? 20 : 50;
                                   else if (val === 'informacao_falsa' || val === 'falta_injustificada' || val === 'atestado') defaultDiscount = 100;
-                                  else if (val === 'atraso_injustificado') defaultDiscount = isRibbonFromNov2026 ? 100 : 20;
+                                  else if (val === 'atraso_injustificado' || val === 'uso_celular') defaultDiscount = isRibbonFromNov2026 ? 100 : 20;
                                   else if (val === 'reclamacao_interna') defaultDiscount = 20;
-                                  else if (val === 'devolucao_externa' || val === 'uso_celular' || val === 'fumar_trabalho' || val === 'nao_uso_epi') defaultDiscount = isRibbonFromNov2026 ? 10 : 20;
+                                  else if (val === 'devolucao_externa' || val === 'fumar_trabalho' || val === 'nao_uso_epi') defaultDiscount = isRibbonFromNov2026 ? 10 : 20;
                                   setRibbonBonusOccurrenceType(val);
                                   setRibbonBonusOccurrenceDiscount(defaultDiscount);
                                 }}
@@ -24767,10 +24876,10 @@ Atenciosamente,
                                       <option value="reclamacao_interna">⚠️ Qualidade: Reclamação Interna / Retrabalho (-20% | Teto 20%)</option>
                                     </optgroup>
                                     <optgroup label="2. Segurança (10%), Paradas (20%) &amp; Eliminatórios (-100%)">
+                                      <option value="uso_celular">📱 Falta Grave: Uso de Celular no Trabalho (-100% + Advertência)</option>
                                       <option value="parada_limpeza_nao_realizada">🛑 Paradas: Limpeza Não Realizada (-20% Bônus / -50% Ranking)</option>
                                       <option value="informacao_falsa">🚨 Informação Falsa / Fraude (-100%)</option>
                                       <option value="nao_uso_epi">🦺 Segurança: Não Uso de EPIs (-10% | Teto 10%)</option>
-                                      <option value="uso_celular">📱 Erro Op.: Uso de Celular Indevido (-10% | Teto 10%)</option>
                                       <option value="fumar_trabalho">🚬 Segurança: Fumar no Posto (-10% | Teto 10%)</option>
                                       <option value="atraso_injustificado">⏰ Atraso Não Justificado (-100%)</option>
                                       <option value="falta_injustificada">❌ Falta sem Justificativa (-100%)</option>
@@ -28947,6 +29056,10 @@ Atenciosamente,
         setIsShiftModalOpen={setIsShiftModalOpen}
         setIsPermissionModalOpen={setIsPermissionModalOpen}
         downloadBackup={downloadBackup}
+        onExportOfficialExcel={() => {
+          setOfficialExcelYear(dashboardMonth?.slice(0, 4) || String(new Date().getFullYear()));
+          setIsOfficialExcelModalOpen(true);
+        }}
         handleRestoreData={handleRestoreData}
         handleSyncLocalToCloud={handleSyncLocalToCloud}
         openConfirm={openConfirm}
@@ -28965,6 +29078,7 @@ Atenciosamente,
         chartPdfLogo={chartPdfLogo}
         setChartPdfLogo={setChartPdfLogo}
         isAdminUser={loggedUser.registration === '1010' || loggedUser.role === 'Administrador'}
+        currentUserRegistration={loggedUser.registration}
         isInstallable={isInstallable}
         isStandalone={isStandalone}
         isIOS={isIOS}
@@ -30185,6 +30299,50 @@ Atenciosamente,
                 </div>
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setReportMenuOpenSource(null);
+                const defYear = dashboardMonth?.slice(0, 4) || String(new Date().getFullYear());
+                setAnnualReportYear(defYear);
+                setIsAnnualReportModalOpen(true);
+              }}
+              className="w-full text-left px-3 py-2.5 rounded-xl bg-[#065266]/6 hover:bg-[#065266]/12 border border-[#065266]/20 transition-colors flex items-start gap-3 group cursor-pointer"
+            >
+              <div className="w-8 h-8 rounded-lg bg-[#065266] text-[#C7D86D] flex items-center justify-center shrink-0 shadow-xs">
+                <BarChart3 size={15} />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <p className="text-xs font-black text-[#065266] uppercase tracking-tight">Relatório Anual de Processo (PDF)</p>
+                </div>
+                <p className="text-[10px] text-slate-600 font-semibold leading-tight mt-0.5">
+                  Consolidado anual Jan–Dez com gráficos de processo, perdas, balanço de massa, Pareto e OEE.
+                </p>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setReportMenuOpenSource(null);
+                setOfficialExcelYear(dashboardMonth?.slice(0, 4) || String(new Date().getFullYear()));
+                setOfficialExcelModalTab('export');
+                setIsOfficialExcelModalOpen(true);
+              }}
+              className="w-full text-left px-3 py-2.5 rounded-xl bg-emerald-50/80 hover:bg-emerald-100/80 border border-emerald-200 transition-colors flex items-start gap-3 group cursor-pointer"
+            >
+              <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+                <FileSpreadsheet size={15} />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-black text-emerald-900 uppercase tracking-tight">Exportar Excel Completo &amp; Power Query</p>
+                <p className="text-[10px] text-emerald-800/80 font-semibold leading-tight mt-0.5">
+                  Baixe planilha multi-abas (.xlsx) ou conecte o endpoint em tempo real no Excel.
+                </p>
+              </div>
+            </button>
           </div>
         </div>,
         document.body
@@ -30411,6 +30569,371 @@ Atenciosamente,
         onClose={() => setConfirmDialog(prev => ({ ...prev, isOpen: false }))}
         type={confirmDialog.type}
       />
+
+      {/* Modal do Relatório Anual de Processo (PDF Padrão Manupackaging) */}
+      {isAnnualReportModalOpen && (() => {
+        const availableYears = getAvailableReportYears(productionData, ribbonEntries);
+        const yearPrefix = `${annualReportYear}-`;
+        const yrExt = productionData.filter(e => e && typeof e.date === 'string' && e.date.startsWith(yearPrefix));
+        const yrRib = ribbonEntries.filter(e => e && typeof e.date === 'string' && e.date.startsWith(yearPrefix));
+        const yrCastKg = yrExt.filter(e => !(e.machine || '').toLowerCase().includes('erema')).reduce((a, b) => a + Number(b.netWeight || 0), 0);
+        const yrEremaKg = yrExt.filter(e => (e.machine || '').toLowerCase().includes('erema')).reduce((a, b) => a + Number(b.netWeight || 0), 0);
+        const yrProcMin = yrExt.reduce((a, b) => a + Number(b.processoMin || 0), 0) + yrRib.reduce((a, b) => a + Number(b.processoMin || 0), 0);
+        const yrRibM2 = yrRib.reduce((a, b) => a + Number(b.producedM2 || 0), 0);
+
+        return (
+          <div className="fixed inset-0 z-[99998] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
+            <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden">
+              <div className="h-1.5 w-full flex">
+                <div className="w-[72%] bg-[#065266]" />
+                <div className="w-[28%] bg-[#9DBB28]" />
+              </div>
+              <div className="bg-[#065266] text-white px-6 py-4 flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-[#9DBB28] text-[#065266] flex items-center justify-center shrink-0 shadow-xs">
+                    <BarChart3 size={20} />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-black uppercase tracking-tight">
+                      Relatório Anual de Processo (PDF)
+                    </h3>
+                    <p className="text-[11px] text-[#C7D86D] font-semibold">
+                      Layout Oficial Manupackaging · Fitasa &amp; Amazônia
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={isGeneratingAnnualPdf}
+                  onClick={() => setIsAnnualReportModalOpen(false)}
+                  className="text-white/70 hover:text-white p-1.5 rounded-lg cursor-pointer"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              <div className="p-6 space-y-5">
+                <div className="space-y-2">
+                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest">
+                    Selecione o Ano Base de Referência
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    {availableYears.map((yr) => (
+                      <button
+                        key={yr}
+                        type="button"
+                        onClick={() => setAnnualReportYear(yr)}
+                        className={`px-4 py-2 rounded-xl text-xs font-black tracking-wide transition-all cursor-pointer border ${
+                          annualReportYear === yr
+                            ? 'bg-[#065266] text-white border-[#065266] shadow-md'
+                            : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {yr}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="bg-[#f7fafb] border border-[#cee0e6] rounded-2xl p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-black text-[#065266] uppercase tracking-widest">
+                      Prévia Consolidada — Exercício {annualReportYear}
+                    </span>
+                    <span className="text-[10px] font-bold text-slate-500">
+                      {yrExt.length + yrRib.length} lançamentos
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    <div className="bg-white rounded-xl p-2.5 border border-[#cee0e6]">
+                      <p className="text-[9px] font-black text-slate-400 uppercase">Extrusão Líq.</p>
+                      <p className="text-sm font-black text-[#065266] tabular-nums">{formatWeight(yrCastKg)}</p>
+                    </div>
+                    <div className="bg-white rounded-xl p-2.5 border border-[#cee0e6]">
+                      <p className="text-[9px] font-black text-slate-400 uppercase">Par. Processo</p>
+                      <p className="text-sm font-black text-amber-600 tabular-nums">{(yrProcMin / 60).toFixed(1).replace('.', ',')} h</p>
+                    </div>
+                    <div className="bg-white rounded-xl p-2.5 border border-[#cee0e6]">
+                      <p className="text-[9px] font-black text-slate-400 uppercase">Erema (Kg)</p>
+                      <p className="text-sm font-black text-teal-700 tabular-nums">{formatWeight(yrEremaKg)}</p>
+                    </div>
+                    <div className="bg-white rounded-xl p-2.5 border border-[#cee0e6]">
+                      <p className="text-[9px] font-black text-slate-400 uppercase">Corte de Fita</p>
+                      <p className="text-sm font-black text-[#065266] tabular-nums">{formatM2(yrRibM2)}</p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="text-xs text-slate-600 leading-relaxed bg-[#065266]/5 border border-[#065266]/15 rounded-2xl p-3.5">
+                  Documento completo no <strong>layout padrão corporativo Manupackaging</strong> com <strong>7 gráficos de alta resolução</strong>: evolução mensal Cast 1+2 vs. perdas, balanço de massa, mix de materiais e resíduos, histórico e Pareto de paradas de processo, circularidade Erema, Corte de Fita e OEE anual.
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    disabled={isGeneratingAnnualPdf}
+                    onClick={() => setIsAnnualReportModalOpen(false)}
+                    className="py-3 px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-black uppercase text-slate-700 cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isGeneratingAnnualPdf}
+                    onClick={() => exportAnnualProcessReportToPDF(annualReportYear, 'preview')}
+                    className="py-3 px-4 rounded-xl border border-[#065266] bg-white hover:bg-[#065266]/5 text-xs font-black uppercase text-[#065266] flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Eye size={14} />
+                    <span>Visualizar</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isGeneratingAnnualPdf}
+                    onClick={() => exportAnnualProcessReportToPDF(annualReportYear, 'download')}
+                    className="flex-1 py-3 px-5 rounded-xl bg-[#065266] hover:bg-[#043b49] disabled:bg-slate-400 text-white text-xs font-black uppercase tracking-wider shadow-lg shadow-[#065266]/25 flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    {isGeneratingAnnualPdf ? (
+                      <>
+                        <Loader2 size={15} className="animate-spin" />
+                        <span>Gerando PDF...</span>
+                      </>
+                    ) : (
+                      <>
+                        <FileDown size={15} className="text-[#C7D86D]" />
+                        <span>Baixar Relatório Anual (PDF)</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Modal de Exportação Excel Completo (.xlsx) e Sincronização Automática (Power Query) */}
+      {isOfficialExcelModalOpen && (() => {
+        const availableYears = getAvailableReportYears(productionData, ribbonEntries);
+        const filterDateFn = (d?: string) => {
+          if (!d) return false;
+          if (officialExcelScope === 'year') return d.startsWith(`${officialExcelYear}-`);
+          if (officialExcelScope === 'month') return d.startsWith(dashboardMonth);
+          return true;
+        };
+        const countExt = productionData.filter(e => e && !(e.machine || '').toLowerCase().includes('erema') && filterDateFn(e.date)).length;
+        const countErema = productionData.filter(e => e && (e.machine || '').toLowerCase().includes('erema') && filterDateFn(e.date)).length;
+        const countRib = ribbonEntries.filter(e => e && filterDateFn(e.date)).length;
+        const countQual = qualityOccurrences.filter(q => q && filterDateFn(q.data)).length;
+
+        return (
+          <div className="fixed inset-0 z-[99998] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
+            <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
+              <div className="h-1.5 w-full flex shrink-0">
+                <div className="w-[72%] bg-[#065266]" />
+                <div className="w-[28%] bg-[#9DBB28]" />
+              </div>
+              <div className="bg-[#065266] text-white px-6 py-4 flex items-center justify-between shrink-0">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-emerald-500 text-white flex items-center justify-center shrink-0 shadow-xs">
+                    <FileSpreadsheet size={20} />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-black uppercase tracking-tight">
+                      Excel Completo &amp; Sincronização Power Query
+                    </h3>
+                    <p className="text-[11px] text-[#C7D86D] font-semibold">
+                      13 Bases Oficiais com Colunas Estáveis · Download (.xlsx) ou Conexão Ao Vivo
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={isExportingOfficialExcel}
+                  onClick={() => setIsOfficialExcelModalOpen(false)}
+                  className="text-white/70 hover:text-white p-1.5 rounded-lg cursor-pointer"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              {/* Abas do Modal */}
+              <div className="px-6 pt-4 pb-2 bg-slate-50 border-b border-slate-200 shrink-0">
+                <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-200/70 rounded-xl">
+                  <button
+                    type="button"
+                    onClick={() => setOfficialExcelModalTab('export')}
+                    className={`py-2 px-3 rounded-lg text-[11px] font-black uppercase tracking-tight transition-all cursor-pointer ${
+                      officialExcelModalTab === 'export'
+                        ? 'bg-white text-[#065266] shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Exportar Excel Completo (.xlsx)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOfficialExcelModalTab('powerquery')}
+                    className={`py-2 px-3 rounded-lg text-[11px] font-black uppercase tracking-tight transition-all cursor-pointer ${
+                      officialExcelModalTab === 'powerquery'
+                        ? 'bg-[#065266] text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Conexão Automática (Power Query)
+                  </button>
+                </div>
+              </div>
+
+              <div className="p-6 space-y-5 overflow-y-auto custom-scrollbar">
+                {officialExcelModalTab === 'export' ? (
+                  <>
+                    <div className="space-y-2">
+                      <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest">
+                        Escopo dos Dados na Planilha Completa
+                      </label>
+                      <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-100 rounded-xl border border-slate-200">
+                        <button
+                          type="button"
+                          onClick={() => setOfficialExcelScope('all')}
+                          className={`py-2 px-2.5 rounded-lg text-[11px] font-black uppercase tracking-tight transition-all cursor-pointer ${
+                            officialExcelScope === 'all'
+                              ? 'bg-[#065266] text-white shadow-xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          Toda a Base
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setOfficialExcelScope('year')}
+                          className={`py-2 px-2.5 rounded-lg text-[11px] font-black uppercase tracking-tight transition-all cursor-pointer ${
+                            officialExcelScope === 'year'
+                              ? 'bg-[#065266] text-white shadow-xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          Ano Específico
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setOfficialExcelScope('month')}
+                          className={`py-2 px-2.5 rounded-lg text-[11px] font-black uppercase tracking-tight transition-all cursor-pointer ${
+                            officialExcelScope === 'month'
+                              ? 'bg-[#065266] text-white shadow-xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          Mês ({dashboardMonth.split('-').reverse().join('/')})
+                        </button>
+                      </div>
+                    </div>
+
+                    {officialExcelScope === 'year' && (
+                      <div className="flex flex-wrap gap-2">
+                        {availableYears.map((yr) => (
+                          <button
+                            key={yr}
+                            type="button"
+                            onClick={() => setOfficialExcelYear(yr)}
+                            className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition-all cursor-pointer border ${
+                              officialExcelYear === yr
+                                ? 'bg-[#065266] text-white border-[#065266]'
+                                : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                            }`}
+                          >
+                            {yr}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="bg-[#f7fafb] border border-[#cee0e6] rounded-2xl p-4 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-black text-[#065266] uppercase tracking-widest">
+                          Conteúdo do Arquivo (.xlsx)
+                        </span>
+                        <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
+                          14 Abas (Resumo + 13 Bases)
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        <div className="bg-white rounded-xl p-2.5 border border-[#cee0e6]">
+                          <p className="text-[9px] font-black text-slate-400 uppercase">Extrusão</p>
+                          <p className="text-sm font-black text-[#065266] tabular-nums">{countExt}</p>
+                        </div>
+                        <div className="bg-white rounded-xl p-2.5 border border-[#cee0e6]">
+                          <p className="text-[9px] font-black text-slate-400 uppercase">Erema</p>
+                          <p className="text-sm font-black text-emerald-700 tabular-nums">{countErema}</p>
+                        </div>
+                        <div className="bg-white rounded-xl p-2.5 border border-[#cee0e6]">
+                          <p className="text-[9px] font-black text-slate-400 uppercase">Corte de Fita</p>
+                          <p className="text-sm font-black text-teal-700 tabular-nums">{countRib}</p>
+                        </div>
+                        <div className="bg-white rounded-xl p-2.5 border border-[#cee0e6]">
+                          <p className="text-[9px] font-black text-slate-400 uppercase">Qualidade</p>
+                          <p className="text-sm font-black text-indigo-700 tabular-nums">{countQual}</p>
+                        </div>
+                      </div>
+                      <p className="text-[10px] text-slate-600 leading-relaxed">
+                        Inclui abas limpas com nomes de colunas estáveis: <strong>01_Extrusao</strong>, <strong>02_Erema</strong>, <strong>03_Receitas_Lotes</strong>, <strong>04_Paradas</strong>, <strong>05_Corte_Fita</strong>, <strong>06_Pessoal</strong>, <strong>07_Colaboradores</strong>, <strong>08_Ferias</strong>, <strong>09_Bonus</strong>, <strong>10_Manutencao</strong>, <strong>11_Qualidade</strong>, <strong>12_Metas</strong> e <strong>13_Estoque_EcoB</strong>.
+                      </p>
+                    </div>
+
+                    <div className="bg-blue-50/70 border border-blue-200 rounded-2xl p-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
+                      <p className="text-[11px] font-semibold text-blue-900">
+                        Quer que o Excel atualize sozinho sem baixar arquivo todo dia?
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setOfficialExcelModalTab('powerquery')}
+                        className="px-3 py-1.5 rounded-lg bg-[#065266] hover:bg-[#043b49] text-white text-[10px] font-black uppercase shrink-0 cursor-pointer"
+                      >
+                        Ver URL Power Query
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-3 pt-1">
+                      <button
+                        type="button"
+                        disabled={isExportingOfficialExcel}
+                        onClick={() => setIsOfficialExcelModalOpen(false)}
+                        className="flex-1 py-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-black uppercase text-slate-700 cursor-pointer"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isExportingOfficialExcel}
+                        onClick={handleExportOfficialExcelDatabase}
+                        className="flex-2 py-3 px-5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-400 text-white text-xs font-black uppercase tracking-wider shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        {isExportingOfficialExcel ? (
+                          <>
+                            <Loader2 size={15} className="animate-spin" />
+                            <span>Gerando Planilha...</span>
+                          </>
+                        ) : (
+                          <>
+                            <FileSpreadsheet size={15} />
+                            <span>Exportar Excel Completo</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <ExcelSyncPanel
+                    isAdminUser={loggedUser.registration === '1010' || loggedUser.role === 'Administrador'}
+                    currentUserRegistration={loggedUser.registration}
+                    onExportCompleteExcel={handleExportOfficialExcelDatabase}
+                    isExportingExcel={isExportingOfficialExcel}
+                  />
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       <PdfChoiceModal
         isOpen={pdfModal.isOpen}

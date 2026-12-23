@@ -707,7 +707,7 @@ export const BonusTechnicalManualModal: React.FC<BonusTechnicalManualModalProps>
         ['4. Paradas de Máquina', 'Limpeza até 30 min = isenta; acima de 30 min desconta 0,5% por min excedente até o teto.', '20%'],
         ['5. Segurança', 'Infrações de segurança, fumar em área proibida e não uso de EPIs (1ª até o teto; grave = 100%).', '10%'],
         ['6. Qualidade', 'Não conformidades técnicas, reclamações internas, matéria-prima molhada e retrabalho.', '20%'],
-        ['7. Erro Operacional', 'Devoluções externas, desperdício, uso de celular (1ª vez) ou falhas na operação.', '10%'],
+        ['7. Erro Operacional', 'Devoluções externas, desperdício ou falhas na operação.', '10%'],
         ['8. Mau Preenchimento', 'Erros, omissões ou rasuras no apontamento diário de produção.', '10%'],
         ['TOTAL DA MATRIZ DE DESCONTOS', 'Soma máxima dos 8 critérios avaliados (cada critério trava ao atingir seu teto)', '100%'],
       ],
@@ -735,7 +735,7 @@ export const BonusTechnicalManualModal: React.FC<BonusTechnicalManualModalProps>
     addCalloutBox(
       'ATENÇÃO — REGRA ELIMINATÓRIA (-100% DO BÔNUS)',
       [
-        'Faltas, atestados, atrasos não justificados, bem como faltas graves de segurança ou medidas disciplinares perdem 100% do bônus no ciclo (a Cesta Básica de R$ 236,00 permanece preservada).',
+        'Faltas, atestados, atrasos não justificados, uso de celular durante o horário de trabalho (falta grave: perda de 100% da meta/bônus + advertência), bem como faltas graves de segurança ou medidas disciplinares perdem 100% do bônus no ciclo (a Cesta Básica de R$ 236,00 permanece preservada).',
       ],
       [254, 242, 242],
       [252, 165, 165],
@@ -938,11 +938,12 @@ export const BonusTechnicalManualModal: React.FC<BonusTechnicalManualModalProps>
       head: [['Tipo de Ocorrência', 'Desconto Padrão', 'Critério na Matriz / Regra']],
       body: [
         ['Atestado / Falta / Atraso Não Justificado', '-100%', 'Eliminatório (Regra Geral): zera integralmente o bônus do mês'],
+        ['Uso de Celular no Horário de Trabalho (Falta Grave)', '-100% + Advertência', 'Eliminatório (Falta Grave): perda de 100% da meta/bônus + advertência formal'],
         ['Medida Disciplinar / Adv. / Falta Grave / Fraude', '-100%', 'Eliminatório (Regra Geral): perda integral imediata do bônus'],
         ['Limpeza Acima de 30 min (Extrusão Cast)', '-0,5%/min (máx -20%)', 'Paradas de Máquina (Teto 20%): 31m=-0,5%, 50m=-10%, >=70m=-20%'],
         ['Limpeza Obrigatória Não Realizada', '-20%', 'Paradas de Máquina (Teto 20%) + -50% de pontuação no ranking'],
         ['Reclamação Interna / Matéria-Prima Molhada', '-20%', 'Qualidade (Teto 20%): não conformidade técnica ou retrabalho'],
-        ['Devolução Externa / Uso de Celular (1ª vez)', '-10%', 'Erro Operacional (Teto 10%): reincidência grave zera 100%'],
+        ['Devolução Externa / Falha na Operação', '-10%', 'Erro Operacional (Teto 10%): desperdício ou falhas operacionais'],
         ['Não Uso de EPIs / Fumar em Área Proibida (1ª vez)', '-10%', 'Segurança (Teto 10%): falta grave ou reincidência zera 100%'],
         ['Mau Preenchimento de Apontamento', '-10%', 'Mau Preenchimento (Teto 10%): erros, omissões ou rasuras'],
         ['Saída Antecipada / Pendência de Ponto (RH)', '-10%', 'RH (Teto 10%): ocorrências administrativas travam até 10%'],
@@ -1116,7 +1117,7 @@ export const BonusTechnicalManualModal: React.FC<BonusTechnicalManualModalProps>
                     </tr>
                     <tr>
                       <td className={`${cellPad} font-bold text-slate-900`}>7. Erro Operacional</td>
-                      <td className={cellPad}>Devoluções externas, desperdício, uso de celular (1ª vez) ou falhas na operação.</td>
+                      <td className={cellPad}>Devoluções externas, desperdício ou falhas na operação.</td>
                       <td className={`${cellPad} text-center font-mono font-bold text-[#065266]`}>10%</td>
                     </tr>
                     <tr className="bg-[#065266]/[0.03]">
@@ -1134,7 +1135,7 @@ export const BonusTechnicalManualModal: React.FC<BonusTechnicalManualModalProps>
             </div>
 
             <div className="p-3.5 rounded-xl border-2 border-rose-300 bg-rose-50 text-xs text-rose-950 font-semibold leading-relaxed">
-              <strong className="text-rose-800">ATENÇÃO (REGRA ELIMINATÓRIA -100%):</strong> Faltas, atestados, atrasos não justificados, bem como faltas graves de segurança ou medidas disciplinares perdem <strong>100% do bônus</strong> no ciclo (a Cesta Básica de R$ 236,00 permanece preservada).
+              <strong className="text-rose-800">ATENÇÃO (REGRA ELIMINATÓRIA -100%):</strong> Faltas, atestados, atrasos não justificados, <strong>uso de celular durante o horário de trabalho (falta grave: perda de 100% da meta/bônus + advertência)</strong>, bem como faltas graves de segurança ou medidas disciplinares perdem <strong>100% do bônus</strong> no ciclo (a Cesta Básica de R$ 236,00 permanece preservada).
             </div>
 
             <div className="p-3.5 rounded-xl border border-[#5299B0]/35 border-l-4 border-l-[#9DBB28] bg-[#065266]/[0.03] text-xs text-slate-700 leading-relaxed">
@@ -1538,6 +1539,11 @@ export const BonusTechnicalManualModal: React.FC<BonusTechnicalManualModalProps>
                     <td className={`${cellPad} text-right font-mono font-bold tabular-nums text-rose-700`}>-100%</td>
                     <td className={cellPad}>Eliminatório (Regra Geral): zera integralmente o bônus do mês</td>
                   </tr>
+                  <tr className="bg-rose-50/70">
+                    <td className={`${cellPad} font-bold text-rose-950`}>Uso de Celular no Horário de Trabalho (Falta Grave)</td>
+                    <td className={`${cellPad} text-right font-mono font-bold tabular-nums text-rose-700`}>-100% + Advertência</td>
+                    <td className={`${cellPad} font-semibold text-rose-900`}>Eliminatório (Falta Grave): perda de 100% da meta/bônus + advertência formal</td>
+                  </tr>
                   <tr className="bg-[#065266]/[0.03]">
                     <td className={`${cellPad} font-semibold text-slate-900`}>Medida Disciplinar / Adv. / Falta Grave / Fraude</td>
                     <td className={`${cellPad} text-right font-mono font-bold tabular-nums text-rose-700`}>-100%</td>
@@ -1559,9 +1565,9 @@ export const BonusTechnicalManualModal: React.FC<BonusTechnicalManualModalProps>
                     <td className={cellPad}>Qualidade (Teto 20%): não conformidade técnica ou retrabalho</td>
                   </tr>
                   <tr className="bg-[#065266]/[0.03]">
-                    <td className={`${cellPad} font-semibold text-slate-900`}>Devolução Externa / Uso de Celular (1ª vez)</td>
+                    <td className={`${cellPad} font-semibold text-slate-900`}>Devolução Externa / Falha na Operação</td>
                     <td className={`${cellPad} text-right font-mono font-bold tabular-nums text-amber-700`}>-10%</td>
-                    <td className={cellPad}>Erro Operacional (Teto 10%): reincidência grave zera 100%</td>
+                    <td className={cellPad}>Erro Operacional (Teto 10%): desperdício ou falhas operacionais</td>
                   </tr>
                   <tr>
                     <td className={`${cellPad} font-semibold text-slate-900`}>Não Uso de EPIs / Fumar em Área Proibida (1ª vez)</td>

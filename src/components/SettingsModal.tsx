@@ -3,7 +3,7 @@ import {
   Search, Target, Settings, Cpu, Smartphone, ShieldCheck, Download, 
   Share, ExternalLink, RotateCcw, X, Upload, Video, Play, Sparkles, 
   Layers, Briefcase, Clock, ChevronRight, Check, Trash2, Image as ImageIcon,
-  Bell, FileDown, UserPlus, Database, RefreshCw
+  Bell, FileDown, FileSpreadsheet, UserPlus, Database, RefreshCw
 } from "lucide-react";
 import { mergeSettingsInSupabase } from "../lib/supabase";
 import { 
@@ -24,6 +24,7 @@ import { ScreensaverSettings } from "../utils/screensaverUtils";
 import { syncPwaLogoIcons } from "../utils/pwaLogoSync";
 import { SettingsPermissions } from "../types";
 import { GOAL_VALUE } from "../constants";
+import { ExcelSyncPanel } from "./ExcelSyncPanel";
 
 const compressImage = (base64Str: string, maxWidth = 720, maxHeight = 480, quality = 0.58, preservePng = false): Promise<string> => {
   return new Promise((resolve) => {
@@ -97,6 +98,7 @@ export const SettingsModal: React.FC<{
   setIsShiftModalOpen: (open: boolean) => void;
   setIsPermissionModalOpen: (open: boolean) => void;
   downloadBackup: () => void;
+  onExportOfficialExcel?: () => void;
   handleRestoreData: () => Promise<void>;
   handleSyncLocalToCloud: () => Promise<void>;
   openConfirm: (title: string, message: string, onConfirm: () => void, type?: 'danger' | 'warning' | 'info') => void;
@@ -115,6 +117,7 @@ export const SettingsModal: React.FC<{
   chartPdfLogo?: string | null;
   setChartPdfLogo?: (logo: string | null) => void;
   isAdminUser: boolean;
+  currentUserRegistration?: string;
   isInstallable: boolean;
   isStandalone: boolean;
   isIOS: boolean;
@@ -132,10 +135,10 @@ export const SettingsModal: React.FC<{
   extrusionWasteLimit = 8.0, setExtrusionWasteLimit, extrusionWasteLimits = {}, setExtrusionWasteLimits,
   eremaGoals = {}, setEremaGoals, ribbonGoals, setRibbonGoals,
   setIsUserManagementOpen, setIsDowntimeReasonsModalOpen, setIsDowntimeAnalyticsModalOpen, setIsOperatorModalOpen, setIsRoleModalOpen, setIsShiftModalOpen, setIsPermissionModalOpen,
-  downloadBackup, handleRestoreData, handleSyncLocalToCloud, openConfirm, isInitializing, fileInputRef,
+  downloadBackup, onExportOfficialExcel, handleRestoreData, handleSyncLocalToCloud, openConfirm, isInitializing, fileInputRef,
   systemName, setSystemName, loginSystemName, setLoginSystemName, loginSystemSubtitle, setLoginSystemSubtitle, systemLogo, setSystemLogo, systemCoverImage, setSystemCoverImage, 
   chartPdfLogo, setChartPdfLogo,
-  isAdminUser, isInstallable, isStandalone, isIOS, handleInstallClick, setShowInstallExperience, onTriggerUpdateNotification,
+  isAdminUser, currentUserRegistration, isInstallable, isStandalone, isIOS, handleInstallClick, setShowInstallExperience, onTriggerUpdateNotification,
   screensaverSettings, setScreensaverSettings, onTriggerScreensaverTest,
   settingsPerms
 }) => {
@@ -1277,6 +1280,21 @@ export const SettingsModal: React.FC<{
                     Sincronizar c/ Supabase
                   </button>
                 </div>
+              </div>
+
+              <div className="pt-4 border-t border-slate-100 space-y-4">
+                <ExcelSyncPanel
+                  isAdminUser={isAdminUser}
+                  currentUserRegistration={currentUserRegistration}
+                  onExportCompleteExcel={
+                    onExportOfficialExcel
+                      ? () => {
+                          onClose();
+                          onExportOfficialExcel();
+                        }
+                      : undefined
+                  }
+                />
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4 border-t border-slate-100">

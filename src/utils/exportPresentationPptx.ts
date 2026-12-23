@@ -291,7 +291,7 @@ export const exportBonusRulesPptx = async () => {
       ],
       [
         { text: '7. Erro Operacional', options: { bold: true } },
-        { text: 'Devoluções externas, desperdício, uso de celular (1ª vez) ou falhas na operação.' },
+        { text: 'Devoluções externas, desperdício ou falhas na operação.' },
         { text: '10%', options: { bold: true, color: '065F46', fill: { color: 'ECFDF5' }, align: 'center' } }
       ],
       [
@@ -317,8 +317,8 @@ export const exportBonusRulesPptx = async () => {
       x: 0.65, y: 6.16, w: 12.03, h: 0.85, rectRadius: 0.15,
       fill: { color: 'FEF2F2' }, line: { color: 'FCA5A5', width: 1.5 }
     });
-    slide.addText('ATENÇÃO: Faltas, atestados, atrasos não justificados, bem como faltas graves de segurança ou medidas disciplinares perdem 100% do bônus. Vigência: a partir de 01/11/2026.', {
-      x: 0.9, y: 6.24, w: 11.53, h: 0.68, fontSize: 13, bold: true, color: '991B1B', valign: 'middle'
+    slide.addText('ATENÇÃO: Faltas, atestados, atrasos não justificados, uso de celular durante o horário de trabalho (falta grave: -100% + advertência), bem como faltas graves de segurança ou medidas disciplinares perdem 100% do bônus.', {
+      x: 0.9, y: 6.24, w: 11.53, h: 0.68, fontSize: 12.5, bold: true, color: '991B1B', valign: 'middle'
     });
   }
 
@@ -931,7 +931,7 @@ export const exportBonusRulesPptx = async () => {
       { t: 'Atestado Médico', r: 'PERDE 100%', d: 'Desqualificação total do bônus no mês.' },
       { t: 'Falta (Just./Injust.)', r: 'PERDE 100%', d: 'Qualquer falta no mês zera 100%.' },
       { t: 'Atraso Não Justif.', r: 'PERDE 100%', d: 'Conforme regra oficial, zera 100%.' },
-      { t: 'Medida Disciplinar', r: 'PERDE 100%', d: 'Advertência ou falta grave zera 100%.' }
+      { t: 'Medida Disciplinar', r: 'PERDE 100%', d: 'Advertência, uso de celular no trabalho (falta grave) ou falta grave zera 100%.' }
     ];
     zeroPills.forEach((p, i) => {
       slide.addShape(pptx.ShapeType.roundRect, {
@@ -964,45 +964,50 @@ export const exportBonusRulesPptx = async () => {
   }
 
   // ==========================================
-  // SLIDE 15: SEGURANÇA (10%) & ERRO OPERACIONAL CELULAR (10%)
+  // SLIDE 15: SEGURANÇA (10%) & FALTA GRAVE CELULAR (-100% + ADVERTÊNCIA)
   // ==========================================
   {
     const slide = pptx.addSlide();
-    addSlideHeader(slide, 'Critérios 5 e 7 · Segurança & Conduta (10%)', 'Segurança (Teto 10%) & Normas Operacionais', 'Uso de EPIs, Tabagismo e Uso de Celular — Teto 10% na 1ª Ocorrência e 100% Grave (Vigência: 01/11/2026+)');
+    addSlideHeader(slide, 'Critério 5 · Segurança (10%) & Falta Grave (-100%)', 'Segurança (Teto 10%) & Normas Disciplinares', 'Uso de Celular = Falta Grave (-100% + Advertência) • EPIs e Tabagismo = Teto 10% na 1ª e 100% Grave');
 
     const safetyItems = [
       {
-        t: 'Uso de Celular (Erro Op.)',
-        first: '1ª Ocorrência: Perde 10% (Teto)',
-        rec: 'Reincidente / Grave: Perde 100%',
-        d: 'Proibido uso de celular ou fones em operação (risco severo de acidentes e distração).'
+        t: 'Uso de Celular (Falta Grave)',
+        first: 'Punição Imediata: Perde 100%',
+        rec: 'Medida Disciplinar: + Advertência',
+        d: 'Uso de celular durante o horário de trabalho é falta grave e será punido com perda de 100% da meta/bônus mais advertência.',
+        isCritical: true
       },
       {
         t: 'Fumar em Área Proibida (Seg.)',
         first: '1ª Ocorrência: Perde 10% (Teto)',
         rec: 'Falta Grave / Reinc.: Perde 100%',
-        d: 'Tabagismo fora das áreas expressamente designadas. Infração grave contra segurança de incêndio.'
+        d: 'Tabagismo fora das áreas expressamente designadas. Infração grave contra segurança de incêndio.',
+        isCritical: false
       },
       {
         t: 'Não Uso de EPIs (Segurança)',
         first: '1ª Ocorrência: Perde 10% (Teto)',
         rec: 'Falta Grave / Reinc.: Perde 100%',
-        d: 'Uso mandatório de protetor auricular, calçado com biqueira, luvas e óculos no ambiente fabril.'
+        d: 'Uso mandatório de protetor auricular, calçado com biqueira, luvas e óculos no ambiente fabril.',
+        isCritical: false
       }
     ];
 
     safetyItems.forEach((s, i) => {
       slide.addShape(pptx.ShapeType.roundRect, {
         x: 0.65 + i * 4.1, y: 1.82, w: 3.85, h: 5.24, rectRadius: 0.2,
-        fill: { color: CARD_BG }, line: { color: BORDER_COLOR, width: 1.2 }
+        fill: { color: s.isCritical ? 'FFF1F2' : CARD_BG },
+        line: { color: s.isCritical ? 'FCA5A5' : BORDER_COLOR, width: s.isCritical ? 1.8 : 1.2 }
       });
-      slide.addText(s.t, { x: 0.85 + i * 4.1, y: 2.05, w: 3.45, h: 0.55, fontSize: 15.5, bold: true, color: TEXT_DARK });
+      slide.addText(s.t, { x: 0.85 + i * 4.1, y: 2.05, w: 3.45, h: 0.55, fontSize: 15.5, bold: true, color: s.isCritical ? '991B1B' : TEXT_DARK });
 
       slide.addShape(pptx.ShapeType.roundRect, {
         x: 0.85 + i * 4.1, y: 2.75, w: 3.45, h: 0.65, rectRadius: 0.1,
-        fill: { color: 'FEF3C7' }, line: { color: 'FDE68A', width: 1 }
+        fill: { color: s.isCritical ? 'DC2626' : 'FEF3C7' },
+        line: { color: s.isCritical ? 'B91C1C' : 'FDE68A', width: 1 }
       });
-      slide.addText(s.first, { x: 0.85 + i * 4.1, y: 2.82, w: 3.45, h: 0.5, fontSize: 13.5, bold: true, color: '92400E', align: 'center' });
+      slide.addText(s.first, { x: 0.85 + i * 4.1, y: 2.82, w: 3.45, h: 0.5, fontSize: 13.5, bold: true, color: s.isCritical ? 'FFFFFF' : '92400E', align: 'center' });
 
       slide.addShape(pptx.ShapeType.roundRect, {
         x: 0.85 + i * 4.1, y: 3.55, w: 3.45, h: 0.65, rectRadius: 0.1,
@@ -1010,7 +1015,7 @@ export const exportBonusRulesPptx = async () => {
       });
       slide.addText(s.rec, { x: 0.85 + i * 4.1, y: 3.62, w: 3.45, h: 0.5, fontSize: 13.5, bold: true, color: ROSE, align: 'center' });
 
-      slide.addText(s.d, { x: 0.85 + i * 4.1, y: 4.45, w: 3.45, h: 2.4, fontSize: 13.5, color: TEXT_MUTED });
+      slide.addText(s.d, { x: 0.85 + i * 4.1, y: 4.45, w: 3.45, h: 2.4, fontSize: 13.5, color: s.isCritical ? '7F1D1D' : TEXT_MUTED });
     });
   }
 

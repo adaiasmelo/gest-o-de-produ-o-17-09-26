@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Activity,
   BarChart3,
@@ -50,10 +50,7 @@ export interface DowntimeSectorsStepConfig {
 }
 
 export const DOWNTIME_SECTORS_STEPS: DowntimeSectorsStepConfig[] = [
-  { groupBy: 'machine', mode: 'pct', label: 'Máquinas · %' },
-  { groupBy: 'date', mode: 'pct', label: 'Diário · %' },
-  { groupBy: 'machine', mode: 'min', label: 'Máquinas · Min' },
-  { groupBy: 'date', mode: 'min', label: 'Diário · Min' },
+  { groupBy: 'machine', mode: 'pct', label: 'Por Máquina · %' },
 ];
 
 export interface DowntimeParetoStepConfig {
@@ -521,8 +518,7 @@ export const DowntimeOverviewSlide: React.FC<DowntimeProjectionSlideProps> = ({
 
 /* ============================================================================
  * TELA 2 (Slide 11): EVOLUÇÃO DIÁRIA MANUTENÇÃO + EXTRUSÃO/RECICLAGEM + CORTE DE FITA
- * Rotação automática sincronizada entre:
- *   1/4 Máquinas · %  →  2/4 Diário · %  →  3/4 Máquinas · Min  →  4/4 Diário · Min
+ * Exibe exclusivamente a visão consolidada Por Máquina · % antes de avançar para o próximo slide.
  * ============================================================================ */
 export const DowntimeSectorsDailySlide: React.FC<DowntimeSectorsDailySlideProps> = ({
   productionData,
@@ -535,15 +531,28 @@ export const DowntimeSectorsDailySlide: React.FC<DowntimeSectorsDailySlideProps>
 }) => {
   const safeStep = ((activeStep % DOWNTIME_SECTORS_STEPS.length) + DOWNTIME_SECTORS_STEPS.length) % DOWNTIME_SECTORS_STEPS.length;
   const stepCfg = DOWNTIME_SECTORS_STEPS[safeStep];
-  const groupBy = stepCfg.groupBy;
-  const chartMode = stepCfg.mode;
+  const [manualView, setManualView] = useState<{ groupBy: 'machine' | 'date'; mode: 'pct' | 'min' } | null>(null);
+
+  const groupBy = !isTvMode && manualView ? manualView.groupBy : stepCfg.groupBy;
+  const chartMode = !isTvMode && manualView ? manualView.mode : stepCfg.mode;
+
+  const activeViewLabel =
+    groupBy === 'machine' && chartMode === 'pct'
+      ? 'Por Máquina · %'
+      : groupBy === 'machine'
+      ? 'Por Máquina · Min'
+      : chartMode === 'pct'
+      ? 'Diário · %'
+      : 'Diário · Min';
 
   const setSyncedView = (nextGroupBy: 'machine' | 'date', nextMode: 'pct' | 'min') => {
-    if (isTvMode || !onChangeStep) return;
-    const idx = DOWNTIME_SECTORS_STEPS.findIndex(
-      (s) => s.groupBy === nextGroupBy && s.mode === nextMode
-    );
-    if (idx !== -1) onChangeStep(idx);
+    if (isTvMode) return;
+    if (nextGroupBy === stepCfg.groupBy && nextMode === stepCfg.mode) {
+      setManualView(null);
+      onChangeStep?.(0);
+      return;
+    }
+    setManualView({ groupBy: nextGroupBy, mode: nextMode });
   };
 
   const datasets = useMemo(
@@ -603,54 +612,60 @@ export const DowntimeSectorsDailySlide: React.FC<DowntimeSectorsDailySlideProps>
     };
   }, [ribbonStopsByMachine]);
 
-  const renderControlBadges = (darkBg: string) => (
-    <div className="flex items-center gap-1.5 shrink-0">
-      <div className={`flex ${darkBg} p-0.5 rounded-lg border border-white/15`}>
-        <button
-          type="button"
-          disabled={isTvMode}
-          onClick={() => setSyncedView('machine', chartMode)}
-          className={`px-2 py-0.5 rounded text-[10px] font-black uppercase transition-colors ${
-            groupBy === 'machine' ? 'bg-[#A8D419] text-[#003E58]' : 'text-[#CBE7F2]'
-          } ${isTvMode ? 'cursor-default' : 'cursor-pointer'}`}
-        >
-          Máquinas
-        </button>
-        <button
-          type="button"
-          disabled={isTvMode}
-          onClick={() => setSyncedView('date', chartMode)}
-          className={`px-2 py-0.5 rounded text-[10px] font-black uppercase transition-colors ${
-            groupBy === 'date' ? 'bg-[#A8D419] text-[#003E58]' : 'text-[#CBE7F2]'
-          } ${isTvMode ? 'cursor-default' : 'cursor-pointer'}`}
-        >
-          Diário
-        </button>
+  const renderControlBadges = (darkBg: string) => {
+    if (isTvMode) {
+      return (
+        <span className="px-2 py-0.5 rounded bg-[#A8D419] text-[#003E58] text-[10px] font-black uppercase tracking-wider shrink-0">
+          Por Máquina · %
+        </span>
+      );
+    }
+
+    return (
+      <div className="flex items-center gap-1.5 shrink-0">
+        <div className={`flex ${darkBg} p-0.5 rounded-lg border border-white/15`}>
+          <button
+            type="button"
+            onClick={() => setSyncedView('machine', chartMode)}
+            className={`px-2 py-0.5 rounded text-[10px] font-black uppercase transition-colors cursor-pointer ${
+              groupBy === 'machine' ? 'bg-[#A8D419] text-[#003E58]' : 'text-[#CBE7F2]'
+            }`}
+          >
+            Máquinas
+          </button>
+          <button
+            type="button"
+            onClick={() => setSyncedView('date', chartMode)}
+            className={`px-2 py-0.5 rounded text-[10px] font-black uppercase transition-colors cursor-pointer ${
+              groupBy === 'date' ? 'bg-[#A8D419] text-[#003E58]' : 'text-[#CBE7F2]'
+            }`}
+          >
+            Diário
+          </button>
+        </div>
+        <div className={`flex ${darkBg} p-0.5 rounded-lg border border-white/15`}>
+          <button
+            type="button"
+            onClick={() => setSyncedView(groupBy, 'pct')}
+            className={`px-2 py-0.5 rounded text-[10px] font-black uppercase transition-colors cursor-pointer ${
+              chartMode === 'pct' ? 'bg-white text-[#003E58]' : 'text-[#CBE7F2]'
+            }`}
+          >
+            %
+          </button>
+          <button
+            type="button"
+            onClick={() => setSyncedView(groupBy, 'min')}
+            className={`px-2 py-0.5 rounded text-[10px] font-black uppercase transition-colors cursor-pointer ${
+              chartMode === 'min' ? 'bg-white text-[#003E58]' : 'text-[#CBE7F2]'
+            }`}
+          >
+            Min
+          </button>
+        </div>
       </div>
-      <div className={`flex ${darkBg} p-0.5 rounded-lg border border-white/15`}>
-        <button
-          type="button"
-          disabled={isTvMode}
-          onClick={() => setSyncedView(groupBy, 'pct')}
-          className={`px-2 py-0.5 rounded text-[10px] font-black uppercase transition-colors ${
-            chartMode === 'pct' ? 'bg-white text-[#003E58]' : 'text-[#CBE7F2]'
-          } ${isTvMode ? 'cursor-default' : 'cursor-pointer'}`}
-        >
-          %
-        </button>
-        <button
-          type="button"
-          disabled={isTvMode}
-          onClick={() => setSyncedView(groupBy, 'min')}
-          className={`px-2 py-0.5 rounded text-[10px] font-black uppercase transition-colors ${
-            chartMode === 'min' ? 'bg-white text-[#003E58]' : 'text-[#CBE7F2]'
-          } ${isTvMode ? 'cursor-default' : 'cursor-pointer'}`}
-        >
-          Min
-        </button>
-      </div>
-    </div>
-  );
+    );
+  };
 
   return (
     <div className="w-full flex-1 flex flex-col justify-between gap-2 h-full min-h-0 overflow-hidden">
@@ -665,7 +680,9 @@ export const DowntimeSectorsDailySlide: React.FC<DowntimeSectorsDailySlideProps>
         </div>
         <div className="flex items-center gap-2 shrink-0">
           <span className="px-2.5 py-0.5 rounded-md bg-[#003E58] text-[#C5F028] text-[11px] font-mono tabular-nums font-black uppercase tracking-wider">
-            Visão {safeStep + 1}/{DOWNTIME_SECTORS_STEPS.length} · {stepCfg.label}
+            {DOWNTIME_SECTORS_STEPS.length > 1
+              ? `Visão ${safeStep + 1}/${DOWNTIME_SECTORS_STEPS.length} · ${activeViewLabel}`
+              : activeViewLabel}
           </span>
           <span className="hidden sm:inline text-xs md:text-sm font-mono tabular-nums font-black text-[#005A7D] uppercase tracking-widest whitespace-nowrap">
             Mês {formatMonthHeader(dashboardMonth)} · Tela 2/3

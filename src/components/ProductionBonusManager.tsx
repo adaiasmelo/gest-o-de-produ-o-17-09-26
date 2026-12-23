@@ -335,8 +335,8 @@ const getIncidentTypeLabel = (type?: string, dateOrCycle?: string): string => {
     case 'falta_injustificada': return 'Falta Injustificada (-100%)';
     case 'falta_justificada': return 'Falta Justificada (-100%)';
     case 'meta_maquina_nao_atingida': return 'Meta Máquina';
-    case 'uso_celular': return isNewRule ? 'Erro Op.: Uso de Celular (-10%)' : 'Uso de Celular (-20%)';
-    case 'uso_celular_reincidente': return 'Uso de Celular Reincidente (-100%)';
+    case 'uso_celular': return isNewRule ? '📱 Falta Grave: Uso de Celular (-100% + Advertência)' : 'Uso de Celular (-20%)';
+    case 'uso_celular_reincidente': return '📱 Falta Grave: Uso de Celular Reincidente (-100% + Advertência)';
     case 'fumar_trabalho': return isNewRule ? 'Segurança: Fumar no Trabalho (-10%)' : 'Fumar no Trabalho (-20%)';
     case 'fumar_reincidente': return 'Fumar Reincidente (-100%)';
     case 'nao_uso_epi': return isNewRule ? 'Segurança: Não Uso de EPIs (-10%)' : 'Não Uso de EPIs (-20%)';
@@ -1565,6 +1565,10 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
           label = `LIMPEZA > 30 MIN`;
         } else if (inc.type === 'partida_demorada') {
           label = 'PARTIDA DEMORADA';
+        } else if (inc.type === 'uso_celular' && isNewBonusRulesDate(incRefDate)) {
+          label = 'USO DE CELULAR NO HORÁRIO DE TRABALHO — FALTA GRAVE (+ ADVERTÊNCIA)';
+        } else if (inc.type === 'uso_celular_reincidente') {
+          label = 'USO DE CELULAR REINCIDENTE — FALTA GRAVE (+ ADVERTÊNCIA)';
         }
 
         if (cls.kind === 'disqualifying') {
@@ -1579,7 +1583,8 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
           personalIncidentsPct += pct;
         }
 
-        reasonsList.push(`${label} (-${pct}%)`);
+        const displayPct = cls.kind === 'disqualifying' ? 100 : pct;
+        reasonsList.push(`${label} (-${displayPct}%)`);
       });
 
       const machineGoalItems: { label: string; pct: number }[] = [];
@@ -3296,7 +3301,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                         ) {
                           setCustomPenaltyPercent(100);
                           setIsJustified(false);
-                        } else if (t === 'atraso_injustificado') {
+                        } else if (t === 'atraso_injustificado' || t === 'uso_celular') {
                           const isNewRule = isNewBonusRulesDate(incidentDate, selectedCycle);
                           setCustomPenaltyPercent(isNewRule ? 100 : 20);
                           if (isNewRule) setIsJustified(false);
@@ -3317,10 +3322,10 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                               <option value="reclamacao_interna">⚠️ Qualidade: Reclamação Interna (-20% | Teto 20%)</option>
                               <option value="materia_prima_molhada">💧 Qualidade: Matéria-Prima Molhada (-20% | Teto 20%)</option>
                               <option value="devolucao_externa">📦 Erro Operacional: Devolução Externa (-10% | Teto 10%)</option>
-                              <option value="uso_celular">📱 Erro Operacional: Uso de Celular (-10% | Teto 10%)</option>
                               <option value="mau_preenchimento">📝 Mau Preenchimento de Apontamento (-10% | Teto 10%)</option>
                             </optgroup>
                             <optgroup label="2. RH (10%), Segurança (10%) &amp; Faltas Eliminatórias (-100%)">
+                              <option value="uso_celular">📱 Falta Grave: Uso de Celular no Trabalho (-100% + Advertência)</option>
                               <option value="atestado">🏥 Atestado Médico (-100% — Perda Total)</option>
                               <option value="falta_injustificada">❌ Falta sem Justificativa (-100% — Perda Total)</option>
                               <option value="atraso_injustificado">⏰ Atraso Não Justificado (-100% — Perda Total)</option>
@@ -3334,7 +3339,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                               <option value="fumar_reincidente">🚬 Falta Grave: Fumar Reincidente (-100%)</option>
                               <option value="nao_uso_epi">🦺 Segurança: Não Uso de EPIs (-10% | Teto 10%)</option>
                               <option value="nao_uso_epi_reincidente">🦺 Falta Grave: Não Uso de EPIs Reincidente (-100%)</option>
-                              <option value="uso_celular_reincidente">📱 Medida Disciplinar: Celular Reincidente (-100%)</option>
+                              <option value="uso_celular_reincidente">📱 Falta Grave: Celular Reincidente (-100% + Advertência)</option>
                             </optgroup>
                             <optgroup label="3. Paradas de Máquina (Teto 20%) &amp; Operacional">
                               <option value="limpeza_excessiva">⏱️ Paradas: Limpeza Excedeu 30 Min (0,5%/min até -20% Teto)</option>
@@ -3392,6 +3397,18 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                       </div>
                       <p className="text-[11px] text-red-700 leading-snug">
                         Lançamento de informação falsa (ex: desvio de refugo de produção para manutenção, justificar quebra inverídica desmentida por câmeras, adulteração de dados) acarreta perda total (100%) da bonificação do período.
+                      </p>
+                    </div>
+                  )}
+
+                  {(incidentType === 'uso_celular' || incidentType === 'uso_celular_reincidente') && isNewBonusRulesDate(incidentDate, selectedCycle) && (
+                    <div className="p-3 bg-red-50 border border-red-300 rounded-xl text-xs text-red-950 space-y-1">
+                      <div className="font-black uppercase flex items-center gap-1.5 text-red-700">
+                        <ShieldAlert className="w-4 h-4 text-red-600" />
+                        Falta Grave: Perda de 100% da Meta/Bônus + Advertência
+                      </div>
+                      <p className="text-[11px] text-red-800 leading-snug">
+                        O uso de celular durante o horário de trabalho é classificado como <strong>falta grave</strong> e resulta na perda imediata de <strong>100% da meta/bonificação</strong> do ciclo, além da aplicação de <strong>advertência formal</strong>.
                       </p>
                     </div>
                   )}

@@ -663,7 +663,11 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
   // Auto-play countdown tick (StrictMode-safe: apenas decrementa até 0)
   useEffect(() => {
     if (!isAutoPlay || viewMode === 'grid') return;
-    if (visibleSlideOrder.length <= 1 && activeSlideId !== 10 && activeSlideId !== 11 && activeSlideId !== 12) return;
+    const hasMultiSubSteps =
+      activeSlideId === 10 ||
+      (activeSlideId === 11 && DOWNTIME_SECTORS_STEPS.length > 1) ||
+      (activeSlideId === 12 && DOWNTIME_PARETO_STEPS.length > 1);
+    if (visibleSlideOrder.length <= 1 && !hasMultiSubSteps) return;
 
     const interval = setInterval(() => {
       setTimeRemaining((prev) => (prev > 0 ? prev - 1 : 0));
@@ -673,7 +677,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
   }, [isAutoPlay, viewMode, visibleSlideOrder.length, activeSlideId]);
 
   // Transição sincronizada ao zerar o cronômetro:
-  // - Slide 11 alterna automaticamente os 4 estágios (Máquinas % -> Diário % -> Máquinas Min -> Diário Min) antes de ir ao Slide 12
+  // - Slide 11 exibe a visão única Por Máquina (%) e avança diretamente ao próximo slide
   // - Slide 12 alterna automaticamente os 10 estágios do Pareto (Freq, Tempo, Todas, Manutenção e cada uma das 6 máquinas) antes de avançar
   useEffect(() => {
     if (!isAutoPlay || viewMode === 'grid') return;

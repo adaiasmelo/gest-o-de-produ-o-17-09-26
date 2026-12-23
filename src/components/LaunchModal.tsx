@@ -3799,13 +3799,17 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                                 bonusOccurrenceDiscount: defaultDiscount,
                                 infractionType: val === 'informacao_falsa' 
                                   ? '🚨 Informação Falsa (Desqualificação Imediata)' 
-                                  : val === 'parada_limpeza_nao_realizada'
-                                    ? (isNewLaunchRule
-                                        ? '🛑 Parada de Limpeza Não Realizada (-20% Bônus / -50% Ranking)'
-                                        : '🛑 Parada de Limpeza Não Realizada (-50% Bônus / -50% Ranking)')
-                                    : val === 'materia_prima_molhada'
-                                      ? '💧 Abastecimento c/ Matéria-Prima Molhada (-20%)'
-                                      : `Ocorrência: ${val}`,
+                                  : val === 'uso_celular' && isNewLaunchRule
+                                    ? '📱 Uso de Celular no Horário de Trabalho — Falta Grave (-100% + Advertência)'
+                                    : val === 'uso_celular_reincidente'
+                                      ? '📱 Uso de Celular Reincidente — Falta Grave (-100% + Advertência)'
+                                      : val === 'parada_limpeza_nao_realizada'
+                                        ? (isNewLaunchRule
+                                            ? '🛑 Parada de Limpeza Não Realizada (-20% Bônus / -50% Ranking)'
+                                            : '🛑 Parada de Limpeza Não Realizada (-50% Bônus / -50% Ranking)')
+                                        : val === 'materia_prima_molhada'
+                                          ? '💧 Abastecimento c/ Matéria-Prima Molhada (-20%)'
+                                          : `Ocorrência: ${val}`,
                                 penaltyType: defaultDiscount >= 100 ? 'disqualify' : 'deduction_percent',
                                 deductionValue: defaultDiscount
                               }));
@@ -3830,8 +3834,8 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                                   <option value="atraso_justificado">⚠️ RH: Atraso Justificado (-5% | Teto 10%)</option>
                                   <option value="saida_mais_cedo">🚪 RH: Saída Antecipada Comunicada (-10% | Teto 10%)</option>
                                   <option value="saida_nao_comunicada">🚪 RH: Saída Não Comunicada (-10% | Teto 10%)</option>
-                                  <option value="uso_celular">📱 Erro Op.: Uso de Celular (-10% | Teto 10%)</option>
-                                  <option value="uso_celular_reincidente">📱 Medida Disciplinar: Celular Reincidente (-100%)</option>
+                                  <option value="uso_celular">📱 Falta Grave: Uso de Celular no Trabalho (-100% + Advertência)</option>
+                                  <option value="uso_celular_reincidente">📱 Falta Grave: Celular Reincidente (-100% + Advertência)</option>
                                   <option value="fumar_trabalho">🚬 Segurança: Fumar no Trabalho (-10% | Teto 10%)</option>
                                   <option value="fumar_reincidente">🚬 Falta Grave: Fumar Reincidente (-100%)</option>
                                   <option value="nao_uso_epi">🦺 Segurança: Não Uso de EPIs (-10% | Teto 10%)</option>

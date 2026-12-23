@@ -202,13 +202,13 @@ export const getDefaultIncidentPenaltyPercent = (type?: string, dateOrCycle?: st
       type === 'saida_mais_cedo' ||
       type === 'saida_nao_comunicada' ||
       type === 'devolucao_externa' ||
-      type === 'uso_celular' ||
       type === 'fumar_trabalho' ||
       type === 'nao_uso_epi' ||
       type === 'mau_preenchimento'
     ) return 10;
     if (type === 'atraso_justificado') return 5;
     if (type === 'atraso_10min' || type === 'hora_extra_nao_autorizada') return 1;
+    // Eliminatórios (-100%): falta, atestado, atraso_injustificado, advertencia_escrita, informacao_falsa, uso_celular (falta grave + advertência), etc.
     return 100;
   }
 
@@ -263,6 +263,10 @@ export const classifyBonusIncident = (
     case 'atraso_injustificado':
       return isNewRule ? { kind: 'disqualifying' } : { kind: 'other' };
 
+    // Uso de celular durante horário de trabalho: falta grave (-100% + advertência) na regra vigente
+    case 'uso_celular':
+      return isNewRule ? { kind: 'disqualifying' } : { kind: 'criterion', criterion: 'erroOperacional' };
+
     // 1. RH (Teto 10%)
     case 'atraso_justificado':
     case 'atraso_10min':
@@ -289,7 +293,6 @@ export const classifyBonusIncident = (
 
     // 7. Erro Operacional (Teto 10%)
     case 'devolucao_externa':
-    case 'uso_celular':
       return { kind: 'criterion', criterion: 'erroOperacional' };
 
     // 8. Mau Preenchimento (Teto 10%)
