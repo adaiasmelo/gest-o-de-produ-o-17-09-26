@@ -2,8 +2,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import './index.css';
-import { registerSW } from 'virtual:pwa-register';
-import ErrorBoundary from './components/ErrorBoundary';
+import ErrorBoundary, { lazyWithRetry } from './components/ErrorBoundary';
 
 // Recuperação automática caso um cache antigo do PWA instalado tente carregar um chunk JS obsoleto
 if (typeof window !== 'undefined') {
@@ -155,98 +154,117 @@ const isSmartTvRoute = (): boolean => {
   }
 };
 
-const updateSW = registerSW({
-  immediate: true,
-  onNeedRefresh() {
-    console.log('PWA: Nova versão detectada via onNeedRefresh');
-    (window as any).refreshAppVersion = () => {
-      updateSW(true);
-    };
-    window.dispatchEvent(new CustomEvent('pwa-update-available'));
-  },
-  onOfflineReady() {
-    console.log('PWA: App pronto para uso offline');
-  },
-  onRegistered(r) {
-    console.log('PWA: Service Worker registrado com sucesso:', r);
-    if (r) {
-      (window as any).__swRegistration = r;
+const isAiStudioPreviewHost = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  try {
+    const h = (window.location.hostname || '').toLowerCase();
+    return h.startsWith('ais-dev-') || h.startsWith('ais-pre-');
+  } catch {
+    return false;
+  }
+};
 
-      // Na Smart TV, dispara uma verificação imediata do SW ao abrir para garantir versão mais recente
-      if (isSmartTvRoute()) {
-        r.update().catch(() => {});
-      }
+if (isAiStudioPreviewHost() && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.getRegistrations().then((regs) => {
+    regs.forEach((r) => r.unregister().catch(() => {}));
+  }).catch(() => {});
+}
 
-      // 1. Se já há um Service Worker em waiting pronto para assumir
-      if (r.waiting) {
-        console.log('PWA: Service Worker aguardando ativação (waiting) -> forçando ativação imediata');
-        try {
-          r.waiting.postMessage({ type: 'SKIP_WAITING' });
-        } catch (_) {}
+if (!import.meta.env.DEV && !isAiStudioPreviewHost()) {
+  import('virtual:pwa-register').then(({ registerSW }) => {
+    const updateSW = registerSW({
+      immediate: true,
+      onNeedRefresh() {
+        console.log('PWA: Nova versão detectada via onNeedRefresh');
         (window as any).refreshAppVersion = () => {
           updateSW(true);
         };
         window.dispatchEvent(new CustomEvent('pwa-update-available'));
-      }
+      },
+      onOfflineReady() {
+        console.log('PWA: App pronto para uso offline');
+      },
+      onRegistered(r) {
+        console.log('PWA: Service Worker registrado com sucesso:', r);
+        if (r) {
+          (window as any).__swRegistration = r;
 
-      // 2. Quando um novo Service Worker for detectado e instalado
-      r.addEventListener('updatefound', () => {
-        const installingWorker = r.installing;
-        if (installingWorker) {
-          installingWorker.addEventListener('statechange', () => {
-            if (installingWorker.state === 'installed' && navigator.serviceWorker.controller) {
-              console.log('PWA: Novo worker instalado com sucesso -> ativando automaticamente sem cliques');
+          // Na Smart TV, dispara uma verificação imediata do SW ao abrir para garantir versão mais recente
+          if (isSmartTvRoute()) {
+            r.update().catch(() => {});
+          }
+
+          // 1. Se já há um Service Worker em waiting pronto para assumir
+          if (r.waiting) {
+            console.log('PWA: Service Worker aguardando ativação (waiting) -> forçando ativação imediata');
+            try {
+              r.waiting.postMessage({ type: 'SKIP_WAITING' });
+            } catch (_) {}
+            (window as any).refreshAppVersion = () => {
+              updateSW(true);
+            };
+            window.dispatchEvent(new CustomEvent('pwa-update-available'));
+          }
+
+          // 2. Quando um novo Service Worker for detectado e instalado
+          r.addEventListener('updatefound', () => {
+            const installingWorker = r.installing;
+            if (installingWorker) {
+              installingWorker.addEventListener('statechange', () => {
+                if (installingWorker.state === 'installed' && navigator.serviceWorker.controller) {
+                  console.log('PWA: Novo worker instalado com sucesso -> ativando automaticamente sem cliques');
+                  try {
+                    installingWorker.postMessage({ type: 'SKIP_WAITING' });
+                  } catch (_) {}
+                  (window as any).refreshAppVersion = () => {
+                    updateSW(true);
+                  };
+                  window.dispatchEvent(new CustomEvent('pwa-update-available'));
+                }
+              });
+            }
+          });
+
+          // 3. Checa periodicamente por nova versão do Service Worker a cada 60 segundos
+          setInterval(() => {
+            if (!isSmartTvRoute()) {
               try {
-                installingWorker.postMessage({ type: 'SKIP_WAITING' });
+                const hasOpSession = Boolean(localStorage.getItem('manupackaging_operator_portal_user'));
+                const hasDraft = Boolean(localStorage.getItem('manupackaging_extrusion_launch_draft'));
+                if (hasOpSession || hasDraft) return;
               } catch (_) {}
-              (window as any).refreshAppVersion = () => {
-                updateSW(true);
-              };
-              window.dispatchEvent(new CustomEvent('pwa-update-available'));
+            }
+            r.update().catch(err => console.warn('PWA: Verificação periódica de SW:', err));
+          }, 60000);
+
+          // 4. Checa ao focar na janela ou voltar de segundo plano apenas se não for operador em apontamento
+          window.addEventListener('focus', () => {
+            if (!isSmartTvRoute()) {
+              try {
+                if (localStorage.getItem('manupackaging_operator_portal_user')) return;
+              } catch (_) {}
+            }
+            r.update().catch(() => {});
+          });
+
+          document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') {
+              if (!isSmartTvRoute()) {
+                try {
+                  if (localStorage.getItem('manupackaging_operator_portal_user')) return;
+                } catch (_) {}
+              }
+              r.update().catch(() => {});
             }
           });
         }
-      });
-
-      // 3. Checa periodicamente por nova versão do Service Worker a cada 60 segundos
-      setInterval(() => {
-        if (!isSmartTvRoute()) {
-          try {
-            const hasOpSession = Boolean(localStorage.getItem('manupackaging_operator_portal_user'));
-            const hasDraft = Boolean(localStorage.getItem('manupackaging_extrusion_launch_draft'));
-            // Se o operador estiver autenticado ou preenchendo apontamentos, não força atualização periódica do SW
-            if (hasOpSession || hasDraft) return;
-          } catch (_) {}
-        }
-        r.update().catch(err => console.warn('PWA: Verificação periódica de SW:', err));
-      }, 60000);
-
-      // 4. Checa ao focar na janela ou voltar de segundo plano apenas se não for operador em apontamento
-      window.addEventListener('focus', () => {
-        if (!isSmartTvRoute()) {
-          try {
-            if (localStorage.getItem('manupackaging_operator_portal_user')) return;
-          } catch (_) {}
-        }
-        r.update().catch(() => {});
-      });
-
-      document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible') {
-          if (!isSmartTvRoute()) {
-            try {
-              if (localStorage.getItem('manupackaging_operator_portal_user')) return;
-            } catch (_) {}
-          }
-          r.update().catch(() => {});
-        }
-      });
-    }
-  },
-  onRegisterError(error) {
-    console.log('PWA: Erro ao registrar Service Worker:', error);
-  }
-});
+      },
+      onRegisterError(error) {
+        console.log('PWA: Erro ao registrar Service Worker:', error);
+      }
+    });
+  }).catch(() => {});
+}
 
 // Listener global para reload instantâneo quando o novo controller assumir controle
 if ('serviceWorker' in navigator) {
@@ -383,7 +401,9 @@ const isCalculatorRoute = () => {
   }
 };
 
-import { Cast1CalculatorStandalone } from './components/Cast1CalculatorStandalone';
+const Cast1CalculatorStandalone = lazyWithRetry(() =>
+  import('./components/Cast1CalculatorStandalone').then((m) => ({ default: m.Cast1CalculatorStandalone }))
+);
 
 const RootApp: React.FC = () => {
   const [isCalculator, setIsCalculator] = React.useState(() => isCalculatorRoute());
@@ -402,15 +422,17 @@ const RootApp: React.FC = () => {
 
   if (isCalculator) {
     return (
-      <Cast1CalculatorStandalone
-        systemLogo="https://static.wixstatic.com/media/765089_472b535780514937a09c07be49495392~mv2.png"
-        onNavigateToApp={() => {
-          try {
-            window.history.pushState({}, '', '/');
-          } catch {}
-          setIsCalculator(false);
-        }}
-      />
+      <React.Suspense fallback={null}>
+        <Cast1CalculatorStandalone
+          systemLogo="https://static.wixstatic.com/media/765089_472b535780514937a09c07be49495392~mv2.png"
+          onNavigateToApp={() => {
+            try {
+              window.history.pushState({}, '', '/');
+            } catch {}
+            setIsCalculator(false);
+          }}
+        />
+      </React.Suspense>
     );
   }
 
@@ -424,9 +446,7 @@ if (!rootElement) {
 
 const root = createRoot(rootElement);
 root.render(
-  <React.StrictMode>
-    <ErrorBoundary fallbackTitle="Falha temporária ao exibir o sistema">
-      <RootApp />
-    </ErrorBoundary>
-  </React.StrictMode>
+  <ErrorBoundary fallbackTitle="Falha temporária ao exibir o sistema">
+    <RootApp />
+  </ErrorBoundary>
 );

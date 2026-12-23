@@ -57,9 +57,10 @@ export default defineConfig({
   server: {
     port: 3000,
     strictPort: true,
-    hmr: {
-      overlay: false
-    }
+    hmr: false,
+    watch: {
+      ignored: ['**/data/**', '**/public/version.json', '**/dist/**', '**/.aistudio/**'],
+    },
   },
   plugins: [
     versionPlugin(),
@@ -68,7 +69,7 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       injectRegister: 'auto',
-      includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
+      includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png', 'tv-keepawake.mp4'],
       manifest: {
         name: 'Manupackaging - Controle de Produção',
         short_name: 'Manupackaging',

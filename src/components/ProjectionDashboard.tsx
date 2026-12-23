@@ -22,17 +22,38 @@ import {
   formatAvailabilityHoursDecimal,
 } from '../utils/plantAvailabilityUtils';
 import { getRibbonEffectiveCategoryStops } from '../utils/bonusRuleHelpers';
-import { CompanyNoticeModal } from './CompanyNoticeModal';
-import { WeeklyProductionSummaryModal } from './WeeklyProductionSummaryModal';
-import { QualityProjectionSlide } from './QualityProjectionSlide';
+import { lazyWithRetry } from './ErrorBoundary';
+const CompanyNoticeModal = lazyWithRetry(() =>
+  import('./CompanyNoticeModal').then((m) => ({ default: m.CompanyNoticeModal }))
+);
+const WeeklyProductionSummaryModal = lazyWithRetry(() =>
+  import('./WeeklyProductionSummaryModal').then((m) => ({ default: m.WeeklyProductionSummaryModal }))
+);
+const QualityProjectionSlide = lazyWithRetry(() =>
+  import('./QualityProjectionSlide').then((m) => ({ default: m.QualityProjectionSlide }))
+);
+const DowntimeOverviewSlide = lazyWithRetry(() =>
+  import('./DowntimeProjectionSlides').then((m) => ({ default: m.DowntimeOverviewSlide }))
+);
+const DowntimeSectorsDailySlide = lazyWithRetry(() =>
+  import('./DowntimeProjectionSlides').then((m) => ({ default: m.DowntimeSectorsDailySlide }))
+);
+const DowntimeParetoSlide = lazyWithRetry(() =>
+  import('./DowntimeProjectionSlides').then((m) => ({ default: m.DowntimeParetoSlide }))
+);
+const DOWNTIME_SECTORS_STEPS_COUNT = 1;
+const DOWNTIME_PARETO_STEPS_COUNT = 10;
+import { Plus, Megaphone, CheckCircle2, FileText, Camera, Upload, Trash2, Presentation, Sparkles } from 'lucide-react';
 import {
-  DowntimeOverviewSlide,
-  DowntimeSectorsDailySlide,
-  DowntimeParetoSlide,
-  DOWNTIME_SECTORS_STEPS,
-  DOWNTIME_PARETO_STEPS,
-} from './DowntimeProjectionSlides';
-import { Plus, Megaphone, CheckCircle2, FileText, Camera, Upload, Trash2, Presentation } from 'lucide-react';
+  SantaHatSvg,
+  ChristmasHollySvg,
+  ProjectionHeaderChristmasDecor,
+  ProjectionSnowfallOverlay,
+  RhChristmasSlideDecor,
+  RhChristmasTreeShowcase,
+  FooterChristmasParade,
+} from './ChristmasDecor';
+import { CHRISTMAS_RH_NOTICE_ID } from '../data/defaultNotices';
 
 interface ProjectionDashboardProps {
   productionData: ProductionEntry[];
@@ -247,6 +268,109 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
       window.removeEventListener('touchstart', handleTvInteraction);
     };
   }, [isStandaloneTv]);
+
+  const keepAwakeVideoRef = useRef<HTMLVideoElement | null>(null);
+  const [hasDocumentKeepAwakeVideo] = useState<boolean>(() =>
+    typeof document !== 'undefined' && Boolean(document.getElementById('tv-keepawake-video'))
+  );
+
+  // Anti-proteção de tela para Smart TV: mantém vídeo 1x1 invisível em loop infinito + Screen Wake Lock API
+  useEffect(() => {
+    let wakeLockSentinel: any = null;
+    let disposed = false;
+
+    const getVideoEl = (): HTMLVideoElement | null => {
+      if (typeof document !== 'undefined') {
+        const docVideo = document.getElementById('tv-keepawake-video') as HTMLVideoElement | null;
+        if (docVideo) return docVideo;
+      }
+      return keepAwakeVideoRef.current;
+    };
+
+    const ensureVideoPlaying = () => {
+      if (disposed) return;
+      const video = getVideoEl();
+      if (!video) return;
+      try {
+        video.muted = true;
+        video.defaultMuted = true;
+        video.loop = true;
+        video.playsInline = true;
+        if (video.paused || video.ended) {
+          const playPromise = video.play();
+          if (playPromise && typeof playPromise.catch === 'function') {
+            playPromise.catch(() => {});
+          }
+        }
+      } catch {}
+    };
+
+    const requestWakeLock = async () => {
+      if (disposed) return;
+      try {
+        const nav = navigator as any;
+        if (nav?.wakeLock?.request && document.visibilityState === 'visible') {
+          wakeLockSentinel = await nav.wakeLock.request('screen');
+        }
+      } catch {}
+    };
+
+    ensureVideoPlaying();
+    requestWakeLock();
+
+    const videoEl = getVideoEl();
+    const handlePaused = () => {
+      if (!disposed) {
+        setTimeout(ensureVideoPlaying, 250);
+      }
+    };
+    if (videoEl) {
+      videoEl.addEventListener('pause', handlePaused);
+      videoEl.addEventListener('ended', handlePaused);
+    }
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        ensureVideoPlaying();
+        requestWakeLock();
+      }
+    };
+    const handleWakeTrigger = () => {
+      ensureVideoPlaying();
+      if (!wakeLockSentinel) {
+        requestWakeLock();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', handleWakeTrigger);
+    window.addEventListener('keydown', handleWakeTrigger, { passive: true });
+    window.addEventListener('click', handleWakeTrigger, { passive: true });
+    window.addEventListener('pointerdown', handleWakeTrigger, { passive: true });
+    window.addEventListener('touchstart', handleWakeTrigger, { passive: true });
+
+    const watchdogTimer = window.setInterval(() => {
+      ensureVideoPlaying();
+    }, 45000);
+
+    return () => {
+      disposed = true;
+      window.clearInterval(watchdogTimer);
+      if (videoEl) {
+        videoEl.removeEventListener('pause', handlePaused);
+        videoEl.removeEventListener('ended', handlePaused);
+      }
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', handleWakeTrigger);
+      window.removeEventListener('keydown', handleWakeTrigger);
+      window.removeEventListener('click', handleWakeTrigger);
+      window.removeEventListener('pointerdown', handleWakeTrigger);
+      window.removeEventListener('touchstart', handleWakeTrigger);
+      if (wakeLockSentinel && typeof wakeLockSentinel.release === 'function') {
+        wakeLockSentinel.release().catch(() => {});
+      }
+    };
+  }, []);
 
   // Protetor de tela: fechar/acordar ao detectar qualquer ação do usuário no computador
   useEffect(() => {
@@ -665,8 +789,8 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
     if (!isAutoPlay || viewMode === 'grid') return;
     const hasMultiSubSteps =
       activeSlideId === 10 ||
-      (activeSlideId === 11 && DOWNTIME_SECTORS_STEPS.length > 1) ||
-      (activeSlideId === 12 && DOWNTIME_PARETO_STEPS.length > 1);
+      (activeSlideId === 11 && DOWNTIME_SECTORS_STEPS_COUNT > 1) ||
+      (activeSlideId === 12 && DOWNTIME_PARETO_STEPS_COUNT > 1);
     if (visibleSlideOrder.length <= 1 && !hasMultiSubSteps) return;
 
     const interval = setInterval(() => {
@@ -684,14 +808,14 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
     if (timeRemaining > 0) return;
 
     if (activeSlideId === 11) {
-      if (downtimeSectorsStep < DOWNTIME_SECTORS_STEPS.length - 1) {
+      if (downtimeSectorsStep < DOWNTIME_SECTORS_STEPS_COUNT - 1) {
         setDowntimeSectorsStep((s) => s + 1);
         setTimeRemaining(slideDuration);
         return;
       }
       setDowntimeSectorsStep(0);
     } else if (activeSlideId === 12) {
-      if (downtimeParetoStep < DOWNTIME_PARETO_STEPS.length - 1) {
+      if (downtimeParetoStep < DOWNTIME_PARETO_STEPS_COUNT - 1) {
         setDowntimeParetoStep((s) => s + 1);
         setTimeRemaining(slideDuration);
         return;
@@ -1808,16 +1932,22 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
       {/* Top Bar: TV Mode / Tela Expandida (sem barra de opções das telas) OR System Tab Header */}
       {effectiveTvMode || isFullscreen ? (
         /* Modo Gestão Visual TV / Tela Expandida Limpo (Para Smart TVs / Telões Industriais) */
-        <header className="relative bg-gradient-to-r from-[#003E58] via-[#005A7D] to-[#007399] border-b-[3px] border-[#A8D419] px-3 md:px-6 py-2 md:py-2.5 flex items-center justify-between shrink-0 shadow-md z-10 transition-all gap-2 max-w-full overflow-hidden">
-          <div className="pointer-events-none absolute right-0 top-0 bottom-0 w-48 opacity-15 bg-[repeating-linear-gradient(-45deg,#A8D419_0px,#A8D419_6px,transparent_6px,transparent_14px)]" />
+        <header className="relative bg-gradient-to-r from-[#003E58] via-[#005A7D] to-[#007399] border-b-[3px] border-[#A8D419] px-3 md:px-6 py-2 md:py-2.5 flex items-center justify-between shrink-0 shadow-md z-10 transition-all gap-2 max-w-full">
+          <div className="pointer-events-none absolute inset-0 overflow-hidden">
+            <div className="pointer-events-none absolute right-0 top-0 bottom-0 w-48 opacity-15 bg-[repeating-linear-gradient(-45deg,#A8D419_0px,#A8D419_6px,transparent_6px,transparent_14px)]" />
+          </div>
+          <ProjectionHeaderChristmasDecor />
 
           <div className="flex items-center gap-2.5 md:gap-4 min-w-0 relative z-10">
-            <div className="w-10 h-10 md:w-12 md:h-12 bg-white rounded-xl flex items-center justify-center text-[#005A7D] shadow-md border-2 border-[#A8D419] shrink-0 overflow-hidden">
-              {systemLogo ? (
-                <img src={systemLogo} alt="Logo" className="w-full h-full object-cover" />
-              ) : (
-                <Tv className="w-5 h-5 md:w-7 md:h-7 text-[#005A7D]" />
-              )}
+            <div className="relative shrink-0">
+              <SantaHatSvg className="w-7 h-7 md:w-8 md:h-8 absolute -top-[9px] -right-[9px] z-20" />
+              <div className="w-10 h-10 md:w-12 md:h-12 bg-white rounded-xl flex items-center justify-center text-[#005A7D] shadow-md border-2 border-[#A8D419] overflow-hidden">
+                {systemLogo ? (
+                  <img src={systemLogo} alt="Logo" className="w-full h-full object-cover" />
+                ) : (
+                  <Tv className="w-5 h-5 md:w-7 md:h-7 text-[#005A7D]" />
+                )}
+              </div>
             </div>
             <div className="min-w-0 border-l-2 border-[#A8D419] pl-3">
               <div className="flex items-center gap-2 md:gap-3">
@@ -1833,6 +1963,10 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                     <span className="w-2 h-2 rounded-full bg-[#C5F028]"></span> AO VIVO
                   </span>
                 )}
+                <span className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[10px] font-black uppercase tracking-widest bg-red-900/50 text-amber-200 border border-amber-300/45 shrink-0">
+                  <ChristmasHollySvg className="w-4 h-4 shrink-0" />
+                  <span>Boas Festas</span>
+                </span>
               </div>
               <p className="hidden md:block text-[11px] md:text-xs font-bold text-[#CBE7F2] tracking-[0.16em] uppercase truncate mt-0.5">
                 PAINEL INDUSTRIAL AUTOMÁTICO
@@ -1883,22 +2017,32 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
       ) : (
         /* Modo Tela de Gestão Visual no Sistema */
         <>
-          <header className="relative bg-gradient-to-r from-[#003E58] via-[#005A7D] to-[#007399] border-b-[3px] border-[#A8D419] px-3 md:px-6 py-2 sm:py-2.5 flex items-center justify-between shrink-0 shadow-md z-10 transition-all gap-2 max-w-full overflow-hidden">
-            <div className="pointer-events-none absolute right-0 top-0 bottom-0 w-40 opacity-12 bg-[repeating-linear-gradient(-45deg,#A8D419_0px,#A8D419_6px,transparent_6px,transparent_14px)]" />
+          <header className="relative bg-gradient-to-r from-[#003E58] via-[#005A7D] to-[#007399] border-b-[3px] border-[#A8D419] px-3 md:px-6 py-2 sm:py-2.5 flex items-center justify-between shrink-0 shadow-md z-10 transition-all gap-2 max-w-full">
+            <div className="pointer-events-none absolute inset-0 overflow-hidden">
+              <div className="pointer-events-none absolute right-0 top-0 bottom-0 w-40 opacity-12 bg-[repeating-linear-gradient(-45deg,#A8D419_0px,#A8D419_6px,transparent_6px,transparent_14px)]" />
+            </div>
+            <ProjectionHeaderChristmasDecor />
 
             <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 relative z-10">
-              <div className="w-9 h-9 sm:w-10 sm:h-10 bg-white rounded-xl flex items-center justify-center text-[#005A7D] shadow-md border-2 border-[#A8D419] shrink-0 overflow-hidden">
-                {systemLogo ? (
-                  <img src={systemLogo} alt="Logo" className="w-full h-full object-cover" />
-                ) : (
-                  <Tv className="w-5 h-5 sm:w-6 sm:h-6 text-[#005A7D]" />
-                )}
+              <div className="relative shrink-0">
+                <SantaHatSvg className="w-6 h-6 sm:w-7 sm:h-7 absolute -top-[8px] -right-[8px] z-20" />
+                <div className="w-9 h-9 sm:w-10 sm:h-10 bg-white rounded-xl flex items-center justify-center text-[#005A7D] shadow-md border-2 border-[#A8D419] overflow-hidden">
+                  {systemLogo ? (
+                    <img src={systemLogo} alt="Logo" className="w-full h-full object-cover" />
+                  ) : (
+                    <Tv className="w-5 h-5 sm:w-6 sm:h-6 text-[#005A7D]" />
+                  )}
+                </div>
               </div>
               <div className="min-w-0 border-l-2 border-[#A8D419] pl-2.5 sm:pl-3">
                 <div className="flex items-center gap-2 flex-wrap">
                   <h1 className="text-sm sm:text-lg md:text-xl font-black text-white tracking-tight uppercase truncate leading-none">
                     {systemName} <span className="text-[#C5F028] font-black">| GESTÃO VISUAL</span>
                   </h1>
+                  <span className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[10px] font-black uppercase tracking-widest bg-red-900/50 text-amber-200 border border-amber-300/45 shrink-0">
+                    <ChristmasHollySvg className="w-4 h-4 shrink-0" />
+                    <span>Boas Festas</span>
+                  </span>
                 </div>
                 <p className="hidden sm:block text-[10px] md:text-[11px] font-bold text-[#CBE7F2] tracking-[0.14em] uppercase truncate mt-0.5">
                   PAINEL INDUSTRIAL AUTOMÁTICO
@@ -2223,6 +2367,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
 
       {/* Main Viewport com Moldura Arquitetônica Azul + Lima */}
       <main className={`flex-1 p-2 md:p-3 lg:p-3.5 relative bg-[#EBF3F7] flex flex-col justify-between h-full min-h-0 ${viewMode === 'slides' ? 'overflow-hidden' : 'overflow-y-auto custom-scrollbar'}`}>
+        <ProjectionSnowfallOverlay />
         <div className={`w-full flex-1 flex flex-col justify-between min-h-0 rounded-2xl border-2 border-[#005A7D]/20 bg-[#F6FAFC] p-2.5 md:p-3.5 shadow-inner relative ${viewMode === 'slides' ? 'overflow-hidden' : ''}`}>
           <div className="pointer-events-none absolute top-0 left-0 w-16 h-1 bg-[#A8D419] rounded-tl-xl" />
           <div className="pointer-events-none absolute top-0 right-0 w-16 h-1 bg-[#005A7D] rounded-tr-xl" />
@@ -3639,45 +3784,51 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
 
                 {/* SLIDE 5: PARADAS DE MÁQUINA (1/3) — VISÃO GERAL DA PLANTA + DISPONIBILIDADE & OEE */}
                 {activeSlideId === 5 && (
-                  <DowntimeOverviewSlide
-                    productionData={productionData}
-                    ribbonEntries={ribbonEntries}
-                    dashboardMonth={dashboardMonth}
-                    availableShifts={availableShifts}
-                    isTvMode={effectiveTvMode}
-                  />
+                  <React.Suspense fallback={null}>
+                    <DowntimeOverviewSlide
+                      productionData={productionData}
+                      ribbonEntries={ribbonEntries}
+                      dashboardMonth={dashboardMonth}
+                      availableShifts={availableShifts}
+                      isTvMode={effectiveTvMode}
+                    />
+                  </React.Suspense>
                 )}
 
                 {/* SLIDE 11: PARADAS DE MÁQUINA (2/3) — EVOLUÇÃO DIÁRIA MANUTENÇÃO + EXTRUSÃO & CORTE DE FITA */}
                 {activeSlideId === 11 && (
-                  <DowntimeSectorsDailySlide
-                    productionData={productionData}
-                    ribbonEntries={ribbonEntries}
-                    dashboardMonth={dashboardMonth}
-                    availableShifts={availableShifts}
-                    isTvMode={effectiveTvMode}
-                    activeStep={downtimeSectorsStep}
-                    onChangeStep={(nextStep) => {
-                      setDowntimeSectorsStep(nextStep);
-                      setTimeRemaining(slideDuration);
-                    }}
-                  />
+                  <React.Suspense fallback={null}>
+                    <DowntimeSectorsDailySlide
+                      productionData={productionData}
+                      ribbonEntries={ribbonEntries}
+                      dashboardMonth={dashboardMonth}
+                      availableShifts={availableShifts}
+                      isTvMode={effectiveTvMode}
+                      activeStep={downtimeSectorsStep}
+                      onChangeStep={(nextStep) => {
+                        setDowntimeSectorsStep(nextStep);
+                        setTimeRemaining(slideDuration);
+                      }}
+                    />
+                  </React.Suspense>
                 )}
 
                 {/* SLIDE 12: PARADAS DE MÁQUINA (3/3) — PARETO DE MOTIVOS DE PARADA (80/20) */}
                 {activeSlideId === 12 && (
-                  <DowntimeParetoSlide
-                    productionData={productionData}
-                    ribbonEntries={ribbonEntries}
-                    dashboardMonth={dashboardMonth}
-                    availableShifts={availableShifts}
-                    isTvMode={effectiveTvMode}
-                    activeStep={downtimeParetoStep}
-                    onChangeStep={(nextStep) => {
-                      setDowntimeParetoStep(nextStep);
-                      setTimeRemaining(slideDuration);
-                    }}
-                  />
+                  <React.Suspense fallback={null}>
+                    <DowntimeParetoSlide
+                      productionData={productionData}
+                      ribbonEntries={ribbonEntries}
+                      dashboardMonth={dashboardMonth}
+                      availableShifts={availableShifts}
+                      isTvMode={effectiveTvMode}
+                      activeStep={downtimeParetoStep}
+                      onChangeStep={(nextStep) => {
+                        setDowntimeParetoStep(nextStep);
+                        setTimeRemaining(slideDuration);
+                      }}
+                    />
+                  </React.Suspense>
                 )}
 
                 {/* SLIDE 6: CORRELAÇÃO ESTRUTURADA: ECO B VS TUBETES ECO B */}
@@ -4006,29 +4157,34 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                   );
                 })()}
 
-                {/* SLIDE 8: AVISOS DE RECURSOS HUMANOS (RH) */}
+                {/* SLIDE 8: AVISOS DE RECURSOS HUMANOS (RH) — CARACTERIZADO DE NATAL */}
                 {activeSlideId === 8 && (
                   <div className="w-full flex-1 flex flex-col justify-between gap-2.5 md:gap-3 h-full min-h-0 overflow-hidden">
-                    {/* Slide Header Azul Logo + Verde Lima */}
-                    <div className="flex items-center justify-between bg-gradient-to-r from-[#003E58] via-[#005A7D] to-[#007399] border-b-[3px] border-[#A8D419] px-4 py-2 sm:py-2.5 rounded-xl shadow-sm shrink-0">
-                      <div className="flex items-center gap-3">
-                        <div className="w-8 h-8 sm:w-9 sm:h-9 bg-[#A8D419] text-[#003E58] rounded-lg flex items-center justify-center shrink-0">
-                          <Users className="w-4 h-4 sm:w-5 sm:h-5" />
+                    {/* Slide Header Temático de Natal */}
+                    <div className="relative flex items-center justify-between bg-gradient-to-r from-[#072b28] via-[#0c4a3e] to-[#7f1d1d] border-b-[3px] border-amber-400 px-4 py-2 sm:py-2.5 rounded-xl shadow-md shrink-0">
+                      <div className="flex items-center gap-3 relative z-10">
+                        <div className="relative shrink-0">
+                          <SantaHatSvg className="w-6 h-6 sm:w-7 sm:h-7 absolute -top-2.5 -right-2 z-20" />
+                          <div className="w-8 h-8 sm:w-10 sm:h-10 bg-amber-400 text-[#062233] rounded-lg flex items-center justify-center shadow-sm border border-amber-200">
+                            <Users className="w-4 h-4 sm:w-5 sm:h-5" />
+                          </div>
                         </div>
                         <div>
-                          <h2 className="text-sm sm:text-base md:text-lg font-black text-white uppercase tracking-tight">
-                            Recursos Humanos <span className="text-[#C5F028]">· Avisos &amp; Comunicados</span>
+                          <h2 className="text-sm sm:text-base md:text-lg font-black text-white uppercase tracking-tight flex items-center gap-2">
+                            <span>Recursos Humanos</span>
+                            <span className="text-amber-300">· Especial de Natal</span>
+                            <ChristmasHollySvg className="w-5 h-5 sm:w-6 sm:h-6 shrink-0" />
                           </h2>
-                          <p className="hidden sm:block text-[10px] md:text-[11px] font-bold text-[#CBE7F2] uppercase tracking-wider">
-                            Informações Institucionais e Gestão de Pessoas
+                          <p className="hidden sm:block text-[10px] md:text-[11px] font-bold text-amber-100/90 uppercase tracking-wider">
+                            Comunicados Oficiais · Feliz Natal e Boas Festas Manupackaging
                           </p>
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 relative z-10">
                         {rhNotices.length > 1 && (
-                          <div className="flex items-center gap-1 bg-[#002D40] border border-[#A8D419]/50 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg">
-                            <span className="text-[10px] sm:text-xs font-mono tabular-nums font-black text-[#C5F028]">
+                          <div className="flex items-center gap-1 bg-black/30 border border-amber-300/45 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg">
+                            <span className="text-[10px] sm:text-xs font-mono tabular-nums font-black text-amber-200">
                               Aviso {activeRhIndex + 1} de {rhNotices.length}
                             </span>
                             <button
@@ -4050,7 +4206,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                         {allowManageRhNotices && (
                           <button
                             onClick={() => setNoticeModalCategory('rh')}
-                            className="px-3 py-1.5 bg-[#A8D419] hover:bg-[#C5F028] text-[#003E58] rounded-lg text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 shadow-sm transition-all active:scale-95 shrink-0 cursor-pointer"
+                            className="px-3 py-1.5 bg-amber-400 hover:bg-amber-300 text-[#062233] rounded-lg text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 shadow-sm transition-all active:scale-95 shrink-0 cursor-pointer"
                           >
                             <Plus className="w-3.5 h-3.5" />
                             <span>Gerenciar Avisos</span>
@@ -4059,23 +4215,24 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                       </div>
                     </div>
 
-                    {/* RH Notice Display Container */}
+                    {/* RH Notice Display Container (Totalmente Caracterizado de Natal) */}
                     <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
                       {rhNotices.length === 0 ? (
-                        <div className="h-full bg-white rounded-2xl border-2 border-dashed border-[#005A7D]/25 p-6 flex flex-col items-center justify-center text-center space-y-3">
-                          <div className="w-14 h-14 bg-[#E7F3F8] text-[#005A7D] rounded-2xl flex items-center justify-center border border-[#005A7D]/20">
+                        <div className="relative h-full bg-gradient-to-br from-[#081b2d] via-[#0a2338] to-[#0c2d34] rounded-2xl border-2 border-amber-300/45 p-6 flex flex-col items-center justify-center text-center space-y-3 overflow-hidden text-white">
+                          <RhChristmasSlideDecor />
+                          <div className="relative z-10 w-14 h-14 bg-amber-400/20 text-amber-300 rounded-2xl flex items-center justify-center border border-amber-300/40">
                             <Users className="w-7 h-7" />
                           </div>
-                          <div>
-                            <h3 className="text-base sm:text-lg font-black text-[#003E58] uppercase tracking-tight">Nenhum aviso de RH no momento</h3>
-                            <p className="text-xs font-medium text-slate-600 max-w-md mx-auto mt-1">
-                              {allowManageRhNotices ? 'Clique no botão acima "Gerenciar Avisos" para publicar novos comunicados para a equipe.' : 'Nenhum comunicado institucional cadastrado.'}
+                          <div className="relative z-10">
+                            <h3 className="text-base sm:text-lg font-black text-amber-200 uppercase tracking-tight">Nenhum aviso de RH no momento</h3>
+                            <p className="text-xs font-medium text-cyan-100/80 max-w-md mx-auto mt-1">
+                              {allowManageRhNotices ? 'Clique no botão acima "Gerenciar Avisos" para publicar novos comunicados de Natal e avisos para a equipe.' : 'Nenhum comunicado institucional cadastrado.'}
                             </p>
                           </div>
                           {allowManageRhNotices && (
                             <button
                               onClick={() => setNoticeModalCategory('rh')}
-                              className="px-4 py-2 bg-[#005A7D] hover:bg-[#007399] text-[#C5F028] rounded-lg text-xs font-black uppercase tracking-wider shadow-sm transition-all active:scale-95 flex items-center gap-2 cursor-pointer"
+                              className="relative z-10 px-4 py-2 bg-amber-400 hover:bg-amber-300 text-[#062233] rounded-lg text-xs font-black uppercase tracking-wider shadow-sm transition-all active:scale-95 flex items-center gap-2 cursor-pointer"
                             >
                               <Plus className="w-4 h-4" />
                               <span>Adicionar Primeiro Aviso</span>
@@ -4085,32 +4242,76 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                       ) : (
                         (() => {
                           const notice = rhNotices[activeRhIndex % rhNotices.length];
+                          const isChristmasNotice =
+                            notice.theme === 'christmas' || notice.id === CHRISTMAS_RH_NOTICE_ID;
+                          const paragraphs = (notice.description || '')
+                            .split(/\n+/)
+                            .map((p) => p.trim())
+                            .filter(Boolean);
+                          const descLen = (notice.description || '').length;
+                          const isUltraLong = descLen > 1050 || paragraphs.length >= 5;
+                          const twoColTitleClass = isUltraLong
+                            ? 'text-base sm:text-lg md:text-xl lg:text-2xl xl:text-[28px] font-black text-white tracking-tight leading-tight'
+                            : descLen > 700
+                            ? 'text-lg sm:text-xl md:text-2xl lg:text-[26px] xl:text-3xl font-black text-white tracking-tight leading-tight'
+                            : 'text-lg sm:text-xl md:text-2xl lg:text-3xl xl:text-4xl font-black text-white tracking-tight leading-tight';
+                          const fullTitleClass = isUltraLong
+                            ? 'text-lg sm:text-xl md:text-2xl lg:text-3xl xl:text-4xl font-black text-white tracking-tight leading-tight'
+                            : 'text-xl sm:text-2xl md:text-3xl lg:text-4xl xl:text-5xl font-black text-white tracking-tight leading-tight';
+                          const twoColTextClass =
+                            isUltraLong
+                              ? 'text-[10px] sm:text-[10.5px] md:text-[11px] lg:text-xs xl:text-[13px] leading-tight'
+                              : descLen > 750
+                              ? 'text-[10px] sm:text-[11px] md:text-xs lg:text-[13px] xl:text-sm leading-snug'
+                              : descLen > 420
+                              ? 'text-[11px] sm:text-xs md:text-[13px] lg:text-sm xl:text-[15px] leading-snug'
+                              : descLen > 240
+                              ? 'text-xs sm:text-[13px] md:text-sm lg:text-[15px] xl:text-[17px] leading-snug'
+                              : 'text-xs sm:text-sm md:text-base lg:text-lg xl:text-xl leading-relaxed';
+                          const fullWidthTextClass =
+                            isUltraLong
+                              ? 'text-[10.5px] sm:text-[11px] md:text-xs lg:text-[13px] xl:text-[15px] leading-tight'
+                              : descLen > 750
+                              ? 'text-[11px] sm:text-xs md:text-sm lg:text-base leading-snug'
+                              : descLen > 420
+                              ? 'text-xs sm:text-sm md:text-base lg:text-lg leading-snug'
+                              : descLen > 240
+                              ? 'text-sm sm:text-base md:text-lg lg:text-xl leading-snug'
+                              : 'text-sm sm:text-base md:text-lg lg:text-xl xl:text-2xl leading-relaxed';
+
                           return (
                             <div
                               key={notice.id || activeRhIndex}
-                              className="h-full min-h-0 bg-white rounded-2xl border-2 border-[#005A7D]/25 shadow-sm p-4 sm:p-5 lg:p-6 flex flex-col justify-between overflow-hidden relative"
+                              className="h-full min-h-0 bg-gradient-to-br from-[#071828] via-[#0a2235] to-[#0b2b2a] rounded-2xl border-2 border-amber-300/50 shadow-[0_18px_45px_rgba(0,0,0,0.3)] p-3 sm:p-4 lg:p-5 flex flex-col justify-between overflow-hidden relative text-white"
                             >
+                              <RhChristmasSlideDecor />
+
                               {/* Top Badge & Date & Actions */}
-                              <div className="flex items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-[#005A7D]/15 shrink-0">
+                              <div className="relative z-10 flex items-center justify-between gap-2 pb-2 mb-2 border-b border-amber-300/20 shrink-0">
                                 <div className="flex items-center gap-2">
-                                  <span className={`px-3 py-1 rounded-md text-[10px] sm:text-xs font-black uppercase tracking-widest ${
-                                    notice.priority === 'high'
-                                      ? 'bg-rose-600 text-white'
-                                      : notice.priority === 'medium'
-                                      ? 'bg-amber-500 text-white'
-                                      : 'bg-[#005A7D] text-[#C5F028]'
-                                  }`}>
-                                    {notice.badgeText || 'COMUNICADO RH'}
+                                  <span
+                                    className={`px-3 py-1 rounded-md text-[10px] sm:text-xs font-black uppercase tracking-widest inline-flex items-center gap-1.5 ${
+                                      isChristmasNotice
+                                        ? 'bg-gradient-to-r from-red-700 to-rose-700 text-amber-100 border border-amber-300/50 shadow-sm'
+                                        : notice.priority === 'high'
+                                        ? 'bg-rose-600 text-white'
+                                        : notice.priority === 'medium'
+                                        ? 'bg-amber-500 text-white'
+                                        : 'bg-emerald-700 text-amber-100 border border-amber-300/35'
+                                    }`}
+                                  >
+                                    <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                                    <span>{notice.badgeText || 'COMUNICADO RH'}</span>
                                   </span>
-                                  {notice.priority === 'high' && (
-                                    <span className="hidden sm:inline-block px-2.5 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-rose-100 text-rose-800 border border-rose-300">
+                                  {notice.priority === 'high' && !isChristmasNotice && (
+                                    <span className="hidden sm:inline-block px-2.5 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-rose-500/20 text-rose-200 border border-rose-400/40">
                                       Prioridade Alta
                                     </span>
                                   )}
                                 </div>
                                 <div className="flex items-center gap-2">
                                   {notice.date && (
-                                    <span className="text-[10px] sm:text-xs font-mono tabular-nums font-black text-[#003E58] bg-[#E7F3F8] px-2.5 py-1 rounded-md border border-[#005A7D]/20">
+                                    <span className="text-[10px] sm:text-xs font-mono tabular-nums font-black text-amber-200 bg-amber-400/15 px-2.5 py-1 rounded-md border border-amber-300/35">
                                       {notice.date}
                                     </span>
                                   )}
@@ -4125,7 +4326,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                                         }
                                         onDeleteNotice(notice.id);
                                       }}
-                                      className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-all cursor-pointer"
+                                      className="p-1.5 text-cyan-200/70 hover:text-rose-300 hover:bg-rose-500/20 rounded-lg transition-all cursor-pointer"
                                       title="Excluir aviso"
                                     >
                                       <Trash2 className="w-4 h-4" />
@@ -4135,71 +4336,90 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                               </div>
 
                               {/* Main Content Area */}
-                              {notice.imageUrl ? (
-                                <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-6 items-stretch overflow-hidden">
+                              {isChristmasNotice || notice.imageUrl ? (
+                                <div className="relative z-10 flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3 lg:gap-5 items-stretch overflow-hidden">
                                   {/* Left Text Column */}
-                                  <div className="lg:col-span-7 flex flex-col justify-center min-h-0 overflow-hidden pr-0 lg:pr-2">
-                                    <div className="shrink-0 mb-3 border-l-4 border-[#A8D419] pl-4">
-                                      <h3 className="text-xl sm:text-2xl md:text-3xl lg:text-4xl 2xl:text-5xl font-black text-[#003E58] tracking-tight leading-snug line-clamp-3">
+                                  <div className="lg:col-span-7 flex flex-col justify-center min-h-0 overflow-hidden pr-0 lg:pr-1">
+                                    <div className={`shrink-0 border-l-4 border-amber-400 pl-3.5 ${isUltraLong ? 'mb-1.5' : 'mb-2'}`}>
+                                      <div className="flex items-center gap-2 text-[10px] sm:text-[11px] font-black uppercase tracking-[0.18em] text-amber-300 mb-0.5">
+                                        <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                                        <span className="truncate">{notice.subtitle || 'Manupackaging Fitasa & Amazônia'}</span>
+                                      </div>
+                                      <h3 className={twoColTitleClass}>
                                         {notice.title}
                                       </h3>
-                                      {notice.subtitle && (
-                                        <p className="text-xs sm:text-sm md:text-base font-extrabold text-[#007399] uppercase tracking-wider mt-1 line-clamp-2">
-                                          {notice.subtitle}
-                                        </p>
-                                      )}
                                     </div>
-                                    <div className="pt-3 border-t border-[#005A7D]/15 overflow-hidden">
-                                      <p className="text-xs sm:text-sm md:text-base lg:text-lg 2xl:text-xl font-medium text-[#0E3346] leading-relaxed overflow-hidden">
-                                        {notice.description}
-                                      </p>
+                                    <div className={`bg-white/6 border border-amber-300/25 rounded-2xl overflow-hidden ${isUltraLong ? 'p-2.5 sm:p-3 space-y-1' : 'p-3 sm:p-4 space-y-2'}`}>
+                                      {paragraphs.map((para, pIdx) => (
+                                        <p
+                                          key={pIdx}
+                                          className={`${twoColTextClass} ${
+                                            pIdx === paragraphs.length - 1 && paragraphs.length > 1
+                                              ? 'text-amber-200 font-semibold'
+                                              : 'text-cyan-50 font-medium'
+                                          }`}
+                                        >
+                                          {para}
+                                        </p>
+                                      ))}
                                     </div>
                                   </div>
 
-                                  {/* Right Image Column */}
-                                  <div className="lg:col-span-5 h-full min-h-0 rounded-xl overflow-hidden border-2 border-[#005A7D]/25 bg-[#002838] relative shadow-sm flex items-center justify-center">
-                                    <img
-                                      src={notice.imageUrl}
-                                      alt={notice.title}
-                                      className="w-full h-full object-cover object-center"
-                                    />
-                                    {notice.imageCaption && (
-                                      <div className="absolute bottom-0 inset-x-0 bg-[#003E58]/90 border-t-2 border-[#A8D419] p-2.5 text-white text-[10px] sm:text-xs font-bold truncate">
-                                        {notice.imageCaption}
-                                      </div>
+                                  {/* Right Visual Column */}
+                                  <div className="lg:col-span-5 h-full min-h-0 rounded-2xl overflow-hidden border-2 border-amber-300/40 bg-[#051322] relative shadow-lg flex items-center justify-center">
+                                    {isChristmasNotice ? (
+                                      <RhChristmasTreeShowcase caption={notice.imageCaption} />
+                                    ) : (
+                                      <>
+                                        <img
+                                          src={notice.imageUrl}
+                                          alt={notice.title}
+                                          className="w-full h-full object-cover object-center"
+                                        />
+                                        {notice.imageCaption && (
+                                          <div className="absolute bottom-0 inset-x-0 bg-[#061829]/90 border-t-2 border-amber-400 p-2.5 text-amber-100 text-[10px] sm:text-xs font-bold truncate">
+                                            {notice.imageCaption}
+                                          </div>
+                                        )}
+                                      </>
                                     )}
                                   </div>
                                 </div>
                               ) : (
                                 /* Full Width Text Card (No Image) */
-                                <div className="flex-1 min-h-0 flex flex-col justify-center max-w-4xl mx-auto w-full text-left overflow-hidden px-2 sm:px-6">
-                                  <div className="shrink-0 mb-4 border-l-4 border-[#A8D419] pl-4 sm:pl-5">
-                                    <h3 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl 2xl:text-6xl font-black text-[#003E58] tracking-tight leading-tight">
+                                <div className="relative z-10 flex-1 min-h-0 flex flex-col justify-center max-w-4xl mx-auto w-full text-left overflow-hidden px-2 sm:px-6">
+                                  <div className={`shrink-0 border-l-4 border-amber-400 pl-4 sm:pl-5 ${isUltraLong ? 'mb-2' : 'mb-3'}`}>
+                                    <h3 className={fullTitleClass}>
                                       {notice.title}
                                     </h3>
                                     {notice.subtitle && (
-                                      <p className="text-xs sm:text-sm md:text-base lg:text-lg font-extrabold text-[#007399] uppercase tracking-widest mt-2">
+                                      <p className="text-xs sm:text-sm md:text-base font-extrabold text-amber-300 uppercase tracking-widest mt-1.5">
                                         {notice.subtitle}
                                       </p>
                                     )}
                                   </div>
-                                  <div className="pt-3 sm:pt-4 border-t border-[#005A7D]/15 overflow-hidden">
-                                    <p className="text-sm sm:text-base md:text-lg lg:text-xl 2xl:text-2xl font-medium text-[#0E3346] leading-relaxed overflow-hidden">
-                                      {notice.description}
-                                    </p>
+                                  <div className={`bg-white/6 border border-amber-300/25 rounded-2xl overflow-hidden ${isUltraLong ? 'p-2.5 sm:p-3 space-y-1' : 'p-3 sm:p-4 space-y-2'}`}>
+                                    {paragraphs.map((para, pIdx) => (
+                                      <p
+                                        key={pIdx}
+                                        className={`${fullWidthTextClass} font-medium text-cyan-50`}
+                                      >
+                                        {para}
+                                      </p>
+                                    ))}
                                   </div>
                                 </div>
                               )}
 
                               {/* Bottom Pagination Dots */}
                               {rhNotices.length > 1 && (
-                                <div className="pt-2 border-t border-[#005A7D]/15 flex items-center justify-center gap-1.5 shrink-0 mt-2">
+                                <div className="relative z-10 pt-2 border-t border-amber-300/20 flex items-center justify-center gap-1.5 shrink-0 mt-2">
                                   {rhNotices.map((_, i) => (
                                     <button
                                       key={i}
                                       onClick={() => setActiveRhIndex(i)}
                                       className={`h-2 transition-all rounded-full cursor-pointer ${
-                                        i === activeRhIndex ? 'w-8 bg-[#005A7D]' : 'w-2 bg-[#005A7D]/25 hover:bg-[#005A7D]/50'
+                                        i === activeRhIndex ? 'w-8 bg-amber-400' : 'w-2 bg-amber-300/30 hover:bg-amber-300/60'
                                       }`}
                                       title={`Ver comunicado ${i + 1}`}
                                     />
@@ -4422,18 +4642,20 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
 
                 {/* SLIDE 10: GESTÃO DA QUALIDADE - INDICADORES DE PRODUÇÃO (EXTRUSÃO & CONVERSÃO) */}
                 {activeSlideId === 10 && (
-                  <QualityProjectionSlide
-                    productionData={productionData}
-                    ribbonEntries={ribbonEntries}
-                    goals={goals}
-                    ribbonGoals={ribbonGoals}
-                    dashboardMonth={dashboardMonth}
-                    systemName={systemName}
-                    systemLogo={systemLogo}
-                    activeSubView={activeQualityPage}
-                    onChangeSubView={(v) => setActiveQualityPage(v)}
-                    isTvMode={effectiveTvMode}
-                  />
+                  <React.Suspense fallback={null}>
+                    <QualityProjectionSlide
+                      productionData={productionData}
+                      ribbonEntries={ribbonEntries}
+                      goals={goals}
+                      ribbonGoals={ribbonGoals}
+                      dashboardMonth={dashboardMonth}
+                      systemName={systemName}
+                      systemLogo={systemLogo}
+                      activeSubView={activeQualityPage}
+                      onChangeSubView={(v) => setActiveQualityPage(v)}
+                      isTvMode={effectiveTvMode}
+                    />
+                  </React.Suspense>
                 )}
               </motion.div>
             </AnimatePresence>
@@ -4620,29 +4842,35 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
 
       {/* Modal de Gestão de Avisos de RH / Segurança */}
       {((noticeModalCategory === 'rh' && allowManageRhNotices) || (noticeModalCategory === 'safety' && allowManageSafetyNotices)) && (
-        <CompanyNoticeModal
-          isOpen={!!noticeModalCategory}
-          onClose={() => setNoticeModalCategory(null)}
-          category={noticeModalCategory}
-          companyNotices={companyNotices}
-          onSaveNotice={onSaveNotice}
-          onDeleteNotice={onDeleteNotice}
-          isReadOnly={isReadOnly}
-          onBlockedAction={onBlockedAction}
-        />
+        <React.Suspense fallback={null}>
+          <CompanyNoticeModal
+            isOpen={!!noticeModalCategory}
+            onClose={() => setNoticeModalCategory(null)}
+            category={noticeModalCategory}
+            companyNotices={companyNotices}
+            onSaveNotice={onSaveNotice}
+            onDeleteNotice={onDeleteNotice}
+            isReadOnly={isReadOnly}
+            onBlockedAction={onBlockedAction}
+          />
+        </React.Suspense>
       )}
 
       {/* Weekly Production Summary Modal */}
-      <WeeklyProductionSummaryModal
-        isOpen={isWeeklySummaryOpen}
-        onClose={() => setIsWeeklySummaryOpen(false)}
-        productionData={productionData}
-        ribbonData={ribbonEntries}
-        employees={employees}
-        isReadOnly={isReadOnly}
-        canView={canViewWeeklySummary}
-        onBlockedAction={onBlockedAction}
-      />
+      {isWeeklySummaryOpen && (
+        <React.Suspense fallback={null}>
+          <WeeklyProductionSummaryModal
+            isOpen={isWeeklySummaryOpen}
+            onClose={() => setIsWeeklySummaryOpen(false)}
+            productionData={productionData}
+            ribbonData={ribbonEntries}
+            employees={employees}
+            isReadOnly={isReadOnly}
+            canView={canViewWeeklySummary}
+            onBlockedAction={onBlockedAction}
+          />
+        </React.Suspense>
+      )}
 
       {/* Modal de Telas Arquivadas da Gestão Visual */}
       {canConfigureProjection && isArchivedModalOpen && (
@@ -4779,40 +5007,48 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
         </div>
       )}
 
-      {/* Footer Institucional Manu Packaging (Faixa Azul Corporativo + Verde Lima) */}
-      <footer className="bg-gradient-to-r from-[#003E58] via-[#005A7D] to-[#003E58] border-t-[3px] border-[#A8D419] px-4 md:px-6 py-2 flex items-center justify-between text-[11px] md:text-xs font-bold text-[#D6EFF8] shrink-0 shadow-md gap-4">
-        <div className="flex items-center gap-3 md:gap-4 min-w-0">
-          <span className="flex items-center gap-2 text-white font-black uppercase tracking-wider shrink-0">
-            <span className="w-2.5 h-2.5 rounded-full bg-[#C5F028]"></span> Gestão Visual Industrial
-          </span>
-          <span className="hidden md:inline text-white/25">|</span>
-          <span className="hidden md:inline truncate">
-            Slide <strong className="text-[#C5F028] font-mono tabular-nums">{safeCurrentSlide + 1}/{orderedSlides.length}</strong> · {SLIDE_TITLES_BY_ID[activeSlideId] || ''}
-          </span>
-          <span className="hidden lg:inline text-white/25">|</span>
-          <span className="hidden lg:inline shrink-0">
-            Rotação: <strong className="text-[#C5F028] font-mono tabular-nums">{slideDuration}s</strong>
-          </span>
-        </div>
+      {/* Footer Institucional Manu Packaging (Faixa Azul Corporativo + Verde Lima + Desfile Natalino) */}
+      <footer className="relative bg-gradient-to-r from-[#003E58] via-[#005A7D] to-[#003E58] border-t-[3px] border-[#A8D419] flex flex-col shrink-0 shadow-md overflow-hidden">
+        <FooterChristmasParade />
 
-        <div className="hidden xl:flex items-center gap-2 px-4 border-x border-white/20 text-[#C5F028] font-black uppercase tracking-[0.18em] text-[11px] shrink-0">
-          UMA NOVA GESTÃO, UM NOVO AMBIENTE
-        </div>
+        <div className="px-4 md:px-6 py-1 flex items-center justify-between text-[10px] md:text-[11px] font-bold text-[#D6EFF8] gap-4">
+          <div className="flex items-center gap-3 md:gap-4 min-w-0">
+            <span className="flex items-center gap-2 text-white font-black uppercase tracking-wider shrink-0">
+              <span className="w-2 h-2 rounded-full bg-[#C5F028]"></span> Gestão Visual Industrial
+            </span>
+            <span className="hidden md:inline text-white/25">|</span>
+            <span className="hidden md:inline truncate">
+              Slide <strong className="text-[#C5F028] font-mono tabular-nums">{safeCurrentSlide + 1}/{orderedSlides.length}</strong> · {SLIDE_TITLES_BY_ID[activeSlideId] || ''}
+            </span>
+            <span className="hidden lg:inline text-white/25">|</span>
+            <span className="hidden lg:inline shrink-0">
+              Rotação: <strong className="text-[#C5F028] font-mono tabular-nums">{slideDuration}s</strong>
+            </span>
+          </div>
 
-        <div className="flex items-center gap-3 shrink-0 text-[#CBE7F2]">
-          <span className="truncate">
-            {isStandaloneTv
-              ? 'Transmissão Contínua Smart TV · Tempo Real'
-              : isScreensaver
-              ? 'Protetor de Tela · Mexa o mouse ou pressione ESC'
-              : 'Pressione ESC ou clique em Voltar para sair'}
-          </span>
+          <div className="hidden xl:flex items-center gap-2 px-4 border-x border-white/20 text-[#C5F028] font-black uppercase tracking-[0.18em] text-[10px] shrink-0">
+            <span>UMA NOVA GESTÃO, UM NOVO AMBIENTE</span>
+            <span className="text-amber-300/60">·</span>
+            <span className="inline-flex items-center gap-1 text-amber-200">
+              <Sparkles className="w-3 h-3 text-amber-300" /> BOAS FESTAS
+            </span>
+          </div>
+
+          <div className="flex items-center gap-3 shrink-0 text-[#CBE7F2]">
+            <span className="truncate">
+              {isStandaloneTv
+                ? 'Transmissão Contínua Smart TV · Tempo Real'
+                : isScreensaver
+                ? 'Protetor de Tela · Mexa o mouse ou pressione ESC'
+                : 'Pressione ESC ou clique em Voltar para sair'}
+            </span>
+          </div>
         </div>
       </footer>
 
       {/* Floating Screensaver Alert */}
       {!isStandaloneTv && isScreensaver && (
-        <div className="fixed bottom-12 md:bottom-14 left-1/2 -translate-x-1/2 z-[300] bg-[#003E58]/95 text-white backdrop-blur-md px-5 sm:px-7 py-3 rounded-xl shadow-2xl border-2 border-[#A8D419] flex items-center gap-3 sm:gap-4 animate-in fade-in slide-in-from-bottom-6 duration-300 pointer-events-auto">
+        <div className="fixed bottom-16 md:bottom-[70px] left-1/2 -translate-x-1/2 z-[300] bg-[#003E58]/95 text-white backdrop-blur-md px-5 sm:px-7 py-3 rounded-xl shadow-2xl border-2 border-[#A8D419] flex items-center gap-3 sm:gap-4 animate-in fade-in slide-in-from-bottom-6 duration-300 pointer-events-auto">
           <span className="w-2.5 h-2.5 rounded-full bg-[#C5F028] shrink-0"></span>
           <div className="flex flex-col sm:flex-row sm:items-center sm:gap-2 text-left">
             <span className="text-xs sm:text-sm font-black uppercase tracking-wider text-[#C5F028]">Protetor de Tela Ativo</span>
@@ -4825,6 +5061,25 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
             Retomar
           </button>
         </div>
+      )}
+
+      {/* Elemento de vídeo invisível 1x1 em loop contínuo para impedir proteção de tela em Smart TVs */}
+      {!hasDocumentKeepAwakeVideo && (
+        <video
+          ref={keepAwakeVideoRef}
+          src="/tv-keepawake.mp4"
+          autoPlay
+          loop
+          muted
+          playsInline
+          preload="auto"
+          disablePictureInPicture
+          aria-hidden="true"
+          tabIndex={-1}
+          width={1}
+          height={1}
+          className="fixed bottom-0 right-0 w-px h-px opacity-[0.01] pointer-events-none z-[1] border-0"
+        />
       )}
     </div>
   );

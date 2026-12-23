@@ -1,7 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Download, Sparkles, X } from 'lucide-react';
-import { toPng } from 'html-to-image';
-import html2canvas from 'html2canvas';
 import cafeteriaTreeImg from '../assets/christmas/cafeteria-tree.png';
 import pineGarlandImg from '../assets/christmas/pine-garland.png';
 import tealBaubleImg from '../assets/christmas/teal-bauble.png';
@@ -279,24 +277,26 @@ export const ChristmasMessageModal: React.FC<ChristmasMessageModalProps> = ({ is
 
       let dataUrl: string | null = null;
       try {
-        dataUrl = await toPng(el, {
-          pixelRatio: 3,
-          cacheBust: false,
-          skipFonts: false,
-        });
-      } catch {
+        const { toPng } = await import('html-to-image');
         try {
+          dataUrl = await toPng(el, {
+            pixelRatio: 3,
+            cacheBust: false,
+            skipFonts: false,
+          });
+        } catch {
           dataUrl = await toPng(el, {
             pixelRatio: 3,
             cacheBust: false,
             skipFonts: true,
           });
-        } catch (err2) {
-          console.warn('Fallback para html2canvas ao exportar cartão de Natal:', err2);
         }
+      } catch (err2) {
+        console.warn('Fallback para html2canvas ao exportar cartão de Natal:', err2);
       }
 
       if (!dataUrl || dataUrl.length < 1000) {
+        const { default: html2canvas } = await import('html2canvas');
         const canvas = await html2canvas(el, {
           scale: 3,
           useCORS: true,
@@ -581,40 +581,54 @@ const APP_SNOW_PARTICLES: SnowFlake[] = [
   { left: '96%', size: 'w-1.5 h-1.5', duration: '17.5s', delay: '-8s', drift: '-10px', opacity: '0.5', variant: 'red' },
 ];
 
-const HEADER_GARLAND_LIGHTS = [
-  { left: '6%', color: 'bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.85)]', delay: '0s' },
-  { left: '14%', color: 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.85)]', delay: '0.5s' },
-  { left: '22%', color: 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.8)]', delay: '1.0s' },
-  { left: '30%', color: 'bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.85)]', delay: '0.3s' },
-  { left: '38%', color: 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.85)]', delay: '0.9s' },
-  { left: '46%', color: 'bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.85)]', delay: '1.4s' },
-  { left: '54%', color: 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.8)]', delay: '0.2s' },
-  { left: '62%', color: 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.85)]', delay: '0.7s' },
-  { left: '70%', color: 'bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.85)]', delay: '1.2s' },
-  { left: '78%', color: 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.85)]', delay: '0.4s' },
-  { left: '86%', color: 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.8)]', delay: '1.1s' },
-  { left: '94%', color: 'bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.85)]', delay: '0.6s' },
-];
+export const ChristmasHollySvg: React.FC<{ className?: string }> = ({
+  className = 'w-7 h-7',
+}) => (
+  <svg
+    viewBox="0 0 64 64"
+    fill="none"
+    xmlns="http://www.w3.org/2000/svg"
+    className={`pointer-events-none select-none ${className}`}
+    aria-hidden="true"
+  >
+    {/* Folhas de azevinho */}
+    <path
+      d="M31 32 C22 25, 13 24, 8 28 C12 31, 12 36, 9 40 C15 41, 22 39, 31 32 Z"
+      fill="#15803d"
+      stroke="#14532d"
+      strokeWidth="1.5"
+    />
+    <path
+      d="M33 32 C42 25, 51 24, 56 28 C52 31, 52 36, 55 40 C49 41, 42 39, 33 32 Z"
+      fill="#16a34a"
+      stroke="#14532d"
+      strokeWidth="1.5"
+    />
+    <path
+      d="M32 30 C26 20, 26 12, 32 7 C34 12, 37 13, 39 11 C39 17, 37 24, 32 30 Z"
+      fill="#22c55e"
+      stroke="#14532d"
+      strokeWidth="1.5"
+    />
+    {/* Frutinhas vermelhas */}
+    <circle cx="29" cy="34" r="4.2" fill="#dc2626" />
+    <circle cx="35" cy="34" r="4.2" fill="#b91c1c" />
+    <circle cx="32" cy="29.5" r="4.4" fill="#ef4444" />
+    <circle cx="28" cy="32.5" r="1.2" fill="#fecaca" />
+    <circle cx="34" cy="32.5" r="1.2" fill="#fecaca" />
+    <circle cx="31" cy="28" r="1.3" fill="#fecaca" />
+  </svg>
+);
 
 /**
  * Enfeites travados na barra superior (<header>):
- * - Cordão sutil de pisca-pisca vermelho, dourado e verde na borda inferior do cabeçalho
- * - Ramo natalino discreto e bolinha com laço vermelho balançando no canto superior direito
- * Por usar position: absolute dentro do <header>, nunca acompanha o scroll nem fica no meio da tela.
+ * - Fita sutil natalina (vermelho/dourado) na borda inferior do cabeçalho
+ * - Ramo de pinheiro natalino e bolinha com laço vermelho balançando no canto superior direito
  */
 export const HeaderBottomChristmasDecor: React.FC = () => (
   <div className="pointer-events-none select-none no-print" aria-hidden="true">
-    {/* Fileira delicada de pisca-pisca vermelho, dourado e verde colada sob a barra superior */}
-    <div className="absolute top-full inset-x-0 h-3 overflow-hidden pointer-events-none">
-      <div className="h-[1.5px] w-full bg-gradient-to-r from-red-500/45 via-amber-400/50 to-red-500/45" />
-      {HEADER_GARLAND_LIGHTS.map((light, idx) => (
-        <span
-          key={idx}
-          style={{ left: light.left, animationDelay: light.delay }}
-          className={`absolute top-[1px] -translate-x-1/2 w-1.5 h-1.5 rounded-full animate-christmas-twinkle ${light.color}`}
-        />
-      ))}
-    </div>
+    {/* Fita natalina discreta vermelho e dourado colada sob a barra superior */}
+    <div className="absolute top-full inset-x-0 h-[2px] bg-gradient-to-r from-red-600/45 via-amber-400/60 to-emerald-600/45 pointer-events-none" />
 
     {/* Ramo natalino discreto travado no canto superior direito logo abaixo da barra */}
     <div className="hidden md:block absolute top-full right-0 w-28 lg:w-36 h-28 overflow-hidden pointer-events-none">
@@ -668,3 +682,334 @@ export const AppSnowfallOverlay: React.FC = () => (
     })}
   </div>
 );
+
+const PROJECTION_SNOW_FLAKES: SnowFlake[] = [
+  { left: '7%', size: 'w-1.5 h-1.5', duration: '18s', delay: '-3s', drift: '14px', opacity: '0.32', variant: 'snow' },
+  { left: '19%', size: 'w-1 h-1', duration: '22s', delay: '-9s', drift: '-12px', opacity: '0.28', variant: 'gold' },
+  { left: '31%', size: 'w-1.5 h-1.5', duration: '19s', delay: '-5s', drift: '16px', opacity: '0.3', variant: 'snow' },
+  { left: '44%', size: 'w-1 h-1', duration: '24s', delay: '-14s', drift: '-10px', opacity: '0.26', variant: 'snow' },
+  { left: '57%', size: 'w-1.5 h-1.5', duration: '20s', delay: '-2s', drift: '12px', opacity: '0.3', variant: 'gold' },
+  { left: '69%', size: 'w-1 h-1', duration: '23s', delay: '-11s', drift: '-14px', opacity: '0.28', variant: 'snow' },
+  { left: '81%', size: 'w-1.5 h-1.5', duration: '17s', delay: '-7s', drift: '14px', opacity: '0.32', variant: 'snow' },
+  { left: '92%', size: 'w-1 h-1', duration: '21s', delay: '-15s', drift: '-10px', opacity: '0.26', variant: 'gold' },
+];
+
+/**
+ * Decoração natalina sutil para o cabeçalho da Gestão Visual (TV e Sistema):
+ * - Ramos de pinheiro natalino nas extremidades (sem pontinhos piscando)
+ * - Bolinha natalina discreta com laço vermelho no canto direito
+ */
+export const ProjectionHeaderChristmasDecor: React.FC = () => (
+  <div className="pointer-events-none absolute inset-0 overflow-hidden select-none no-print" aria-hidden="true">
+    <img
+      src={pineGarlandImg}
+      alt=""
+      referrerPolicy="no-referrer"
+      className="hidden sm:block absolute -top-3 -right-3 w-28 md:w-36 h-auto opacity-55 drop-shadow-[0_4px_10px_rgba(0,0,0,0.4)]"
+    />
+    <img
+      src={pineGarlandImg}
+      alt=""
+      referrerPolicy="no-referrer"
+      className="hidden lg:block absolute -top-3 left-48 w-28 h-auto scale-x-[-1] opacity-30"
+    />
+    <div className="hidden md:block absolute top-1 right-2 animate-christmas-sway opacity-75">
+      <img
+        src={tealBaubleImg}
+        alt=""
+        referrerPolicy="no-referrer"
+        className="w-8 h-auto drop-shadow-[0_4px_8px_rgba(0,0,0,0.45)]"
+      />
+    </div>
+  </div>
+);
+
+/**
+ * Enfeites natalinos para caracterizar por completo a tela de Avisos de RH na Gestão Visual.
+ */
+export const RhChristmasSlideDecor: React.FC = () => (
+  <div className="pointer-events-none absolute inset-0 overflow-hidden select-none no-print" aria-hidden="true">
+    <img
+      src={pineGarlandImg}
+      alt=""
+      referrerPolicy="no-referrer"
+      className="absolute -top-4 -right-4 w-36 sm:w-44 md:w-52 h-auto opacity-70 drop-shadow-[0_8px_18px_rgba(0,0,0,0.5)]"
+    />
+    <img
+      src={pineGarlandImg}
+      alt=""
+      referrerPolicy="no-referrer"
+      className="hidden sm:block absolute -top-4 -left-4 w-32 md:w-44 h-auto scale-x-[-1] opacity-55 drop-shadow-[0_8px_18px_rgba(0,0,0,0.45)]"
+    />
+    <div className="hidden md:block absolute top-0 left-12 animate-christmas-sway">
+      <img
+        src={tealBaubleImg}
+        alt=""
+        referrerPolicy="no-referrer"
+        className="w-11 lg:w-14 h-auto opacity-90 drop-shadow-[0_8px_14px_rgba(0,0,0,0.5)]"
+      />
+    </div>
+    <div className="hidden lg:block absolute top-0 right-16 animate-christmas-sway" style={{ animationDelay: '-2.2s' }}>
+      <img
+        src={tealBaubleImg}
+        alt=""
+        referrerPolicy="no-referrer"
+        className="w-10 lg:w-12 h-auto opacity-85 drop-shadow-[0_8px_14px_rgba(0,0,0,0.5)]"
+      />
+    </div>
+  </div>
+);
+
+/**
+ * Árvore de Natal animada com luzes e presentes (idêntica à tela de login) para exibição no slide de RH.
+ */
+export const RhChristmasTreeShowcase: React.FC<{ caption?: string }> = ({ caption }) => (
+  <div className="relative w-full h-full flex flex-col items-center justify-center p-2.5 sm:p-3 overflow-hidden select-none">
+    {/* Brilho ambiente natalino */}
+    <div
+      className="absolute inset-0 pointer-events-none"
+      style={{
+        background:
+          'radial-gradient(circle at 50% 48%, rgba(251, 191, 36, 0.2) 0%, rgba(6, 182, 212, 0.14) 45%, rgba(4, 17, 30, 0.92) 85%)',
+      }}
+    />
+
+    <div className="relative z-10 flex items-end justify-center my-auto">
+      <div
+        className="absolute -bottom-2 inset-x-4 h-10 rounded-full blur-xl pointer-events-none"
+        style={{
+          background:
+            'radial-gradient(ellipse at center, rgba(251, 191, 36, 0.35) 0%, rgba(6, 182, 212, 0.18) 55%, transparent 80%)',
+        }}
+      />
+      <div className="relative z-20 -mr-6 sm:-mr-7 mb-0.5">
+        <GiftClusterLeftSvg className="w-14 sm:w-18 md:w-20" />
+      </div>
+      <div className="relative z-10">
+        <CafeteriaTreeVisual imgClassName="h-[165px] sm:h-[200px] md:h-[230px] xl:h-[275px] w-[73px] sm:w-[88px] md:w-[102px] xl:w-[122px]" />
+      </div>
+      <div className="relative z-20 -ml-6 sm:-ml-7 mb-0.5">
+        <GiftClusterRightSvg className="w-12 sm:w-16 md:w-18" />
+      </div>
+    </div>
+
+    <div className="relative z-20 mt-1.5 flex flex-col items-center gap-0.5 shrink-0">
+      <span className="inline-flex items-center gap-1.5 text-xs sm:text-sm md:text-base font-black uppercase tracking-[0.22em] text-amber-300 drop-shadow-[0_2px_10px_rgba(0,0,0,0.9)]">
+        <Sparkles size={14} className="text-amber-300 shrink-0" />
+        <span>Boas Festas</span>
+        <Sparkles size={14} className="text-amber-300 shrink-0" />
+      </span>
+      {caption && (
+        <span className="text-[10px] sm:text-[11px] font-bold text-cyan-100/80 text-center">
+          {caption}
+        </span>
+      )}
+    </div>
+  </div>
+);
+
+/**
+ * Flocos discretos de neve e brilho dourado no painel de Gestão Visual,
+ * preservando 100% da legibilidade dos gráficos e indicadores na TV.
+ */
+export const ProjectionSnowfallOverlay: React.FC = () => (
+  <div className="pointer-events-none absolute inset-0 z-20 overflow-hidden select-none no-print" aria-hidden="true">
+    {PROJECTION_SNOW_FLAKES.map((flake, idx) => {
+      const toneClass =
+        flake.variant === 'gold'
+          ? 'bg-amber-300/65 shadow-[0_0_6px_rgba(251,191,36,0.45)]'
+          : 'bg-sky-200/75 ring-1 ring-white/80 shadow-[0_0_6px_rgba(125,211,252,0.45)]';
+      return (
+        <span
+          key={idx}
+          style={
+            {
+              left: flake.left,
+              '--snow-duration': flake.duration,
+              '--snow-drift': flake.drift,
+              '--snow-opacity': flake.opacity,
+              animationDelay: flake.delay,
+            } as React.CSSProperties
+          }
+          className={`absolute -top-4 rounded-full animate-christmas-snow ${flake.size} ${toneClass}`}
+        />
+      );
+    })}
+  </div>
+);
+
+const PARADE_SPRITE_URL = '/assets/bonequinhos-parade-sprite.webp';
+const PARADE_SPRITE_COLS = 10;
+const PARADE_SPRITE_ROWS = 6;
+const PARADE_TOTAL_CHARACTERS = 60;
+
+interface CharChoreography {
+  anim: string;
+  baseDur: number;
+  ease: string;
+  centerOrigin?: boolean;
+  isMoonwalk?: boolean;
+}
+
+const CHAR_CHOREOGRAPHIES: CharChoreography[] = [
+  { anim: 'char-march', baseDur: 0.92, ease: 'ease-in-out' },
+  { anim: 'char-joy-hop', baseDur: 1.25, ease: 'cubic-bezier(0.34, 1.56, 0.64, 1)' },
+  { anim: 'char-waddle', baseDur: 1.05, ease: 'ease-in-out' },
+  { anim: 'char-pirouette', baseDur: 2.35, ease: 'ease-in-out' },
+  { anim: 'char-samba', baseDur: 0.85, ease: 'ease-in-out' },
+  { anim: 'char-cartwheel', baseDur: 2.6, ease: 'ease-in-out', centerOrigin: true },
+  { anim: 'char-moonwalk', baseDur: 1.15, ease: 'ease-in-out', isMoonwalk: true },
+  { anim: 'char-pogo', baseDur: 1.45, ease: 'cubic-bezier(0.28, 0.84, 0.42, 1)' },
+  { anim: 'char-tiptoe', baseDur: 1.55, ease: 'ease-in-out' },
+  { anim: 'char-sprint', baseDur: 0.72, ease: 'ease-in-out' },
+  { anim: 'char-disco', baseDur: 1.32, ease: 'ease-in-out' },
+  { anim: 'char-kangaroo', baseDur: 1.38, ease: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+  { anim: 'char-jelly', baseDur: 0.98, ease: 'ease-in-out' },
+  { anim: 'char-rock', baseDur: 1.18, ease: 'ease-in-out' },
+  { anim: 'char-skate', baseDur: 1.75, ease: 'ease-in-out' },
+  { anim: 'char-robot', baseDur: 1.65, ease: 'linear' },
+  { anim: 'char-peekaboo', baseDur: 1.85, ease: 'cubic-bezier(0.34, 1.4, 0.64, 1)' },
+  { anim: 'char-zigzag', baseDur: 1.08, ease: 'ease-in-out' },
+  { anim: 'char-bow-spin', baseDur: 2.8, ease: 'ease-in-out' },
+  { anim: 'char-celebrate', baseDur: 1.42, ease: 'ease-in-out' },
+];
+
+const TRAVEL_LANES = [
+  { anim: 'parade-walk-ltr', rtl: false },
+  { anim: 'parade-walk-rtl', rtl: true },
+  { anim: 'parade-pause-ltr', rtl: false },
+  { anim: 'parade-pause-rtl', rtl: true },
+  { anim: 'parade-sprint-ltr', rtl: false },
+  { anim: 'parade-hitch-rtl', rtl: true },
+];
+
+interface ParadeWalkerSpec {
+  id: number;
+  col: number;
+  row: number;
+  travelAnim: string;
+  travelDur: string;
+  travelDelay: string;
+  flipX: boolean;
+  moveAnim: string;
+  moveDur: string;
+  moveDelay: string;
+  moveEase: string;
+  centerOrigin: boolean;
+  widthPx: number;
+  heightPx: number;
+  zIndex: number;
+  hasSparkleAccent: boolean;
+}
+
+const PARADE_WALKERS: ParadeWalkerSpec[] = Array.from({ length: PARADE_TOTAL_CHARACTERS }, (_, idx) => {
+  const choreo = CHAR_CHOREOGRAPHIES[idx % CHAR_CHOREOGRAPHIES.length];
+  const waveTier = Math.floor(idx / CHAR_CHOREOGRAPHIES.length); // 0, 1, 2
+  const lane = TRAVEL_LANES[(idx + waveTier * 2) % TRAVEL_LANES.length];
+
+  const travelDurSec = 42 + ((idx * 7 + waveTier * 5) % 23);
+  const phaseFraction = (idx * 0.61803398875) % 1;
+  const travelDelaySec = -(phaseFraction * travelDurSec);
+
+  const speedFactor = waveTier === 0 ? 1 : waveTier === 1 ? 0.84 : 1.18;
+  const moveDurSec = +(choreo.baseDur * speedFactor).toFixed(2);
+  const moveDelaySec = -(((idx * 0.37) % moveDurSec)).toFixed(2);
+
+  const flipX = choreo.isMoonwalk ? !lane.rtl : lane.rtl;
+  const heightPx = 24 + (idx % 4); // 24px a 27px (célula 64x96 com margem -> ~22px-25px reais)
+  const widthPx = +((heightPx * 64) / 96).toFixed(2);
+
+  return {
+    id: idx + 1,
+    col: idx % PARADE_SPRITE_COLS,
+    row: Math.floor(idx / PARADE_SPRITE_COLS),
+    travelAnim: lane.anim,
+    travelDur: `${travelDurSec}s`,
+    travelDelay: `${travelDelaySec.toFixed(2)}s`,
+    flipX,
+    moveAnim: choreo.anim,
+    moveDur: `${moveDurSec}s`,
+    moveDelay: `${moveDelaySec}s`,
+    moveEase: choreo.ease,
+    centerOrigin: Boolean(choreo.centerOrigin),
+    widthPx,
+    heightPx,
+    zIndex: 10 + (idx % 5),
+    hasSparkleAccent: idx % 5 === 0,
+  };
+});
+
+/**
+ * Desfile animado de natal no rodapé da Gestão Visual com todos os 60 bonequinhos
+ * pequenininhos carregados em uma única sprite sheet otimizada (1 requisição HTTP).
+ */
+export const FooterChristmasParade: React.FC = () => (
+  <div
+    className="relative w-full h-[32px] sm:h-[35px] overflow-hidden border-b border-white/15 bg-gradient-to-b from-[#00283A]/75 via-[#003E58]/70 to-[#004E6E]/65 pointer-events-none select-none no-print"
+    aria-hidden="true"
+  >
+    {/* Brilho sutil de neve / pista iluminada no chão do rodapé */}
+    <div className="absolute inset-x-0 bottom-0 h-[3px] bg-gradient-to-r from-cyan-200/30 via-white/60 to-amber-200/35" />
+    <div className="absolute inset-x-0 bottom-[3px] h-2 bg-gradient-to-t from-cyan-100/12 to-transparent" />
+
+    {PARADE_WALKERS.map((walker) => {
+      const bgPosX = ((walker.col / (PARADE_SPRITE_COLS - 1)) * 100).toFixed(4);
+      const bgPosY = ((walker.row / (PARADE_SPRITE_ROWS - 1)) * 100).toFixed(4);
+      return (
+        <div
+          key={walker.id}
+          className="parade-lane absolute bottom-[2px] left-0 flex flex-col items-center"
+          style={
+            {
+              '--parade-travel-anim': walker.travelAnim,
+              '--parade-travel-dur': walker.travelDur,
+              '--parade-travel-delay': walker.travelDelay,
+              zIndex: walker.zIndex,
+            } as React.CSSProperties
+          }
+        >
+          <div
+            style={{
+              transform: walker.flipX ? 'scaleX(-1)' : 'scaleX(1)',
+            }}
+          >
+            <div
+              className={`parade-actor relative flex items-end justify-center ${
+                walker.centerOrigin ? 'parade-actor-center-origin' : ''
+              }`}
+              style={
+                {
+                  '--char-move-anim': walker.moveAnim,
+                  '--char-move-dur': walker.moveDur,
+                  '--char-move-delay': walker.moveDelay,
+                  '--char-move-ease': walker.moveEase,
+                } as React.CSSProperties
+              }
+            >
+              {walker.hasSparkleAccent && (
+                <span className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-amber-300/90 shadow-[0_0_5px_rgba(253,224,71,0.95)] animate-christmas-twinkle" />
+              )}
+              <div
+                className="parade-sprite-cell drop-shadow-[0_2px_3px_rgba(0,0,0,0.75)]"
+                style={{
+                  width: `${walker.widthPx}px`,
+                  height: `${walker.heightPx}px`,
+                  backgroundImage: `url('${PARADE_SPRITE_URL}')`,
+                  backgroundSize: `${PARADE_SPRITE_COLS * 100}% ${PARADE_SPRITE_ROWS * 100}%`,
+                  backgroundPosition: `${bgPosX}% ${bgPosY}%`,
+                  backgroundRepeat: 'no-repeat',
+                }}
+              />
+            </div>
+          </div>
+          {/* Sombrinha de contato no chão da pista */}
+          <span className="-mt-[2px] w-3.5 h-[2.5px] rounded-full bg-slate-950/50 blur-[0.6px]" />
+        </div>
+      );
+    })}
+  </div>
+);
+
+
+
+

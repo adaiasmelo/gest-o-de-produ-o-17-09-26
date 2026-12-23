@@ -1,7 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
 import { 
   Plus, Settings, Cpu, ShieldCheck, Database, Target, TrendingUp, Clock, FileDown, 
   Users, HardHat, Factory, Briefcase, History, RotateCcw, X, Edit2, Trash2, 
@@ -18,26 +16,37 @@ import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, LineChart, Line, AreaChart, Area, ComposedChart,
   ScatterChart, Scatter, ZAxis, ReferenceLine
 } from 'recharts';
-import html2canvas from 'html2canvas';
-import { downloadChartAsImageWithLegend } from './utils/exportChartImage';
-import { downloadChartAsLandscapePDF } from './utils/exportLandscapeChartPDF';
-import { downloadOeeAnalyticsPDF } from './utils/exportOeeReportPDF';
-import { copyRichAndPlainText, downloadOutlookEml, getFormattedFileDate } from './utils/outlookEml';
 import { ProductionEntry, Shift, Employee, Collaborator, PersonnelLog, SystemUser, UserPermissions, TrainingRecord, TrainingTemplate, StockItem, StockEntry, RibbonCuttingEntry, StopItem, OperatorTrainingSheet, Vacation, ActiveSession, AccessLog, UserActivityLog, OperatorPenalty, CompanyNotice, EcoBalanceSettings, CustomSector, MaintenanceIssue, MaintenanceInventoryItem, MaintenanceInventoryTransaction, QualityOccurrence } from './types';
 import { recordUserActivity, subscribeUserActivities, clearUserActivities, loadActivityLogsFromCache } from './services/activityService';
-import { DEFAULT_COMPANY_NOTICES } from './data/defaultNotices';
-import * as XLSX from 'xlsx';
+import { DEFAULT_COMPANY_NOTICES, CHRISTMAS_RH_NOTICE, CHRISTMAS_RH_NOTICE_ID } from './data/defaultNotices';
+import ErrorBoundary, { lazyWithRetry } from './components/ErrorBoundary';
 
-import { EcoBalanceCard } from './components/EcoBalanceCard';
-import PdfChoiceModal from './components/PdfChoiceModal';
-import { InternalPdfViewerModal } from './components/InternalPdfViewerModal';
-import { ReadOnlyBlockedModal } from './components/ReadOnlyBlockedModal';
-import { ActiveUsersModal } from './components/ActiveUsersModal';
-import { WeeklyProductionSummaryModal } from './components/WeeklyProductionSummaryModal';
-import { IMPORTED_COLLABORATORS } from './constants/importedCollaborators';
+const EcoBalanceCard = lazyWithRetry(() => import('./components/EcoBalanceCard').then(m => ({ default: m.EcoBalanceCard })));
+const PdfChoiceModal = lazyWithRetry(() => import('./components/PdfChoiceModal'));
+const InternalPdfViewerModal = lazyWithRetry(() => import('./components/InternalPdfViewerModal').then(m => ({ default: m.InternalPdfViewerModal })));
+const ReadOnlyBlockedModal = lazyWithRetry(() => import('./components/ReadOnlyBlockedModal').then(m => ({ default: m.ReadOnlyBlockedModal })));
+const ActiveUsersModal = lazyWithRetry(() => import('./components/ActiveUsersModal').then(m => ({ default: m.ActiveUsersModal })));
+const WeeklyProductionSummaryModal = lazyWithRetry(() => import('./components/WeeklyProductionSummaryModal').then(m => ({ default: m.WeeklyProductionSummaryModal })));
+let IMPORTED_COLLABORATORS_CACHE: Array<{ registration: string; name: string; role: string }> = [];
 import { INITIAL_DATA, GOAL_VALUE, DEFAULT_OPERATORS, INITIAL_EMPLOYEES, INITIAL_LOGS } from './constants';
 import { extractDowntimeMotives } from './constants/downtimeReasons';
-import { isBiometricAvailable, registerBiometrics, authenticateBiometrics, isBiometricFeatureAllowed } from './services/biometricService';
+const isBiometricFeatureAllowed = (): boolean => {
+  try {
+    if (typeof window === 'undefined' || !window.PublicKeyCredential) return false;
+    const doc = document as any;
+    if (doc?.permissionsPolicy?.allowsFeature && !doc.permissionsPolicy.allowsFeature('publickey-credentials-get')) return false;
+    if (doc?.featurePolicy?.allowsFeature && !doc.featurePolicy.allowsFeature('publickey-credentials-get')) return false;
+    return true;
+  } catch {
+    return false;
+  }
+};
+const isBiometricAvailable = (): Promise<boolean> =>
+  import('./services/biometricService').then(m => m.isBiometricAvailable()).catch(() => false);
+const registerBiometrics = (user: SystemUser): Promise<string | null> =>
+  import('./services/biometricService').then(m => m.registerBiometrics(user));
+const authenticateBiometrics = (credentialIdBase64: string): Promise<boolean> =>
+  import('./services/biometricService').then(m => m.authenticateBiometrics(credentialIdBase64));
 import { isEmployeeSilenced, isCollaboratorSilenced, getSilencedNamesSet, isOperatorNameSilenced, normalizeText, getSilencedLookup } from './utils/silenceUtils';
 import { isOperatorOnVacation, getVacationingOperatorNamesSet } from './utils/vacationUtils';
 import { isRecentCollaborator, getRecentCollaborators, getUnallocatedRecentCollaborators, formatRecentRegistrationBadge } from './utils/recentCollaborators';
@@ -49,43 +58,46 @@ import {
   SECTOR_COLOR_THEMES,
   renderSectorIcon
 } from './utils/customSectors';
-import LaunchModal from './components/LaunchModal';
-import { ExtruderRecipePreviewModal } from './components/ExtruderRecipeSection';
-import EmployeeModal from './components/EmployeeModal';
-import CollaboratorModal from './components/CollaboratorModal';
-import RecentCollaboratorsModal from './components/RecentCollaboratorsModal';
-import SectorModal from './components/SectorModal';
-import HistoryModal from './components/HistoryModal';
-import ShiftModal from './components/ShiftModal';
-import RoleModal from './components/RoleModal';
-import DatabaseModal from './components/DatabaseModal';
-import ErrorBoundary from './components/ErrorBoundary';
-import { QuickAllocationModal } from './components/QuickAllocationModal';
-import TrainingModal from './components/TrainingModal';
-import TrainingTemplateModal from './components/TrainingTemplateModal';
-import ConfirmDialog from './components/ConfirmDialog';
-import { MaintenanceTab } from './components/MaintenanceTab';
-import { QualityManagementTab } from './components/QualityManagementTab';
-import { QualityLaunchModal } from './components/QualityLaunchModal';
-import { VacationPlanning } from './components/VacationPlanning';
-import { OperationalTraining } from './components/OperationalTraining';
-import { LunchSchedule } from './components/LunchSchedule';
-import { OvertimeRequests } from './components/OvertimeRequests';
-import { OvertimeEntries } from './components/OvertimeEntries';
-import { ProjectionDashboard } from './components/ProjectionDashboard';
-import { ExternalOperatorExtrusion } from './components/ExternalOperatorExtrusion';
-import { DowntimeReasonsModal } from './components/DowntimeReasonsModal';
-import { DowntimeAnalyticsModal } from './components/DowntimeAnalyticsModal';
-import { PersonnelStatModal, PersonnelStatType, VacancyDetail } from './components/PersonnelStatModal';
-import { VacationReturnModal } from './components/VacationReturnModal';
-import { Cast1CalculatorModal } from './components/Cast1CalculatorModal';
-import { Cast1CalculatorStandalone } from './components/Cast1CalculatorStandalone';
-import { RibbonMachineGoalsModal } from './components/RibbonMachineGoalsModal';
-import { ReasonInputWithSave } from './components/ReasonInputWithSave';
-import { AuditTrailModal } from './components/AuditTrailModal';
-import { logAuditEvent } from './services/auditLogger';
-import { triggerHaptic } from './utils/haptics';
-import { AnimatedCounter } from './components/AnimatedCounter';
+const LaunchModal = lazyWithRetry(() => import('./components/LaunchModal'));
+const ExtruderRecipePreviewModal = lazyWithRetry(() => import('./components/ExtruderRecipeSection').then(m => ({ default: m.ExtruderRecipePreviewModal })));
+const EmployeeModal = lazyWithRetry(() => import('./components/EmployeeModal'));
+const CollaboratorModal = lazyWithRetry(() => import('./components/CollaboratorModal'));
+const RecentCollaboratorsModal = lazyWithRetry(() => import('./components/RecentCollaboratorsModal'));
+const SectorModal = lazyWithRetry(() => import('./components/SectorModal'));
+const HistoryModal = lazyWithRetry(() => import('./components/HistoryModal'));
+const ShiftModal = lazyWithRetry(() => import('./components/ShiftModal'));
+const RoleModal = lazyWithRetry(() => import('./components/RoleModal'));
+const DatabaseModal = lazyWithRetry(() => import('./components/DatabaseModal'));
+const QuickAllocationModal = lazyWithRetry(() => import('./components/QuickAllocationModal').then(m => ({ default: m.QuickAllocationModal })));
+const TrainingModal = lazyWithRetry(() => import('./components/TrainingModal'));
+const TrainingTemplateModal = lazyWithRetry(() => import('./components/TrainingTemplateModal'));
+const ConfirmDialog = lazyWithRetry(() => import('./components/ConfirmDialog'));
+const MaintenanceTab = lazyWithRetry(() => import('./components/MaintenanceTab').then(m => ({ default: m.MaintenanceTab })));
+const QualityManagementTab = lazyWithRetry(() => import('./components/QualityManagementTab').then(m => ({ default: m.QualityManagementTab })));
+const QualityLaunchModal = lazyWithRetry(() => import('./components/QualityLaunchModal').then(m => ({ default: m.QualityLaunchModal })));
+const VacationPlanning = lazyWithRetry(() => import('./components/VacationPlanning').then(m => ({ default: m.VacationPlanning })));
+const OperationalTraining = lazyWithRetry(() => import('./components/OperationalTraining').then(m => ({ default: m.OperationalTraining })));
+const LunchSchedule = lazyWithRetry(() => import('./components/LunchSchedule').then(m => ({ default: m.LunchSchedule })));
+const OvertimeRequests = lazyWithRetry(() => import('./components/OvertimeRequests').then(m => ({ default: m.OvertimeRequests })));
+const OvertimeEntries = lazyWithRetry(() => import('./components/OvertimeEntries').then(m => ({ default: m.OvertimeEntries })));
+const ProjectionDashboard = lazyWithRetry(() => import('./components/ProjectionDashboard').then(m => ({ default: m.ProjectionDashboard })));
+const ExternalOperatorExtrusion = lazyWithRetry(() => import('./components/ExternalOperatorExtrusion').then(m => ({ default: m.ExternalOperatorExtrusion })));
+const DowntimeReasonsModal = lazyWithRetry(() => import('./components/DowntimeReasonsModal').then(m => ({ default: m.DowntimeReasonsModal })));
+const DowntimeAnalyticsModal = lazyWithRetry(() => import('./components/DowntimeAnalyticsModal').then(m => ({ default: m.DowntimeAnalyticsModal })));
+import type { PersonnelStatType, VacancyDetail } from './components/PersonnelStatModal';
+const PersonnelStatModal = lazyWithRetry(() => import('./components/PersonnelStatModal').then(m => ({ default: m.PersonnelStatModal })));
+const VacationReturnModal = lazyWithRetry(() => import('./components/VacationReturnModal').then(m => ({ default: m.VacationReturnModal })));
+const Cast1CalculatorModal = lazyWithRetry(() => import('./components/Cast1CalculatorModal').then(m => ({ default: m.Cast1CalculatorModal })));
+const Cast1CalculatorStandalone = lazyWithRetry(() => import('./components/Cast1CalculatorStandalone').then(m => ({ default: m.Cast1CalculatorStandalone })));
+const RibbonMachineGoalsModal = lazyWithRetry(() => import('./components/RibbonMachineGoalsModal').then(m => ({ default: m.RibbonMachineGoalsModal })));
+const ReasonInputWithSave = lazyWithRetry(() => import('./components/ReasonInputWithSave'));
+const AuditTrailModal = lazyWithRetry(() => import('./components/AuditTrailModal').then(m => ({ default: m.AuditTrailModal })));
+const logAuditEvent = (payload: any): Promise<any> =>
+  import('./services/auditLogger').then(m => m.logAuditEvent(payload)).catch(() => {});
+const triggerHaptic = (type?: 'light' | 'medium' | 'heavy' | 'success' | 'warning' | 'error' | 'selection') => {
+  import('./utils/haptics').then(m => m.triggerHaptic(type)).catch(() => {});
+};
+const AnimatedCounter = lazyWithRetry(() => import('./components/AnimatedCounter').then(m => ({ default: m.AnimatedCounter })));
 import { 
   getRibbonMachineGoal, 
   getRibbonTotalGoal, 
@@ -110,32 +122,28 @@ import {
   getTechnicalRibbonPresetsForMachine,
   ProportionalCalculationResult
 } from './utils/ribbonStandardGoals';
-import { generateRibbonMonthlyReportPDF, generateIntegratedMonthlyReportPDF } from './utils/monthlyReportsPdf';
-import { generateWeeklyCompleteReportPDF } from './utils/weeklyCompleteReportPdf';
-import { generateWeeklyExecutiveBoardReportPDF } from './utils/weeklyExecutiveBoardReportPdf';
-import { generateAnnualProcessReportPDF, getAvailableReportYears } from './utils/annualProcessReportPdf';
-import { exportOfficialExcelDatabase } from './utils/exportOfficialExcelDatabase';
-import { ExcelSyncPanel } from './components/ExcelSyncPanel';
+const ExcelSyncPanel = lazyWithRetry(() => import('./components/ExcelSyncPanel').then(m => ({ default: m.ExcelSyncPanel })));
 import { recalculateNov2026RibbonTargets, calculateRibbonStopBreakdownFromArrays, calcGeneralObsTimeDiffMinutes } from './utils/bonusRuleHelpers';
-import { 
-  getScreensaverSettings, 
-  saveScreensaverSettings, 
-  isComputerDevice, 
-  ScreensaverSettings 
-} from './utils/screensaverUtils';
-import { GranularPermissionsEditor } from './components/GranularPermissionsEditor';
-import { AlmoxarifadoCounterView } from './components/AlmoxarifadoCounterView';
-import { CommandPalette } from './components/CommandPalette';
+interface ScreensaverSettings {
+  enabled: boolean;
+  idleMinutes: number;
+}
+const getScreensaverSettings = (): ScreensaverSettings => ({ enabled: false, idleMinutes: 999999 });
+const saveScreensaverSettings = (_settings: ScreensaverSettings): void => {};
+const isComputerDevice = (): boolean => false;
+const GranularPermissionsEditor = lazyWithRetry(() => import('./components/GranularPermissionsEditor').then(m => ({ default: m.GranularPermissionsEditor })));
+const AlmoxarifadoCounterView = lazyWithRetry(() => import('./components/AlmoxarifadoCounterView').then(m => ({ default: m.AlmoxarifadoCounterView })));
+const CommandPalette = lazyWithRetry(() => import('./components/CommandPalette').then(m => ({ default: m.CommandPalette })));
 // ==================== INÍCIO OPÇÃO 1 E 3: IMPORTS (DESFAZER) ====================
-import { TopNavbar } from './components/TopNavbar';
-import { InteractiveBreadcrumbs } from './components/InteractiveBreadcrumbs';
-import { FloatingQuickDock } from './components/FloatingQuickDock';
-import { IndustrialBentoGrid } from './components/IndustrialBentoGrid';
+const TopNavbar = lazyWithRetry(() => import('./components/TopNavbar'));
+const InteractiveBreadcrumbs = lazyWithRetry(() => import('./components/InteractiveBreadcrumbs').then(m => ({ default: m.InteractiveBreadcrumbs })));
+const FloatingQuickDock = lazyWithRetry(() => import('./components/FloatingQuickDock').then(m => ({ default: m.FloatingQuickDock })));
+const IndustrialBentoGrid = lazyWithRetry(() => import('./components/IndustrialBentoGrid').then(m => ({ default: m.IndustrialBentoGrid })));
 // ==================== FIM OPÇÃO 1 E 3: IMPORTS (DESFAZER) ====================
 import { normalizeUserPermissions, DEFAULT_FULL_PERMISSIONS, createPresetPermissions, getInitialUserLanding, isExclusiveCounterUser } from './utils/userPermissions';
 import { SettingsPermissions } from './types';
-import { SystemInfoModal } from './components/SystemInfoModal';
-import { SettingsModal } from './components/SettingsModal';
+const SystemInfoModal = lazyWithRetry(() => import('./components/SystemInfoModal').then(m => ({ default: m.SystemInfoModal })));
+const SettingsModal = lazyWithRetry(() => import('./components/SettingsModal').then(m => ({ default: m.SettingsModal })));
 import {
   SantaHatSvg,
   LoginChristmasBackdrop,
@@ -158,23 +166,24 @@ const TRAINING_MODULES = [
   { id: 'm9', label: 'Embalagem, Rotulagem & Não Conformidades', weight: 10, description: 'Conformidade de paletização (50kg por palete, 8 bobinas por piso, 16 por palete) e classificação de Eco Stretch A (amarela) e B (vermelha).' },
   { id: 'm10', label: 'Procedimentos de Parada & Limpeza Técnica', weight: 10, description: 'Desaceleração controlada F3, desligamento de periféricos e extrusoras, limpeza de matriz com espátula de latão, e limpeza do lamário/silos.' },
 ];
-const BiAnalyticsView = React.lazy(() => 
+const BiAnalyticsView = lazyWithRetry(() => 
   import('./components/BiAnalyticsView').then(m => ({ default: m.BiAnalyticsView }))
 );
-const RibbonBiAnalyticsView = React.lazy(() => 
+const RibbonBiAnalyticsView = lazyWithRetry(() => 
   import('./components/RibbonBiAnalyticsView').then(m => ({ default: m.RibbonBiAnalyticsView }))
 );
-import { RibbonMachineProductivity } from './components/RibbonMachineProductivity';
-import PermissionOverlay from './components/PermissionOverlay';
-import InstallExperience from './components/InstallExperience';
-import UpdateModal from './components/UpdateModal';
-import { 
-  LOCAL_BUILD_TIME, 
-  fetchRemoteVersion, 
-  isNewerVersion, 
-  executeAppUpdate,
-  dismissVersion
-} from './utils/updateManager';
+const RibbonMachineProductivity = lazyWithRetry(() => import('./components/RibbonMachineProductivity').then(m => ({ default: m.RibbonMachineProductivity })));
+const PermissionOverlay = lazyWithRetry(() => import('./components/PermissionOverlay'));
+const InstallExperience = lazyWithRetry(() => import('./components/InstallExperience'));
+const UpdateModal = lazyWithRetry(() => import('./components/UpdateModal'));
+const LOCAL_BUILD_TIME: string = typeof __APP_BUILD_TIME__ !== 'undefined'
+  ? __APP_BUILD_TIME__
+  : "2026-09-24T21:00:00Z";
+const executeAppUpdate = (): Promise<void> =>
+  import('./utils/updateManager').then(m => m.executeAppUpdate()).catch(() => {});
+const dismissVersion = (versionOrTag?: string): void => {
+  import('./utils/updateManager').then(m => m.dismissVersion(versionOrTag)).catch(() => {});
+};
 import {
   loadProductionCache,
   saveProductionCache,
@@ -187,12 +196,25 @@ import {
   saveRibbonCache,
   mergeRibbonDocChanges
 } from './utils/productionCache';
-import { syncPwaLogoIcons } from './utils/pwaLogoSync';
-import { EvaluationsTab } from './components/EvaluationsTab';
-const ProductionBonusManager = React.lazy(() => 
+const EvaluationsTab = lazyWithRetry(() => import('./components/EvaluationsTab').then(m => ({ default: m.EvaluationsTab })));
+const ProductionBonusManager = lazyWithRetry(() => 
   import('./components/ProductionBonusManager').then(m => ({ default: m.ProductionBonusManager }))
 );
-import { SupabaseModal } from './components/SupabaseModal';
+const SupabaseModal = lazyWithRetry(() => import('./components/SupabaseModal').then(m => ({ default: m.SupabaseModal })));
+
+const getAvailableReportYearsLocal = (
+  prodList: ProductionEntry[],
+  ribList: RibbonCuttingEntry[]
+): string[] => {
+  const years = new Set<string>([String(new Date().getFullYear())]);
+  prodList.forEach((e) => {
+    if (e?.date && /^\d{4}-/.test(e.date)) years.add(e.date.slice(0, 4));
+  });
+  ribList.forEach((e) => {
+    if (e?.date && /^\d{4}-/.test(e.date)) years.add(e.date.slice(0, 4));
+  });
+  return Array.from(years).sort((a, b) => b.localeCompare(a));
+};
 import { 
   generateSupabaseId,
   mapRawRow,
@@ -334,22 +356,38 @@ const MANUAL_MAP: Record<string, { registration: string; name: string }> = {
 };
 
 const REGISTRATION_MAP: Record<string, { name: string; role: string }> = {};
-// Pre-populate with all IMPORTED_COLLABORATORS
-IMPORTED_COLLABORATORS.forEach(c => {
-  REGISTRATION_MAP[c.registration] = { name: c.name, role: c.role || 'Auxiliar de Produção' };
-});
 Object.values(MANUAL_MAP).forEach(item => {
   if (!REGISTRATION_MAP[item.registration]) {
     REGISTRATION_MAP[item.registration] = { name: item.name, role: 'Auxiliar de Produção' };
   }
 });
 
+let importedCollaboratorsLoadPromise: Promise<Array<{ registration: string; name: string; role: string }>> | null = null;
+const ensureImportedCollaboratorsLoaded = (): Promise<Array<{ registration: string; name: string; role: string }>> => {
+  if (IMPORTED_COLLABORATORS_CACHE.length > 0) return Promise.resolve(IMPORTED_COLLABORATORS_CACHE);
+  if (!importedCollaboratorsLoadPromise) {
+    importedCollaboratorsLoadPromise = import('./constants/importedCollaborators')
+      .then((m) => {
+        IMPORTED_COLLABORATORS_CACHE = (m.IMPORTED_COLLABORATORS || []).map(c => ({
+          ...c,
+          role: c.role || 'Auxiliar de Produção'
+        }));
+        IMPORTED_COLLABORATORS_CACHE.forEach(c => {
+          REGISTRATION_MAP[c.registration] = { name: c.name, role: c.role };
+        });
+        return IMPORTED_COLLABORATORS_CACHE;
+      })
+      .catch(() => []);
+  }
+  return importedCollaboratorsLoadPromise;
+};
+
 const findManualMapKey = (normName: string): string | undefined => {
   let foundKey = Object.keys(MANUAL_MAP).find(k => k === normName);
   if (foundKey) return foundKey;
 
   // Se o nome for curto/único (sem sobrenome) e tiver mais de um colaborador com esse nome, não autocompleta para evitar conflito
-  const matchesCount = IMPORTED_COLLABORATORS.filter(c => 
+  const matchesCount = IMPORTED_COLLABORATORS_CACHE.filter(c => 
     String(c?.name || '').toLowerCase().includes(normName)
   ).length;
 
@@ -2126,11 +2164,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
           .filter(c => String(c.registration || '').trim().length > 0);
       }
     } catch {}
-    return IMPORTED_COLLABORATORS.map(c => ({
-      ...c,
-      id: `collab_imp_${c.registration}`,
-      updatedAt: ''
-    }));
+    return [];
   });
   const employeesRef = useRef<Employee[]>(employees);
   employeesRef.current = employees;
@@ -2202,18 +2236,35 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     }
   })());
 
+  const christmasRhDismissedRef = useRef<boolean>((() => {
+    try {
+      return localStorage.getItem('manupackaging_christmas_rh_dismissed_2026') === 'true';
+    } catch {
+      return false;
+    }
+  })());
+  const christmasRhSeededRef = useRef<boolean>(false);
+
+  const mergeChristmasRhNotice = (list: CompanyNotice[]): CompanyNotice[] => {
+    if (christmasRhDismissedRef.current) return list;
+    const hasChristmas = list.some(
+      (n) => n && (n.id === CHRISTMAS_RH_NOTICE_ID || (n.category === 'rh' && n.theme === 'christmas'))
+    );
+    return hasChristmas ? list : [CHRISTMAS_RH_NOTICE, ...list];
+  };
+
   const [companyNotices, setCompanyNotices] = useState<CompanyNotice[]>(() => {
     try {
       const saved = localStorage.getItem('manupackaging_company_notices');
       if (saved) {
-        return JSON.parse(saved);
+        return mergeChristmasRhNotice(JSON.parse(saved));
       }
       if (localStorage.getItem('manupackaging_notices_modified') === 'true' || isExternalTvRoute()) {
-        return [];
+        return mergeChristmasRhNotice([]);
       }
-      return DEFAULT_COMPANY_NOTICES;
+      return mergeChristmasRhNotice(DEFAULT_COMPANY_NOTICES);
     } catch {
-      return isExternalTvRoute() ? [] : DEFAULT_COMPANY_NOTICES;
+      return mergeChristmasRhNotice(isExternalTvRoute() ? [] : DEFAULT_COMPANY_NOTICES);
     }
   });
   const companyNoticesRef = useRef<CompanyNotice[]>(companyNotices);
@@ -2303,6 +2354,11 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
           : 'Seu usuário não possui autorização para excluir Avisos de Segurança (SST).'
       );
       return;
+    }
+    if (targetNotice?.id === CHRISTMAS_RH_NOTICE_ID || id === CHRISTMAS_RH_NOTICE_ID) {
+      christmasRhDismissedRef.current = true;
+      try { localStorage.setItem('manupackaging_christmas_rh_dismissed_2026', 'true'); } catch {}
+      mergeSettingsInSupabase('global', { christmasRhNoticeDismissed2026: true }).catch(() => {});
     }
     noticesModifiedRef.current = true;
     deleteCompanyNoticeFromSupabase(id).catch((e) => {
@@ -2524,7 +2580,6 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
   const notificationAudioRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
-    notificationAudioRef.current = new Audio('https://assets.mixkit.co/active_storage/sfx/2869/2869-preview.mp3');
     try {
       setIsIframe(window.self !== window.top);
     } catch (e) {
@@ -2592,6 +2647,9 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     const id = Math.random().toString(36).substring(2, 9);
     setNotifications(prev => [...prev as any, { id, message, type: 'success', operator: 'Sistema' }]);
     setUnreadCount(prev => prev + 1);
+    if (!notificationAudioRef.current && typeof Audio !== 'undefined') {
+      notificationAudioRef.current = new Audio('https://assets.mixkit.co/active_storage/sfx/2869/2869-preview.mp3');
+    }
     if (notificationAudioRef.current) {
         notificationAudioRef.current.play().catch(e => console.error("Audio play failed:", e));
     }
@@ -2833,6 +2891,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
         }
 
         // 2. Checa o arquivo version.json no Cloudflare
+        const { fetchRemoteVersion, isNewerVersion } = await import('./utils/updateManager');
         const remote = await fetchRemoteVersion();
         if (remote && isNewerVersion(remote)) {
           console.log('App: Nova compilação detectada no Cloudflare via /version.json!', remote);
@@ -2974,8 +3033,14 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     if (favicon) {
       favicon.href = systemLogo || "/pwa-192x192.png";
     }
-    syncPwaLogoIcons(systemLogo, { systemName });
-  }, [systemLogo, systemName, settingsLoaded, loggedUser]);
+    if (!settingsLoaded) return;
+    const hasCustomLogo = Boolean(systemLogo && systemLogo.trim().length > 0 && systemLogo.trim() !== '/pwa-512x512.png');
+    const hasCustomName = Boolean(systemName && systemName.trim() !== 'Manupackaging');
+    if (!hasCustomLogo && !hasCustomName) return;
+    import('./utils/pwaLogoSync').then(({ syncPwaLogoIcons }) => {
+      syncPwaLogoIcons(systemLogo, { systemName });
+    }).catch(() => {});
+  }, [systemLogo, systemName, settingsLoaded]);
 
   // Sincronização contínua bi-direcional automática via servidor e Supabase
   const [isCrossDeviceSyncing, setIsCrossDeviceSyncing] = useState(false);
@@ -3267,8 +3332,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     if (!hasActiveSessionOrExternal) return;
 
     let isDisposed = false;
-    const audioRef = { current: new Audio('https://assets.mixkit.co/active_storage/sfx/2869/2869-preview.mp3') };
-    audioRef.current.volume = 0.5;
+    let audioInstance: HTMLAudioElement | null = null;
     const sessionStartTime = new Date().toISOString();
 
     const applyGlobalSettingsData = (data: any) => {
@@ -3393,13 +3457,25 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
           }
         }
       }
+      if (data.christmasRhNoticeDismissed2026 === true) {
+        christmasRhDismissedRef.current = true;
+        try { localStorage.setItem('manupackaging_christmas_rh_dismissed_2026', 'true'); } catch {}
+        setCompanyNotices((prev) => {
+          const filtered = prev.filter((n) => n.id !== CHRISTMAS_RH_NOTICE_ID);
+          if (filtered.length !== prev.length) {
+            try { localStorage.setItem('manupackaging_company_notices', JSON.stringify(filtered)); } catch {}
+          }
+          return filtered;
+        });
+      }
       if (data.noticesModified === true) {
         noticesModifiedRef.current = true;
         try { localStorage.setItem('manupackaging_notices_modified', 'true'); } catch {}
         const current = companyNoticesRef.current || [];
         if (current.length > 0 && current.every(n => String(n.id || '').startsWith('rh_default_') || String(n.id || '').startsWith('safety_default_'))) {
-          setCompanyNotices([]);
-          try { localStorage.setItem('manupackaging_company_notices', JSON.stringify([])); } catch {}
+          const nextNotices = mergeChristmasRhNotice([]);
+          setCompanyNotices(nextNotices);
+          try { localStorage.setItem('manupackaging_company_notices', JSON.stringify(nextNotices)); } catch {}
         }
       }
       const remoteVersion = data.appBuildTime || data.systemVersion;
@@ -3601,7 +3677,9 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
         setCollaborators(validCollaborators);
         try { localStorage.setItem('manupackaging_collaborators', JSON.stringify(validCollaborators)); } catch {}
       } else if (collaboratorsRef.current.length === 0) {
-        const fallbackCollabs: Collaborator[] = IMPORTED_COLLABORATORS.map(c => ({
+        const importedList = await ensureImportedCollaboratorsLoaded();
+        if (isDisposed) return;
+        const fallbackCollabs: Collaborator[] = importedList.map(c => ({
           ...c,
           id: `collab_imp_${c.registration}`,
           updatedAt: ''
@@ -3847,17 +3925,26 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       });
       if (isDisposed) return;
       if (rows.length > 0) {
-        const data = rows.map(row => ({ ...mapRawRow<CompanyNotice>(row), id: row.id }));
+        const mapped = rows.map(row => ({ ...mapRawRow<CompanyNotice>(row), id: row.id }));
+        const hasChristmas = mapped.some(
+          (n) => n && (n.id === CHRISTMAS_RH_NOTICE_ID || (n.category === 'rh' && n.theme === 'christmas'))
+        );
+        const data = mergeChristmasRhNotice(mapped);
         setCompanyNotices(data);
         try { localStorage.setItem('manupackaging_company_notices', JSON.stringify(data)); } catch {}
+        if (!hasChristmas && !christmasRhDismissedRef.current && !christmasRhSeededRef.current && !isTvExternal && !isReadOnlyAccount) {
+          christmasRhSeededRef.current = true;
+          saveCompanyNoticeToSupabase(CHRISTMAS_RH_NOTICE).catch(() => {});
+        }
       } else {
         const isModified = noticesModifiedRef.current || localStorage.getItem('manupackaging_notices_modified') === 'true';
-        if (isModified) {
-          setCompanyNotices([]);
-          try { localStorage.setItem('manupackaging_company_notices', JSON.stringify([])); } catch {}
-        } else {
-          setCompanyNotices(DEFAULT_COMPANY_NOTICES);
-          try { localStorage.setItem('manupackaging_company_notices', JSON.stringify(DEFAULT_COMPANY_NOTICES)); } catch {}
+        const base = isModified ? [] : DEFAULT_COMPANY_NOTICES;
+        const data = mergeChristmasRhNotice(base);
+        setCompanyNotices(data);
+        try { localStorage.setItem('manupackaging_company_notices', JSON.stringify(data)); } catch {}
+        if (!christmasRhDismissedRef.current && !christmasRhSeededRef.current && !isTvExternal && !isReadOnlyAccount) {
+          christmasRhSeededRef.current = true;
+          saveCompanyNoticeToSupabase(CHRISTMAS_RH_NOTICE).catch(() => {});
         }
       }
     };
@@ -4027,7 +4114,11 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
                   const entryTime = cleanEntry.updatedAt || '';
                   if (entryTime >= sessionStartTime && !isExternalTvRoute()) {
                     const nid = Math.random().toString(36).substring(7);
-                    audioRef.current.play().catch(() => {});
+                    if (!audioInstance && typeof Audio !== 'undefined') {
+                      audioInstance = new Audio('https://assets.mixkit.co/active_storage/sfx/2869/2869-preview.mp3');
+                      audioInstance.volume = 0.5;
+                    }
+                    audioInstance?.play().catch(() => {});
                     setNotifications(prev => [
                       {
                         id: nid,
@@ -6472,6 +6563,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       }
 
       await mergeSettingsInSupabase('global', settingsData);
+      const { syncPwaLogoIcons } = await import('./utils/pwaLogoSync');
       await syncPwaLogoIcons(systemLogo, { systemName, syncToCloud: true });
       alert('Configurações salvas e notificação de atualização sincronizada com sucesso!');
     } catch (err) {
@@ -6592,11 +6684,12 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     return [];
   };
 
-  const downloadTemplate = () => {
+  const downloadTemplate = async () => {
     if (isReadOnlyAccount) {
       handleBlockedReadOnlyAction('Download Bloqueado', 'O download de planilhas e modelos não é permitido no Modo de Leitura.');
       return;
     }
+    const XLSX = await import('xlsx');
     const data = [
       ["Código", "Descrição", "Quantidade (Kg)", "Local"],
       ["BUT01", "BUTENO", 15000, "Fábrica"],
@@ -6647,8 +6740,9 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
 
   const parseFile = (file: File) => {
     const reader = new FileReader();
-    reader.onload = (evt) => {
+    reader.onload = async (evt) => {
       try {
+        const XLSX = await import('xlsx');
         const bstr = evt.target?.result;
         const wb = XLSX.read(bstr, { type: 'binary' });
         const wsname = wb.SheetNames[0];
@@ -8559,11 +8653,12 @@ Atenciosamente,
     `;
   };
 
-  const handleDownloadRibbonOutlookEml = () => {
+  const handleDownloadRibbonOutlookEml = async () => {
     if (isReadOnlyAccount) {
       handleBlockedReadOnlyAction('Compartilhamento Bloqueado', 'O envio e download de relatórios não é permitido no Modo de Leitura.');
       return;
     }
+    const { copyRichAndPlainText, downloadOutlookEml, getFormattedFileDate } = await import('./utils/outlookEml');
     const formattedDate = ribbonShareDate.split('-').reverse().join('/');
     const subject = `Relatório de Produção - Corte de Fita (${formattedDate})`;
     const htmlBody = generateRibbonShareReportHTML();
@@ -8581,6 +8676,7 @@ Atenciosamente,
       handleBlockedReadOnlyAction('Compartilhamento Bloqueado', 'O envio e cópia de relatórios não é permitido no Modo de Leitura.');
       return;
     }
+    const { copyRichAndPlainText } = await import('./utils/outlookEml');
     const formattedDate = ribbonShareDate.split('-').reverse().join('/');
     const subject = `Relatório de Produção - Corte de Fita (${formattedDate})`;
     const outlookText = generateRibbonShareReportText(false);
@@ -8615,6 +8711,7 @@ Atenciosamente,
       handleBlockedReadOnlyAction('Cópia de Texto Bloqueada', 'A cópia de texto formatado não é permitida no Modo de Leitura.');
       return;
     }
+    const { copyRichAndPlainText } = await import('./utils/outlookEml');
     const textToCopy = generateRibbonShareReportText(true);
     const htmlText = generateRibbonShareReportHTML();
     await copyRichAndPlainText(textToCopy, htmlText);
@@ -9263,7 +9360,7 @@ Atenciosamente,
     window.scrollTo({ top: 300, behavior: 'smooth' });
   };
 
-  const exportRibbonToExcel = () => {
+  const exportRibbonToExcel = async () => {
     if (isReadOnlyAccount) {
       handleBlockedReadOnlyAction('Exportação Bloqueada', 'A exportação de dados do corte de fita em Excel não é permitida no Modo de Leitura.');
       return;
@@ -9272,6 +9369,7 @@ Atenciosamente,
       alert('Nenhum registro para exportar.');
       return;
     }
+    const XLSX = await import('xlsx');
     const dataToExport = filteredRibbonEntries.map(e => {
       const lostM2Value = e.wasteWeight > 0 && e.jumboType ? calculateLostM2(e.wasteWeight, e.jumboType) : 0;
       const stops = (e.stoppedMinutes || 0) || ((e.manutencaoMin || 0) + (e.processoMin || 0) + (e.outrosMin || 0));
@@ -10030,11 +10128,12 @@ Atenciosamente,
     `;
   };
 
-  const handleDownloadExtrusionOutlookEml = () => {
+  const handleDownloadExtrusionOutlookEml = async () => {
     if (isReadOnlyAccount) {
       handleBlockedReadOnlyAction('Compartilhamento Bloqueado', 'O envio e download de relatórios não é permitido no Modo de Leitura.');
       return;
     }
+    const { copyRichAndPlainText, downloadOutlookEml, getFormattedFileDate } = await import('./utils/outlookEml');
     const formattedDate = shareDate.split('-').reverse().join('/');
     const subject = `Relatório de Produção - Extrusão (Cast 1, Cast 2 e Erema) - ${formattedDate}`;
     const htmlBody = generateExtrusionShareReportHTML();
@@ -10052,6 +10151,7 @@ Atenciosamente,
       handleBlockedReadOnlyAction('Compartilhamento Bloqueado', 'O envio e compartilhamento por Outlook não é permitido no Modo de Leitura.');
       return;
     }
+    const { copyRichAndPlainText } = await import('./utils/outlookEml');
     const formattedDate = shareDate.split('-').reverse().join('/');
     const subject = `Relatório de Produção - Cast 1, Cast 2 e Erema - ${formattedDate}`;
     const plainText = generateExtrusionShareReportPlain(false);
@@ -10076,6 +10176,7 @@ Atenciosamente,
       handleBlockedReadOnlyAction('Cópia de Texto Bloqueada', 'A cópia de texto formatado não é permitida no Modo de Leitura.');
       return;
     }
+    const { copyRichAndPlainText } = await import('./utils/outlookEml');
     const textToCopy = generateExtrusionShareReportPlain(true);
     const htmlText = generateExtrusionShareReportHTML();
     await copyRichAndPlainText(textToCopy, htmlText);
@@ -10877,6 +10978,7 @@ Atenciosamente,
       ? 'fita'
       : (biMachineFilter.toLowerCase().includes('erema') ? 'reciclagem' : 'extrusao');
 
+    const { downloadChartAsLandscapePDF } = await import('./utils/exportLandscapeChartPDF');
     await downloadChartAsLandscapePDF({
       id,
       title,
@@ -10901,11 +11003,15 @@ Atenciosamente,
     });
   };
 
-  const exportStockAndConciliationPDF = (stockDate: string) => {
+  const exportStockAndConciliationPDF = async (stockDate: string) => {
     if (isReadOnlyAccount) {
       handleBlockedReadOnlyAction('Download Bloqueado', 'No Modo de Leitura não é permitido baixar ou exportar relatórios.');
       return;
     }
+    const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
+      import('jspdf'),
+      import('jspdf-autotable'),
+    ]);
     const doc = new jsPDF();
     const pageWidth = doc.internal.pageSize.getWidth();
     const pageHeight = doc.internal.pageSize.getHeight();
@@ -11306,11 +11412,15 @@ Atenciosamente,
 
   const [selectedEmployeeInfo, setSelectedEmployeeInfo] = useState<{ sector: string, machine: string, shift: string, role: string } | null>(null);
 
-  const exportPersonnelToPDF = () => {
+  const exportPersonnelToPDF = async () => {
     if (isReadOnlyAccount) {
       handleBlockedReadOnlyAction('Download Bloqueado', 'No Modo de Leitura não é permitido baixar ou exportar relatórios.');
       return;
     }
+    const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
+      import('jspdf'),
+      import('jspdf-autotable'),
+    ]);
     const doc = new jsPDF();
     const now = new Date().toLocaleDateString('pt-BR');
     const nowFull = new Date().toLocaleString('pt-BR');
@@ -11664,6 +11774,7 @@ Atenciosamente,
       handleBlockedReadOnlyAction('Download Bloqueado', 'No Modo de Leitura não é permitido baixar relatórios.');
       return;
     }
+    const { downloadOeeAnalyticsPDF } = await import('./utils/exportOeeReportPDF');
     await downloadOeeAnalyticsPDF({
       productionData,
       ribbonEntries,
@@ -11684,6 +11795,10 @@ Atenciosamente,
       handleBlockedReadOnlyAction('Download Bloqueado', 'No Modo de Leitura não é permitido baixar ou exportar relatórios.');
       return;
     }
+    const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
+      import('jspdf'),
+      import('jspdf-autotable'),
+    ]);
     const doc = new jsPDF();
     const pageWidth = doc.internal.pageSize.getWidth();
     const pageHeight = doc.internal.pageSize.getHeight();
@@ -12673,6 +12788,7 @@ Atenciosamente,
       const element = document.getElementById(id);
       if (!element) return null;
       try {
+        const { default: html2canvas } = await import('html2canvas');
         const canvas = await html2canvas(element, {
           backgroundColor: '#ffffff',
           scale: 1.2, // Reduzido de 2 para 1.2 para otimizar tamanho do PDF
@@ -12819,6 +12935,7 @@ Atenciosamente,
       return;
     }
     try {
+      const { generateRibbonMonthlyReportPDF } = await import('./utils/monthlyReportsPdf');
       const doc = await generateRibbonMonthlyReportPDF({
         dashboardMonth,
         ribbonEntries,
@@ -12849,6 +12966,7 @@ Atenciosamente,
       return;
     }
     try {
+      const { generateIntegratedMonthlyReportPDF } = await import('./utils/monthlyReportsPdf');
       const doc = await generateIntegratedMonthlyReportPDF({
         dashboardMonth,
         productionData,
@@ -12914,10 +13032,14 @@ Atenciosamente,
         systemLogo,
         systemName,
       };
-      const doc =
-        mode === 'executive'
-          ? await generateWeeklyExecutiveBoardReportPDF(reportPayload)
-          : await generateWeeklyCompleteReportPDF(reportPayload);
+      let doc;
+      if (mode === 'executive') {
+        const { generateWeeklyExecutiveBoardReportPDF } = await import('./utils/weeklyExecutiveBoardReportPdf');
+        doc = await generateWeeklyExecutiveBoardReportPDF(reportPayload);
+      } else {
+        const { generateWeeklyCompleteReportPDF } = await import('./utils/weeklyCompleteReportPdf');
+        doc = await generateWeeklyCompleteReportPDF(reportPayload);
+      }
       const brStart = weekStart.split('-').reverse().join('/');
       const brEnd = weekEnd.split('-').reverse().join('/');
       const shortStart = brStart.slice(0, 5).replace('/', '-');
@@ -12953,6 +13075,7 @@ Atenciosamente,
     }
     setIsGeneratingAnnualPdf(true);
     try {
+      const { generateAnnualProcessReportPDF } = await import('./utils/annualProcessReportPdf');
       const doc = await generateAnnualProcessReportPDF({
         year: targetYear,
         productionData,
@@ -12992,7 +13115,8 @@ Atenciosamente,
     }
     setIsExportingOfficialExcel(true);
     try {
-      const [maintenanceIssues, bonusIncidents] = await Promise.all([
+      const [{ exportOfficialExcelDatabase }, maintenanceIssues, bonusIncidents] = await Promise.all([
+        import('./utils/exportOfficialExcelDatabase'),
         fetchMaintenanceIssuesFromSupabase().catch(() => [] as MaintenanceIssue[]),
         fetchKvCollectionFromSupabase<any>('bonus_incidents').catch(() => []),
       ]);
@@ -13129,7 +13253,7 @@ Atenciosamente,
     );
   };
 
-  const exportPromotionEvaluationPDF = (operatorName: string) => {
+  const exportPromotionEvaluationPDF = async (operatorName: string) => {
     if (isReadOnlyAccount) {
       handleBlockedReadOnlyAction('Download Bloqueado', 'No Modo de Leitura não é permitido baixar ou exportar relatórios.');
       return;
@@ -13168,6 +13292,10 @@ Atenciosamente,
       return;
     }
     
+    const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
+      import('jspdf'),
+      import('jspdf-autotable'),
+    ]);
     const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
     const pageWidth = doc.internal.pageSize.getWidth();
     const pageHeight = doc.internal.pageSize.getHeight();
@@ -13745,6 +13873,7 @@ Atenciosamente,
       handleBlockedReadOnlyAction('Download Bloqueado', 'No Modo de Leitura não é permitido baixar ou exportar relatórios.');
       return;
     }
+    const { default: jsPDF } = await import('jspdf');
     const doc = new jsPDF();
     const pageWidth = doc.internal.pageSize.getWidth();
     const pageHeight = doc.internal.pageSize.getHeight();
@@ -15770,19 +15899,21 @@ Atenciosamente,
   // Verifica antes de qualquer outra tela (inclusive tela de boas-vindas/instalação ou carregamento)
   if (isExternalCalculatorView) {
     return (
-      <Cast1CalculatorStandalone
-        systemLogo={systemLogo}
-        deferredPrompt={deferredPrompt}
-        isInstallable={isInstallable}
-        isStandalone={isStandalone}
-        isIOS={isIOS}
-        onNavigateToApp={() => {
-          try {
-            window.history.pushState({}, '', '/');
-          } catch {}
-          setIsExternalCalculatorView(false);
-        }}
-      />
+      <React.Suspense fallback={null}>
+        <Cast1CalculatorStandalone
+          systemLogo={systemLogo}
+          deferredPrompt={deferredPrompt}
+          isInstallable={isInstallable}
+          isStandalone={isStandalone}
+          isIOS={isIOS}
+          onNavigateToApp={() => {
+            try {
+              window.history.pushState({}, '', '/');
+            } catch {}
+            setIsExternalCalculatorView(false);
+          }}
+        />
+      </React.Suspense>
     );
   }
 
@@ -15815,40 +15946,42 @@ Atenciosamente,
 
     return (
       <div className="fixed inset-0 w-screen h-screen bg-slate-100 overflow-hidden select-none z-[99999]">
-        <ProjectionDashboard
-          productionData={productionData}
-          ribbonEntries={ribbonEntries}
-          goals={goals}
-          eremaGoals={eremaGoals}
-          ribbonGoals={ribbonGoals}
-          extrusionWasteLimit={extrusionWasteLimit}
-          extrusionWasteLimits={extrusionWasteLimits}
-          dashboardMonth={dashboardMonth}
-          availableShifts={availableShifts}
-          collaborators={collaborators}
-          systemName={systemName}
-          systemLogo={systemLogo || undefined}
-          onClose={() => {
-            try {
-              localStorage.removeItem('manupackaging_tv_mode');
-              sessionStorage.removeItem('manupackaging_tv_mode');
-              (window as any).__IS_TV_PROJECTION_DIRECT__ = false;
-              window.history.pushState({}, '', '/');
-            } catch {}
-            setIsExternalTvView(false);
-          }}
-          operatorPenalties={operatorPenalties}
-          employees={employees}
-          companyNotices={companyNotices}
-          isTvMode={true}
-          isStandaloneTv={true}
-          isAdmin={false}
-          canManageRhNotices={false}
-          canManageSafetyNotices={false}
-          slideOrder={projectionSlideOrder}
-          archivedSlides={projectionArchivedSlides}
-          slideDuration={projectionSlideDuration}
-        />
+        <React.Suspense fallback={null}>
+          <ProjectionDashboard
+            productionData={productionData}
+            ribbonEntries={ribbonEntries}
+            goals={goals}
+            eremaGoals={eremaGoals}
+            ribbonGoals={ribbonGoals}
+            extrusionWasteLimit={extrusionWasteLimit}
+            extrusionWasteLimits={extrusionWasteLimits}
+            dashboardMonth={dashboardMonth}
+            availableShifts={availableShifts}
+            collaborators={collaborators}
+            systemName={systemName}
+            systemLogo={systemLogo || undefined}
+            onClose={() => {
+              try {
+                localStorage.removeItem('manupackaging_tv_mode');
+                sessionStorage.removeItem('manupackaging_tv_mode');
+                (window as any).__IS_TV_PROJECTION_DIRECT__ = false;
+                window.history.pushState({}, '', '/');
+              } catch {}
+              setIsExternalTvView(false);
+            }}
+            operatorPenalties={operatorPenalties}
+            employees={employees}
+            companyNotices={companyNotices}
+            isTvMode={true}
+            isStandaloneTv={true}
+            isAdmin={false}
+            canManageRhNotices={false}
+            canManageSafetyNotices={false}
+            slideOrder={projectionSlideOrder}
+            archivedSlides={projectionArchivedSlides}
+            slideDuration={projectionSlideDuration}
+          />
+        </React.Suspense>
       </div>
     );
   }
@@ -15856,101 +15989,104 @@ Atenciosamente,
   // Acesso Externo do Operador de Extrusão (Chão de fábrica via celular / smartphone)
   if (isExternalOperatorView) {
     return (
-      <ExternalOperatorExtrusion
-        systemName={systemName}
-        systemLogo={systemLogo}
-        collaborators={collaborators}
-        employees={employees}
-        systemUsers={systemUsers}
-        activeMachines={activeMachines}
-        availableShifts={availableShifts}
-        vacations={vacations}
-        dashboardMonth={dashboardMonth}
-        productionEntries={productionData}
-        ribbonEntries={ribbonEntries}
-        onSave={async (e) => {
-          try {
-            const id = Math.random().toString(36).substr(2, 9);
-            const entry = {
-              ...e,
-              id,
-              userId: currentUser?.uid || 'operador_externo',
-              updatedAt: new Date().toISOString()
-            };
-
-            const sanitizedShift = sanitizeShift(entry.shift, entry.machine);
-            const upgradedOperator = upgradeName(entry.operator);
-            const fullEntry = { ...entry, shift: sanitizedShift, operator: upgradedOperator };
-
-            // 1. Atualização Instantânea em Tempo Real no Estado React e no Cache Local (0ms de latência)
-            setProductionData(prev => {
-              const filtered = prev.filter(p => p.id !== id);
-              const updated = deduplicateProductionEntries([fullEntry as ProductionEntry, ...filtered]);
-              saveProductionCache(updated);
-              return updated;
-            });
-
-            // 2. Sincronização com o servidor compartilhado para todos os celulares e computadores
-            fetch('/api/sync/production', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ entries: [fullEntry] })
-            }).catch(() => {});
-
-            // 2.1 Gravação no Banco de Dados Supabase (PostgreSQL)
-            await saveProductionEntryToSupabase(fullEntry);
-
-            // 3. Notifica abas ou componentes para atualizar visão geral e relatórios imediatamente
+      <React.Suspense fallback={null}>
+        <ExternalOperatorExtrusion
+          systemName={systemName}
+          systemLogo={systemLogo}
+          collaborators={collaborators}
+          employees={employees}
+          systemUsers={systemUsers}
+          activeMachines={activeMachines}
+          availableShifts={availableShifts}
+          vacations={vacations}
+          dashboardMonth={dashboardMonth}
+          productionEntries={productionData}
+          ribbonEntries={ribbonEntries}
+          onSave={async (e) => {
             try {
-              window.dispatchEvent(new CustomEvent('production_data_updated', { detail: fullEntry }));
-            } catch (err) {}
+              const id = Math.random().toString(36).substr(2, 9);
+              const entry = {
+                ...e,
+                id,
+                userId: currentUser?.uid || 'operador_externo',
+                updatedAt: new Date().toISOString()
+              };
 
-            logAuditEvent({
-              action: 'CREATE',
-              module: 'Extrusão',
-              targetTitle: `Extrusão Mobile - ${entry.machine || 'Máquina'} - ${entry.date} (${entry.operator})`,
-              targetId: id,
-              userName: entry.operator || 'Operador Mobile',
-              userRole: 'Operador',
-              newState: entry as any,
-            });
+              const sanitizedShift = sanitizeShift(entry.shift, entry.machine);
+              const upgradedOperator = upgradeName(entry.operator);
+              const fullEntry = { ...entry, shift: sanitizedShift, operator: upgradedOperator };
 
-            triggerHaptic('success');
+              // 1. Atualização Instantânea em Tempo Real no Estado React e no Cache Local (0ms de latência)
+              setProductionData(prev => {
+                const filtered = prev.filter(p => p.id !== id);
+                const updated = deduplicateProductionEntries([fullEntry as ProductionEntry, ...filtered]);
+                saveProductionCache(updated);
+                return updated;
+              });
 
-            recordUserActivity({
-              user: {
-                id: 'operador_externo',
-                name: entry.operator || 'Operador',
-                registration: (entry as any).registration || '',
-                role: 'Operador'
-              },
-              type: 'action',
-              screen: 'Extrusão',
-              subScreen: 'Lançamentos (Mobile)',
-              action: 'Novo lançamento mobile de produção',
-              details: `${entry.machine} - ${entry.materialType || 'LC3'} (${entry.operator})`
-            });
+              // 2. Sincronização com o servidor compartilhado para todos os celulares e computadores
+              fetch('/api/sync/production', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ entries: [fullEntry] })
+              }).catch(() => {});
 
-            addNotification(`Novo lançamento mobile realizado por ${entry.operator} na ${entry.machine}`);
-          } catch (error) {
-            console.error("Erro ao salvar lançamento mobile:", error);
-            alert("Ocorreu um erro ao salvar o lançamento.");
-            throw error;
-          }
-        }}
-        onExitToMainApp={() => {
-          try {
-            window.history.pushState({}, '', '/');
-          } catch {}
-          setIsExternalOperatorView(false);
-        }}
-      />
+              // 2.1 Gravação no Banco de Dados Supabase (PostgreSQL)
+              await saveProductionEntryToSupabase(fullEntry);
+
+              // 3. Notifica abas ou componentes para atualizar visão geral e relatórios imediatamente
+              try {
+                window.dispatchEvent(new CustomEvent('production_data_updated', { detail: fullEntry }));
+              } catch (err) {}
+
+              logAuditEvent({
+                action: 'CREATE',
+                module: 'Extrusão',
+                targetTitle: `Extrusão Mobile - ${entry.machine || 'Máquina'} - ${entry.date} (${entry.operator})`,
+                targetId: id,
+                userName: entry.operator || 'Operador Mobile',
+                userRole: 'Operador',
+                newState: entry as any,
+              });
+
+              triggerHaptic('success');
+
+              recordUserActivity({
+                user: {
+                  id: 'operador_externo',
+                  name: entry.operator || 'Operador',
+                  registration: (entry as any).registration || '',
+                  role: 'Operador'
+                },
+                type: 'action',
+                screen: 'Extrusão',
+                subScreen: 'Lançamentos (Mobile)',
+                action: 'Novo lançamento mobile de produção',
+                details: `${entry.machine} - ${entry.materialType || 'LC3'} (${entry.operator})`
+              });
+
+              addNotification(`Novo lançamento mobile realizado por ${entry.operator} na ${entry.machine}`);
+            } catch (error) {
+              console.error("Erro ao salvar lançamento mobile:", error);
+              alert("Ocorreu um erro ao salvar o lançamento.");
+              throw error;
+            }
+          }}
+          onExitToMainApp={() => {
+            try {
+              window.history.pushState({}, '', '/');
+            } catch {}
+            setIsExternalOperatorView(false);
+          }}
+        />
+      </React.Suspense>
     );
   }
 
   if (showInstallExperience) {
     return (
-      <InstallExperience onComplete={async () => {
+      <React.Suspense fallback={null}>
+        <InstallExperience onComplete={async () => {
         setShowInstallExperience(false);
         localStorage.setItem('manupackaging_experience_shown', 'true');
         
@@ -15974,6 +16110,7 @@ Atenciosamente,
           }
         }
       }} />
+      </React.Suspense>
     );
   }
 
@@ -16450,12 +16587,16 @@ Atenciosamente,
         )}
 
         {/* Modal Informativo Sobre o Sistema / Versão 2.0.0 */}
-        <SystemInfoModal
-          isOpen={isSystemInfoModalOpen}
-          onClose={() => setIsSystemInfoModalOpen(false)}
-          systemLogo={systemLogo}
-          systemName={loginSystemName}
-        />
+        {isSystemInfoModalOpen && (
+          <React.Suspense fallback={null}>
+            <SystemInfoModal
+              isOpen={isSystemInfoModalOpen}
+              onClose={() => setIsSystemInfoModalOpen(false)}
+              systemLogo={systemLogo}
+              systemName={loginSystemName}
+            />
+          </React.Suspense>
+        )}
       </div>
   );
 
@@ -16525,35 +16666,37 @@ Atenciosamente,
         </header>
 
         <main className="flex-1 min-h-0 p-2.5 sm:p-3.5 max-w-[1440px] w-full mx-auto lg:overflow-hidden">
-          <AlmoxarifadoCounterView
-            items={counterItems}
-            transactions={counterTransactions}
-            setItems={setCounterItems}
-            setTransactions={setCounterTransactions}
-            loggedUser={loggedUser}
-            MACHINES_LIST={[
-              'Extrusora Cast 1',
-              'Extrusora Cast 2',
-              'Corte de Fita Lintech',
-              'Corte de Fita Wultec / Autech',
-              'Corte de Fita Ghezzi',
-              'Recicladora Erema',
-              'Geral / Oficina / Manutenção',
-            ]}
-            CATEGORIES={[
-              'Rolamentos',
-              'Fixadores & Parafusos',
-              'Conexões & Tubos',
-              'Mangueiras',
-              'Elétrica',
-              'Hidráulica',
-              'Pneumática',
-              'Ferramentas',
-              'Diversos',
-            ]}
-            openNewItemTrigger={counterNewItemTrigger}
-            focusCheckoutTrigger={counterFocusCheckoutTrigger}
-          />
+          <React.Suspense fallback={null}>
+            <AlmoxarifadoCounterView
+              items={counterItems}
+              transactions={counterTransactions}
+              setItems={setCounterItems}
+              setTransactions={setCounterTransactions}
+              loggedUser={loggedUser}
+              MACHINES_LIST={[
+                'Extrusora Cast 1',
+                'Extrusora Cast 2',
+                'Corte de Fita Lintech',
+                'Corte de Fita Wultec / Autech',
+                'Corte de Fita Ghezzi',
+                'Recicladora Erema',
+                'Geral / Oficina / Manutenção',
+              ]}
+              CATEGORIES={[
+                'Rolamentos',
+                'Fixadores & Parafusos',
+                'Conexões & Tubos',
+                'Mangueiras',
+                'Elétrica',
+                'Hidráulica',
+                'Pneumática',
+                'Ferramentas',
+                'Diversos',
+              ]}
+              openNewItemTrigger={counterNewItemTrigger}
+              focusCheckoutTrigger={counterFocusCheckoutTrigger}
+            />
+          </React.Suspense>
         </main>
 
         {/* Rodapé Padrão do Sistema */}
@@ -16587,12 +16730,16 @@ Atenciosamente,
           </div>
         </footer>
 
-        <SystemInfoModal
-          isOpen={isSystemInfoModalOpen}
-          onClose={() => setIsSystemInfoModalOpen(false)}
-          systemLogo={systemLogo}
-          systemName={systemName}
-        />
+        {isSystemInfoModalOpen && (
+          <React.Suspense fallback={null}>
+            <SystemInfoModal
+              isOpen={isSystemInfoModalOpen}
+              onClose={() => setIsSystemInfoModalOpen(false)}
+              systemLogo={systemLogo}
+              systemName={systemName}
+            />
+          </React.Suspense>
+        )}
       </div>
     );
   }
@@ -18034,16 +18181,20 @@ Atenciosamente,
 
       <main className="max-w-7xl mx-auto px-3 py-2 sm:px-5 sm:py-3 space-y-2.5 sm:space-y-3.5">
         {/* ==================== TRILHA DE NAVEGAÇÃO & PAINEL CONECTADO (SEMPRE VISÍVEL NO TOPO) ==================== */}
-        <InteractiveBreadcrumbs
-          activeTab={activeTab}
-          extrusionSubTab={extrusionSubTab}
-          dashboardSubTab={dashboardSubTab}
-          ribbonSubTab={ribbonSubTab}
-          ribbonDashboardSubTab={ribbonDashboardSubTab}
-          personnelSubView={personnelSubView}
-          maintenanceSubTab={maintenanceSubTab}
-          onNavigateTab={handleCommandPaletteNavigate}
-        />
+        <ErrorBoundary fallback={null}>
+          <React.Suspense fallback={null}>
+            <InteractiveBreadcrumbs
+              activeTab={activeTab}
+              extrusionSubTab={extrusionSubTab}
+              dashboardSubTab={dashboardSubTab}
+              ribbonSubTab={ribbonSubTab}
+              ribbonDashboardSubTab={ribbonDashboardSubTab}
+              personnelSubView={personnelSubView}
+              maintenanceSubTab={maintenanceSubTab}
+              onNavigateTab={handleCommandPaletteNavigate}
+            />
+          </React.Suspense>
+        </ErrorBoundary>
 
         {/* ==================== CARD DA FOTO DE CAPA (CONFIGURAÇÕES) ==================== */}
         {(activeTab === 'home' || !canViewHome) && (
@@ -18085,90 +18236,98 @@ Atenciosamente,
 
         {/* ==================== BARRA DE BOTÕES DOS MÓDULOS (VISÍVEL NO INÍCIO / SOME AO ENTRAR NOS MÓDULOS) ==================== */}
         {(activeTab === 'home' || !canViewHome) && (
-          <TopNavbar
-            activeTab={activeTab}
-            extrusionSubTab={extrusionSubTab}
-            dashboardSubTab={dashboardSubTab}
-            ribbonSubTab={ribbonSubTab}
-            ribbonDashboardSubTab={ribbonDashboardSubTab}
-            personnelSubView={personnelSubView}
-            maintenanceSubTab={maintenanceSubTab}
-            onNavigateHome={() => {
-              if (canViewHome) {
-                setActiveTab('home');
-              } else {
-                const landing = getInitialUserLanding(loggedUser?.permissions, isAdmin);
-                setActiveTab(landing.tab);
-                if (landing.extrusionSubTab) setExtrusionSubTab(landing.extrusionSubTab as any);
-                if (landing.dashboardSubTab) setDashboardSubTab(landing.dashboardSubTab as any);
-                if (landing.ribbonSubTab) setRibbonSubTab(landing.ribbonSubTab as any);
-                if (landing.ribbonDashboardSubTab) setRibbonDashboardSubTab(landing.ribbonDashboardSubTab as any);
-                if (landing.personnelSubView) setPersonnelSubView(landing.personnelSubView as any);
-                if (landing.maintenanceSubTab) setMaintenanceSubTab(landing.maintenanceSubTab as any);
-              }
-            }}
-            onNavigateExtrusion={(subTab, dashSubTab) => {
-              setActiveTab('extrusion');
-              setExtrusionSubTab(subTab as any);
-              if (dashSubTab) setDashboardSubTab(dashSubTab as any);
-            }}
-            onNavigateRibbon={(subTab, dashSubTab) => {
-              setActiveTab('ribbon');
-              setRibbonSubTab(subTab as any);
-              if (dashSubTab) setRibbonDashboardSubTab(dashSubTab as any);
-            }}
-            onNavigatePersonnel={(subView) => {
-              setActiveTab('personnel');
-              setPersonnelSubView(subView as any);
-            }}
-            onNavigateMaintenance={(subTab) => {
-              setActiveTab('maintenance');
-              setMaintenanceSubTab(subTab as any);
-            }}
-            onNavigateQuality={() => {
-              setActiveTab('quality');
-            }}
-            onNavigateProjection={() => {
-              setActiveTab('projection');
-              setIsTvProjectionActive(false);
-            }}
-            onOpenRibbonGoals={() => setIsRibbonGoalsModalOpen(true)}
-            onExportRibbonPDF={exportRibbonMonthlyReportToPDF}
-            onExportRibbonExcel={exportRibbonToExcel}
-            onOpenPersonnelFerias={() => setPersonnelStatModalType('ferias')}
-            isAdmin={isAdmin}
-            canViewHome={canViewHome}
-            userPerms={userPerms}
-            isReadOnlyAccount={isReadOnlyAccount}
-            totalFerias={totalFerias}
-          />
+          <ErrorBoundary fallback={null}>
+            <React.Suspense fallback={null}>
+              <TopNavbar
+                activeTab={activeTab}
+                extrusionSubTab={extrusionSubTab}
+                dashboardSubTab={dashboardSubTab}
+                ribbonSubTab={ribbonSubTab}
+                ribbonDashboardSubTab={ribbonDashboardSubTab}
+                personnelSubView={personnelSubView}
+                maintenanceSubTab={maintenanceSubTab}
+                onNavigateHome={() => {
+                  if (canViewHome) {
+                    setActiveTab('home');
+                  } else {
+                    const landing = getInitialUserLanding(loggedUser?.permissions, isAdmin);
+                    setActiveTab(landing.tab);
+                    if (landing.extrusionSubTab) setExtrusionSubTab(landing.extrusionSubTab as any);
+                    if (landing.dashboardSubTab) setDashboardSubTab(landing.dashboardSubTab as any);
+                    if (landing.ribbonSubTab) setRibbonSubTab(landing.ribbonSubTab as any);
+                    if (landing.ribbonDashboardSubTab) setRibbonDashboardSubTab(landing.ribbonDashboardSubTab as any);
+                    if (landing.personnelSubView) setPersonnelSubView(landing.personnelSubView as any);
+                    if (landing.maintenanceSubTab) setMaintenanceSubTab(landing.maintenanceSubTab as any);
+                  }
+                }}
+                onNavigateExtrusion={(subTab, dashSubTab) => {
+                  setActiveTab('extrusion');
+                  setExtrusionSubTab(subTab as any);
+                  if (dashSubTab) setDashboardSubTab(dashSubTab as any);
+                }}
+                onNavigateRibbon={(subTab, dashSubTab) => {
+                  setActiveTab('ribbon');
+                  setRibbonSubTab(subTab as any);
+                  if (dashSubTab) setRibbonDashboardSubTab(dashSubTab as any);
+                }}
+                onNavigatePersonnel={(subView) => {
+                  setActiveTab('personnel');
+                  setPersonnelSubView(subView as any);
+                }}
+                onNavigateMaintenance={(subTab) => {
+                  setActiveTab('maintenance');
+                  setMaintenanceSubTab(subTab as any);
+                }}
+                onNavigateQuality={() => {
+                  setActiveTab('quality');
+                }}
+                onNavigateProjection={() => {
+                  setActiveTab('projection');
+                  setIsTvProjectionActive(false);
+                }}
+                onOpenRibbonGoals={() => setIsRibbonGoalsModalOpen(true)}
+                onExportRibbonPDF={exportRibbonMonthlyReportToPDF}
+                onExportRibbonExcel={exportRibbonToExcel}
+                onOpenPersonnelFerias={() => setPersonnelStatModalType('ferias')}
+                isAdmin={isAdmin}
+                canViewHome={canViewHome}
+                userPerms={userPerms}
+                isReadOnlyAccount={isReadOnlyAccount}
+                totalFerias={totalFerias}
+              />
+            </React.Suspense>
+          </ErrorBoundary>
         )}
 
         {/* ==================== INÍCIO OPÇÃO 1: BENTO GRID INDUSTRIAL (DESFAZER: OPÇÃO 1) ==================== */}
         {activeTab === 'home' && canViewHome && (
-          <IndustrialBentoGrid
-            productionData={productionData}
-            ribbonEntries={ribbonEntries}
-            goals={goals}
-            ribbonGoals={ribbonGoals}
-            dashboardMonth={dashboardMonth}
-            filterDay={filterDay}
-            collaborators={collaborators}
-            employees={employees}
-            isAdmin={isAdmin}
-            userPerms={userPerms}
-            isReadOnlyAccount={isReadOnlyAccount}
-            canViewWeeklySummary={canViewWeeklySummary}
-            isOnline={isOnline}
-            isStandalone={isStandalone}
-            systemCoverImage={systemCoverImage}
-            onNavigateTab={handleCommandPaletteNavigate}
-            onOpenModal={handleCommandPaletteOpenModal}
-            onInstallClick={handleInstallClick}
-            onDownloadOeeReport={handleDownloadOeeReport}
-            setMaintenanceSubTab={setMaintenanceSubTab}
-            setMaintenanceInitialCreateOpen={setMaintenanceInitialCreateOpen}
-          />
+          <ErrorBoundary inline fallbackTitle="Painel inicial temporariamente indisponível">
+            <React.Suspense fallback={null}>
+              <IndustrialBentoGrid
+                productionData={productionData}
+                ribbonEntries={ribbonEntries}
+                goals={goals}
+                ribbonGoals={ribbonGoals}
+                dashboardMonth={dashboardMonth}
+                filterDay={filterDay}
+                collaborators={collaborators}
+                employees={employees}
+                isAdmin={isAdmin}
+                userPerms={userPerms}
+                isReadOnlyAccount={isReadOnlyAccount}
+                canViewWeeklySummary={canViewWeeklySummary}
+                isOnline={isOnline}
+                isStandalone={isStandalone}
+                systemCoverImage={systemCoverImage}
+                onNavigateTab={handleCommandPaletteNavigate}
+                onOpenModal={handleCommandPaletteOpenModal}
+                onInstallClick={handleInstallClick}
+                onDownloadOeeReport={handleDownloadOeeReport}
+                setMaintenanceSubTab={setMaintenanceSubTab}
+                setMaintenanceInitialCreateOpen={setMaintenanceInitialCreateOpen}
+              />
+            </React.Suspense>
+          </ErrorBoundary>
         )}
         {/* ==================== FIM OPÇÃO 1: BENTO GRID INDUSTRIAL (DESFAZER: OPÇÃO 1) ==================== */}
 
@@ -18819,15 +18978,17 @@ Atenciosamente,
               );
             })()}
 
-            <EcoBalanceCard
-              productionData={productionData}
-              dashboardMonth={dashboardMonth}
-              filterDay={filterDay}
-              ecoBalanceSettings={ecoBalanceSettings}
-              onSaveEcoBalanceSettings={handleSaveEcoBalanceSettings}
-              formatWeight={formatWeight}
-              isReadOnly={isReadOnlyAccount}
-            />
+            <React.Suspense fallback={null}>
+              <EcoBalanceCard
+                productionData={productionData}
+                dashboardMonth={dashboardMonth}
+                filterDay={filterDay}
+                ecoBalanceSettings={ecoBalanceSettings}
+                onSaveEcoBalanceSettings={handleSaveEcoBalanceSettings}
+                formatWeight={formatWeight}
+                isReadOnly={isReadOnlyAccount}
+              />
+            </React.Suspense>
           </div>
         )}
 
@@ -19170,11 +19331,15 @@ Atenciosamente,
                 setBiEndDate('');
               };
 
-              const exportOperatorsMetricsPDF = () => {
+              const exportOperatorsMetricsPDF = async () => {
                 if (isReadOnlyAccount) {
                   handleBlockedReadOnlyAction('Download Bloqueado', 'No Modo de Leitura não é permitido baixar ou exportar relatórios.');
                   return;
                 }
+                const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
+                  import('jspdf'),
+                  import('jspdf-autotable'),
+                ]);
                 const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
                 const pageWidth = doc.internal.pageSize.getWidth();
                 const pageHeight = doc.internal.pageSize.getHeight();
@@ -19352,11 +19517,15 @@ Atenciosamente,
                 });
               };
 
-              const exportSingleOperatorPDF = (operatorName: string) => {
+              const exportSingleOperatorPDF = async (operatorName: string) => {
                 if (isReadOnlyAccount) {
                   handleBlockedReadOnlyAction('Download Bloqueado', 'No Modo de Leitura não é permitido baixar ou exportar relatórios.');
                   return;
                 }
+                const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([
+                  import('jspdf'),
+                  import('jspdf-autotable'),
+                ]);
                 const opDataList = biFilteredData.filter(e => e.operator === operatorName);
                 
                 const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
@@ -23182,17 +23351,19 @@ Atenciosamente,
                         </div>
 
                         <div className="space-y-1.5">
-                          <ReasonInputWithSave
-                            label="Observações / Motivo da Máquina Parada *"
-                            value={ribbonNoWorkReason}
-                            onChange={(val) => setRibbonNoWorkReason(val)}
-                            category="fita_maquina_parada"
-                            placeholder="Ex: Falta de material (Jumbo), falta de energia, feriado, sem demanda..."
-                            multiline={false}
-                            inputClassName="!py-3.5 !text-sm sm:!text-base font-semibold rounded-xl !border-red-200"
-                            loggedUserName={loggedUser?.name || 'Sistema'}
-                            aiContext="Corte de Fita - Motivo da Máquina Parada"
-                          />
+                          <React.Suspense fallback={null}>
+                            <ReasonInputWithSave
+                              label="Observações / Motivo da Máquina Parada *"
+                              value={ribbonNoWorkReason}
+                              onChange={(val) => setRibbonNoWorkReason(val)}
+                              category="fita_maquina_parada"
+                              placeholder="Ex: Falta de material (Jumbo), falta de energia, feriado, sem demanda..."
+                              multiline={false}
+                              inputClassName="!py-3.5 !text-sm sm:!text-base font-semibold rounded-xl !border-red-200"
+                              loggedUserName={loggedUser?.name || 'Sistema'}
+                              aiContext="Corte de Fita - Motivo da Máquina Parada"
+                            />
+                          </React.Suspense>
                         </div>
                       </div>
                     )}
@@ -23308,20 +23479,22 @@ Atenciosamente,
                                   </label>
 
                                   <div className="space-y-1.5 pt-1">
-                                    <ReasonInputWithSave
-                                      label="Motivo / Observações da Manutenção *"
-                                      value={stop.explicacao || stop.motivo || ''}
-                                      onChange={(val) => {
-                                        handleUpdateRibbonStop('manutencao', stop.id, 'motivo', val);
-                                        handleUpdateRibbonStop('manutencao', stop.id, 'explicacao', val);
-                                      }}
-                                      category="fita_paradas_manutencao"
-                                      placeholder="Descreva a manutenção preventiva/corretiva ou selecione da relação..."
-                                      multiline={false}
-                                      inputClassName="!py-3 sm:!py-3.5 !text-sm sm:!text-base font-semibold rounded-xl"
-                                      loggedUserName={loggedUser?.name || 'Sistema'}
-                                      aiContext="Corte de Fita - Máquina em Manutenção"
-                                    />
+                                    <React.Suspense fallback={null}>
+                                      <ReasonInputWithSave
+                                        label="Motivo / Observações da Manutenção *"
+                                        value={stop.explicacao || stop.motivo || ''}
+                                        onChange={(val) => {
+                                          handleUpdateRibbonStop('manutencao', stop.id, 'motivo', val);
+                                          handleUpdateRibbonStop('manutencao', stop.id, 'explicacao', val);
+                                        }}
+                                        category="fita_paradas_manutencao"
+                                        placeholder="Descreva a manutenção preventiva/corretiva ou selecione da relação..."
+                                        multiline={false}
+                                        inputClassName="!py-3 sm:!py-3.5 !text-sm sm:!text-base font-semibold rounded-xl"
+                                        loggedUserName={loggedUser?.name || 'Sistema'}
+                                        aiContext="Corte de Fita - Máquina em Manutenção"
+                                      />
+                                    </React.Suspense>
                                   </div>
                                 </div>
                               );
@@ -24382,20 +24555,22 @@ Atenciosamente,
                                     </label>
 
                                     <div className="space-y-1.5 pt-1">
-                                      <ReasonInputWithSave
-                                        label="Motivo / Justificativa da Parada"
-                                        value={stop.explicacao || stop.motivo || ''}
-                                        onChange={(val) => {
-                                          handleUpdateRibbonStop('manutencao', stop.id, 'motivo', val);
-                                          handleUpdateRibbonStop('manutencao', stop.id, 'explicacao', val);
-                                        }}
-                                        category="fita_paradas_manutencao"
-                                        placeholder="Digite a justificativa da parada ou selecione da relação..."
-                                        multiline={false}
-                                        inputClassName="!py-3 sm:!py-3.5 !text-sm sm:!text-base font-semibold rounded-xl"
-                                        loggedUserName={loggedUser?.name || 'Sistema'}
-                                        aiContext="Corte de Fita - Parada de Manutenção"
-                                      />
+                                      <React.Suspense fallback={null}>
+                                        <ReasonInputWithSave
+                                          label="Motivo / Justificativa da Parada"
+                                          value={stop.explicacao || stop.motivo || ''}
+                                          onChange={(val) => {
+                                            handleUpdateRibbonStop('manutencao', stop.id, 'motivo', val);
+                                            handleUpdateRibbonStop('manutencao', stop.id, 'explicacao', val);
+                                          }}
+                                          category="fita_paradas_manutencao"
+                                          placeholder="Digite a justificativa da parada ou selecione da relação..."
+                                          multiline={false}
+                                          inputClassName="!py-3 sm:!py-3.5 !text-sm sm:!text-base font-semibold rounded-xl"
+                                          loggedUserName={loggedUser?.name || 'Sistema'}
+                                          aiContext="Corte de Fita - Parada de Manutenção"
+                                        />
+                                      </React.Suspense>
                                     </div>
                                   </div>
                                 );
@@ -24494,20 +24669,22 @@ Atenciosamente,
                                     </label>
 
                                     <div className="space-y-1.5 pt-1">
-                                      <ReasonInputWithSave
-                                        label="Motivo / Justificativa da Parada"
-                                        value={stop.explicacao || stop.motivo || ''}
-                                        onChange={(val) => {
-                                          handleUpdateRibbonStop('processo', stop.id, 'motivo', val);
-                                          handleUpdateRibbonStop('processo', stop.id, 'explicacao', val);
-                                        }}
-                                        category="fita_paradas_processo"
-                                        placeholder="Digite a justificativa da parada ou selecione da relação..."
-                                        multiline={false}
-                                        inputClassName="!py-3 sm:!py-3.5 !text-sm sm:!text-base font-semibold rounded-xl"
-                                        loggedUserName={loggedUser?.name || 'Sistema'}
-                                        aiContext="Corte de Fita - Parada de Processo"
-                                      />
+                                      <React.Suspense fallback={null}>
+                                        <ReasonInputWithSave
+                                          label="Motivo / Justificativa da Parada"
+                                          value={stop.explicacao || stop.motivo || ''}
+                                          onChange={(val) => {
+                                            handleUpdateRibbonStop('processo', stop.id, 'motivo', val);
+                                            handleUpdateRibbonStop('processo', stop.id, 'explicacao', val);
+                                          }}
+                                          category="fita_paradas_processo"
+                                          placeholder="Digite a justificativa da parada ou selecione da relação..."
+                                          multiline={false}
+                                          inputClassName="!py-3 sm:!py-3.5 !text-sm sm:!text-base font-semibold rounded-xl"
+                                          loggedUserName={loggedUser?.name || 'Sistema'}
+                                          aiContext="Corte de Fita - Parada de Processo"
+                                        />
+                                      </React.Suspense>
                                     </div>
                                   </div>
                                 );
@@ -24606,20 +24783,22 @@ Atenciosamente,
                                     </label>
 
                                     <div className="space-y-1.5 pt-1">
-                                      <ReasonInputWithSave
-                                        label="Motivo / Justificativa da Parada"
-                                        value={stop.explicacao || stop.motivo || ''}
-                                        onChange={(val) => {
-                                          handleUpdateRibbonStop('outros', stop.id, 'motivo', val);
-                                          handleUpdateRibbonStop('outros', stop.id, 'explicacao', val);
-                                        }}
-                                        category="fita_paradas_outros"
-                                        placeholder="Digite a justificativa da parada ou selecione da relação..."
-                                        multiline={false}
-                                        inputClassName="!py-3 sm:!py-3.5 !text-sm sm:!text-base font-semibold rounded-xl"
-                                        loggedUserName={loggedUser?.name || 'Sistema'}
-                                        aiContext="Corte de Fita - Outras Paradas"
-                                      />
+                                      <React.Suspense fallback={null}>
+                                        <ReasonInputWithSave
+                                          label="Motivo / Justificativa da Parada"
+                                          value={stop.explicacao || stop.motivo || ''}
+                                          onChange={(val) => {
+                                            handleUpdateRibbonStop('outros', stop.id, 'motivo', val);
+                                            handleUpdateRibbonStop('outros', stop.id, 'explicacao', val);
+                                          }}
+                                          category="fita_paradas_outros"
+                                          placeholder="Digite a justificativa da parada ou selecione da relação..."
+                                          multiline={false}
+                                          inputClassName="!py-3 sm:!py-3.5 !text-sm sm:!text-base font-semibold rounded-xl"
+                                          loggedUserName={loggedUser?.name || 'Sistema'}
+                                          aiContext="Corte de Fita - Outras Paradas"
+                                        />
+                                      </React.Suspense>
                                     </div>
                                   </div>
                                 );
@@ -24734,17 +24913,19 @@ Atenciosamente,
                             </div>
 
                             <div className="space-y-1.5 pt-1">
-                              <ReasonInputWithSave
-                                label="Observações Gerais"
-                                value={ribbonGeneralObservation}
-                                onChange={setRibbonGeneralObservation}
-                                category="fita_observacoes_gerais"
-                                placeholder="Ex: Operador trabalhou sozinho das 12:00 às 14:00 porque o auxiliar foi ajudar em outra máquina..."
-                                multiline={true}
-                                inputClassName="!py-3 !text-sm sm:!text-base font-semibold rounded-xl"
-                                loggedUserName={loggedUser?.name || 'Sistema'}
-                                aiContext="Corte de Fita - Observações Gerais (Operador sozinho / Redução parcial de ritmo)"
-                              />
+                              <React.Suspense fallback={null}>
+                                <ReasonInputWithSave
+                                  label="Observações Gerais"
+                                  value={ribbonGeneralObservation}
+                                  onChange={setRibbonGeneralObservation}
+                                  category="fita_observacoes_gerais"
+                                  placeholder="Ex: Operador trabalhou sozinho das 12:00 às 14:00 porque o auxiliar foi ajudar em outra máquina..."
+                                  multiline={true}
+                                  inputClassName="!py-3 !text-sm sm:!text-base font-semibold rounded-xl"
+                                  loggedUserName={loggedUser?.name || 'Sistema'}
+                                  aiContext="Corte de Fita - Observações Gerais (Operador sozinho / Redução parcial de ritmo)"
+                                />
+                              </React.Suspense>
                             </div>
                           </div>
 
@@ -24982,10 +25163,12 @@ Atenciosamente,
 
             {/* Conditional Subtab Layout */}
             {ribbonSubTab === 'productivity' ? (
-              <RibbonMachineProductivity
-                isReadOnlyAccount={isReadOnlyAccount}
-                onBlockedReadOnlyAction={handleBlockedReadOnlyAction}
-              />
+              <React.Suspense fallback={null}>
+                <RibbonMachineProductivity
+                  isReadOnlyAccount={isReadOnlyAccount}
+                  onBlockedReadOnlyAction={handleBlockedReadOnlyAction}
+                />
+              </React.Suspense>
             ) : ribbonSubTab === 'dashboard' ? (
               <div className="space-y-6 animate-in fade-in duration-300">
                 
@@ -25034,12 +25217,14 @@ Atenciosamente,
                                 </span>
                               </div>
                               <div className="flex items-baseline justify-end gap-1.5">
-                                <span className="text-2xl sm:text-3xl font-black">
-                                  <AnimatedCounter value={ribbonDashboardStats.month} suffix=" m²" />
-                                </span>
-                                <span className="text-sm font-bold text-sky-300">
-                                  / <AnimatedCounter value={(ribbonDashboardStats.month / Math.max(1, ribbonDashboardStats.goal)) * 100} decimals={1} suffix="%" />
-                                </span>
+                                <React.Suspense fallback={<span className="text-2xl sm:text-3xl font-black">{Math.round(ribbonDashboardStats.month).toLocaleString('pt-BR')} m²</span>}>
+                                  <span className="text-2xl sm:text-3xl font-black">
+                                    <AnimatedCounter value={ribbonDashboardStats.month} suffix=" m²" />
+                                  </span>
+                                  <span className="text-sm font-bold text-sky-300">
+                                    / <AnimatedCounter value={(ribbonDashboardStats.month / Math.max(1, ribbonDashboardStats.goal)) * 100} decimals={1} suffix="%" />
+                                  </span>
+                                </React.Suspense>
                               </div>
                             </div>
                             <div className="w-11 h-11 bg-white/10 rounded-2xl flex items-center justify-center border border-white/20 shrink-0">
@@ -25078,12 +25263,14 @@ Atenciosamente,
                               {/* M² e Porcentagem */}
                               <div className="flex items-baseline justify-between mb-4">
                                 <div className="flex items-baseline gap-1.5">
-                                  <span className="text-2xl sm:text-3xl font-black text-white">
-                                    <AnimatedCounter value={m.month} suffix=" m²" />
-                                  </span>
-                                  <span className="text-xs font-bold text-sky-300">
-                                    / <AnimatedCounter value={m.percent} decimals={1} suffix="%" />
-                                  </span>
+                                  <React.Suspense fallback={<span className="text-2xl sm:text-3xl font-black text-white">{Math.round(m.month).toLocaleString('pt-BR')} m²</span>}>
+                                    <span className="text-2xl sm:text-3xl font-black text-white">
+                                      <AnimatedCounter value={m.month} suffix=" m²" />
+                                    </span>
+                                    <span className="text-xs font-bold text-sky-300">
+                                      / <AnimatedCounter value={m.percent} decimals={1} suffix="%" />
+                                    </span>
+                                  </React.Suspense>
                                 </div>
                                 <div className="text-right">
                                   <span className="text-[9px] font-black opacity-70 uppercase tracking-wider block">
@@ -27724,7 +27911,8 @@ Atenciosamente,
         )}
 
         {activeTab === 'personnel' && (
-          personnelSubView === 'vacations' ? (
+          <React.Suspense fallback={null}>
+          {personnelSubView === 'vacations' ? (
             <VacationPlanning
               employees={employees}
               vacations={vacations}
@@ -28643,156 +28831,165 @@ Atenciosamente,
               )}
             </div>
           </div>
-        )
+        )}
+        </React.Suspense>
       )}
 
         {activeTab === 'evaluations' && (
-          <EvaluationsTab
-            dashboardMonth={dashboardMonth}
-            collaborators={collaborators}
-            evalSelectedOperator={evalSelectedOperator}
-            setEvalSelectedOperator={setEvalSelectedOperator}
-            promotionTimeframe={promotionTimeframe}
-            setPromotionTimeframe={setPromotionTimeframe}
-            exportPromotionEvaluationPDF={exportPromotionEvaluationPDF}
-            isCreatingOpSheet={isCreatingOpSheet}
-            setIsCreatingOpSheet={setIsCreatingOpSheet}
-            newSheetEmployeeId={newSheetEmployeeId}
-            setNewSheetEmployeeId={setNewSheetEmployeeId}
-            newSheetInstructor={newSheetInstructor}
-            setNewSheetInstructor={setNewSheetInstructor}
-            newSheetStartDate={newSheetStartDate}
-            setNewSheetStartDate={setNewSheetStartDate}
-            operatorTrainingSheets={operatorTrainingSheets}
-            activeOpSheet={activeOpSheet}
-            setActiveOpSheet={setActiveOpSheet}
-            handleSaveOperatorTrainingSheet={handleSaveOperatorTrainingSheet}
-            confirmDeleteOperatorTrainingSheet={confirmDeleteOperatorTrainingSheet}
-            TRAINING_MODULES={TRAINING_MODULES}
-            onClose={() => { setActiveTab('personnel'); setPersonnelSubView('board'); }}
-          />
+          <React.Suspense fallback={null}>
+            <EvaluationsTab
+              dashboardMonth={dashboardMonth}
+              collaborators={collaborators}
+              evalSelectedOperator={evalSelectedOperator}
+              setEvalSelectedOperator={setEvalSelectedOperator}
+              promotionTimeframe={promotionTimeframe}
+              setPromotionTimeframe={setPromotionTimeframe}
+              exportPromotionEvaluationPDF={exportPromotionEvaluationPDF}
+              isCreatingOpSheet={isCreatingOpSheet}
+              setIsCreatingOpSheet={setIsCreatingOpSheet}
+              newSheetEmployeeId={newSheetEmployeeId}
+              setNewSheetEmployeeId={setNewSheetEmployeeId}
+              newSheetInstructor={newSheetInstructor}
+              setNewSheetInstructor={setNewSheetInstructor}
+              newSheetStartDate={newSheetStartDate}
+              setNewSheetStartDate={setNewSheetStartDate}
+              operatorTrainingSheets={operatorTrainingSheets}
+              activeOpSheet={activeOpSheet}
+              setActiveOpSheet={setActiveOpSheet}
+              handleSaveOperatorTrainingSheet={handleSaveOperatorTrainingSheet}
+              confirmDeleteOperatorTrainingSheet={confirmDeleteOperatorTrainingSheet}
+              TRAINING_MODULES={TRAINING_MODULES}
+              onClose={() => { setActiveTab('personnel'); setPersonnelSubView('board'); }}
+            />
+          </React.Suspense>
         )}
 
         {activeTab === 'maintenance' && (
-          <MaintenanceTab
-            setPdfModal={setPdfModal}
-            loggedUser={loggedUser}
-            employees={employees}
-            isReadOnly={isReadOnlyAccount}
-            onBlockedAction={handleBlockedReadOnlyAction}
-            initialSubTab={maintenanceSubTab}
-            initialCreateRequestOpen={maintenanceInitialCreateOpen}
-            onConsumeCreateRequestOpen={() => setMaintenanceInitialCreateOpen(false)}
-            canViewRequests={isAdmin || !!userPerms.maintenance.requests}
-            canViewAnalytics={isAdmin || !!userPerms.maintenance.analytics}
-            canViewInventory={isAdmin || !!userPerms.maintenance.inventory}
-            canViewCounter={!!userPerms.maintenance.counter}
-            canCreateRequest={isAdmin || (!!userPerms.maintenance.newRequest && !isReadOnlyAccount)}
-            canEditRequest={isAdmin || (!!userPerms.maintenance.editRequest && !isReadOnlyAccount)}
-            canDeleteRequest={isAdmin || (!!userPerms.maintenance.deleteRequest && !isReadOnlyAccount)}
-            canViewMachineStops={isAdmin || !!userPerms.maintenance.machineStops}
-            canExportPdf={isAdmin || !!userPerms.maintenance.exportPdf}
-            canSendOutlook={isAdmin || (!!userPerms.maintenance.sendOutlook && !isReadOnlyAccount)}
-            productionData={productionData}
-            ribbonEntries={ribbonEntries}
-            availableShifts={availableShifts}
-            dashboardMonth={dashboardMonth}
-            systemLogo={systemLogo || undefined}
-            systemName={systemName}
-          />
+          <React.Suspense fallback={null}>
+            <MaintenanceTab
+              setPdfModal={setPdfModal}
+              loggedUser={loggedUser}
+              employees={employees}
+              isReadOnly={isReadOnlyAccount}
+              onBlockedAction={handleBlockedReadOnlyAction}
+              initialSubTab={maintenanceSubTab}
+              initialCreateRequestOpen={maintenanceInitialCreateOpen}
+              onConsumeCreateRequestOpen={() => setMaintenanceInitialCreateOpen(false)}
+              canViewRequests={isAdmin || !!userPerms.maintenance.requests}
+              canViewAnalytics={isAdmin || !!userPerms.maintenance.analytics}
+              canViewInventory={isAdmin || !!userPerms.maintenance.inventory}
+              canViewCounter={!!userPerms.maintenance.counter}
+              canCreateRequest={isAdmin || (!!userPerms.maintenance.newRequest && !isReadOnlyAccount)}
+              canEditRequest={isAdmin || (!!userPerms.maintenance.editRequest && !isReadOnlyAccount)}
+              canDeleteRequest={isAdmin || (!!userPerms.maintenance.deleteRequest && !isReadOnlyAccount)}
+              canViewMachineStops={isAdmin || !!userPerms.maintenance.machineStops}
+              canExportPdf={isAdmin || !!userPerms.maintenance.exportPdf}
+              canSendOutlook={isAdmin || (!!userPerms.maintenance.sendOutlook && !isReadOnlyAccount)}
+              productionData={productionData}
+              ribbonEntries={ribbonEntries}
+              availableShifts={availableShifts}
+              dashboardMonth={dashboardMonth}
+              systemLogo={systemLogo || undefined}
+              systemName={systemName}
+            />
+          </React.Suspense>
         )}
 
         {activeTab === 'quality' && (
-          <QualityManagementTab
-            entries={qualityOccurrences}
-            onOpenNewLaunch={() => {
-              if (isReadOnlyAccount || (!isAdmin && !userPerms.quality?.newEntry)) {
-                handleBlockedReadOnlyAction(
-                  'Lançamento Bloqueado',
-                  'Seu perfil não possui permissão para criar lançamentos de qualidade.'
-                );
-                return;
-              }
-              handleOpenQualityNewLaunch();
-            }}
-            onEditEntry={(entry) => {
-              if (isReadOnlyAccount || (!isAdmin && !userPerms.quality?.editEntry)) {
-                handleBlockedReadOnlyAction(
-                  'Edição Bloqueada',
-                  'Seu perfil não possui permissão para editar lançamentos de qualidade.'
-                );
-                return;
-              }
-              handleEditQualityOccurrence(entry);
-            }}
-            onDeleteEntry={(id) => {
-              if (isReadOnlyAccount || (!isAdmin && !userPerms.quality?.deleteEntry)) {
-                handleBlockedReadOnlyAction(
-                  'Exclusão Bloqueada',
-                  'Seu perfil não possui permissão para excluir lançamentos de qualidade.'
-                );
-                return;
-              }
-              handleDeleteQualityOccurrence(id);
-            }}
-            canCreate={isAdmin || (!!userPerms.quality?.newEntry && !isReadOnlyAccount)}
-            canEdit={isAdmin || (!!userPerms.quality?.editEntry && !isReadOnlyAccount)}
-            canDelete={isAdmin || (!!userPerms.quality?.deleteEntry && !isReadOnlyAccount)}
-            canExport={isAdmin || !!userPerms.quality?.exportExcel}
-            isReadOnly={isReadOnlyAccount}
-          />
+          <React.Suspense fallback={null}>
+            <QualityManagementTab
+              entries={qualityOccurrences}
+              onOpenNewLaunch={() => {
+                if (isReadOnlyAccount || (!isAdmin && !userPerms.quality?.newEntry)) {
+                  handleBlockedReadOnlyAction(
+                    'Lançamento Bloqueado',
+                    'Seu perfil não possui permissão para criar lançamentos de qualidade.'
+                  );
+                  return;
+                }
+                handleOpenQualityNewLaunch();
+              }}
+              onEditEntry={(entry) => {
+                if (isReadOnlyAccount || (!isAdmin && !userPerms.quality?.editEntry)) {
+                  handleBlockedReadOnlyAction(
+                    'Edição Bloqueada',
+                    'Seu perfil não possui permissão para editar lançamentos de qualidade.'
+                  );
+                  return;
+                }
+                handleEditQualityOccurrence(entry);
+              }}
+              onDeleteEntry={(id) => {
+                if (isReadOnlyAccount || (!isAdmin && !userPerms.quality?.deleteEntry)) {
+                  handleBlockedReadOnlyAction(
+                    'Exclusão Bloqueada',
+                    'Seu perfil não possui permissão para excluir lançamentos de qualidade.'
+                  );
+                  return;
+                }
+                handleDeleteQualityOccurrence(id);
+              }}
+              canCreate={isAdmin || (!!userPerms.quality?.newEntry && !isReadOnlyAccount)}
+              canEdit={isAdmin || (!!userPerms.quality?.editEntry && !isReadOnlyAccount)}
+              canDelete={isAdmin || (!!userPerms.quality?.deleteEntry && !isReadOnlyAccount)}
+              canExport={isAdmin || !!userPerms.quality?.exportExcel}
+              isReadOnly={isReadOnlyAccount}
+            />
+          </React.Suspense>
         )}
 
         {(activeTab === 'projection' || isScreensaverActive || isTvProjectionActive) && (
-          <ProjectionDashboard
-            productionData={productionData}
-            ribbonEntries={ribbonEntries}
-            goals={goals}
-            eremaGoals={eremaGoals}
-            ribbonGoals={ribbonGoals}
-            extrusionWasteLimit={extrusionWasteLimit}
-            extrusionWasteLimits={extrusionWasteLimits}
-            dashboardMonth={dashboardMonth}
-            availableShifts={availableShifts}
-            collaborators={collaborators}
-            systemName={systemName}
-            systemLogo={systemLogo || undefined}
-            canViewWeeklySummary={canViewWeeklySummary}
-            canManageRhNotices={isAdmin || (!isReadOnlyAccount && !!userPerms.projection?.manageRhNotices)}
-            canManageSafetyNotices={isAdmin || (!isReadOnlyAccount && !!userPerms.projection?.manageSafetyNotices)}
-            onClose={() => {
-              if (isScreensaverActive) {
+          <React.Suspense fallback={null}>
+            <ProjectionDashboard
+              productionData={productionData}
+              ribbonEntries={ribbonEntries}
+              goals={goals}
+              eremaGoals={eremaGoals}
+              ribbonGoals={ribbonGoals}
+              extrusionWasteLimit={extrusionWasteLimit}
+              extrusionWasteLimits={extrusionWasteLimits}
+              dashboardMonth={dashboardMonth}
+              availableShifts={availableShifts}
+              collaborators={collaborators}
+              systemName={systemName}
+              systemLogo={systemLogo || undefined}
+              canViewWeeklySummary={canViewWeeklySummary}
+              canManageRhNotices={isAdmin || (!isReadOnlyAccount && !!userPerms.projection?.manageRhNotices)}
+              canManageSafetyNotices={isAdmin || (!isReadOnlyAccount && !!userPerms.projection?.manageSafetyNotices)}
+              onClose={() => {
+                if (isScreensaverActive) {
+                  setIsScreensaverActive(false);
+                  lastUserActivityRef.current = Date.now();
+                } else if (isTvProjectionActive) {
+                  setIsTvProjectionActive(false);
+                } else {
+                  setActiveTab('home');
+                }
+              }}
+              isScreensaver={isScreensaverActive}
+              onExitScreensaver={() => {
                 setIsScreensaverActive(false);
                 lastUserActivityRef.current = Date.now();
-              } else if (isTvProjectionActive) {
-                setIsTvProjectionActive(false);
-              } else {
-                setActiveTab('home');
-              }
-            }}
-            isScreensaver={isScreensaverActive}
-            onExitScreensaver={() => {
-              setIsScreensaverActive(false);
-              lastUserActivityRef.current = Date.now();
-            }}
-            isTvMode={isTvProjectionActive || isScreensaverActive}
-            operatorPenalties={operatorPenalties}
-            onAddPenalty={handleAddPenalty}
-            onDeletePenalty={handleDeletePenalty}
-            employees={employees}
-            companyNotices={companyNotices}
-            onSaveNotice={handleSaveNotice}
-            onDeleteNotice={handleDeleteNotice}
-            isReadOnly={isReadOnlyAccount}
-            onBlockedAction={handleBlockedReadOnlyAction}
-            isAdmin={isAdmin}
-            slideOrder={projectionSlideOrder}
-            onChangeSlideOrder={isAdmin ? handleChangeProjectionSlideOrder : undefined}
-            archivedSlides={projectionArchivedSlides}
-            onChangeArchivedSlides={isAdmin ? handleChangeProjectionArchivedSlides : undefined}
-            slideDuration={projectionSlideDuration}
-            onChangeSlideDuration={isAdmin ? handleChangeProjectionSlideDuration : undefined}
-          />
+              }}
+              isTvMode={isTvProjectionActive || isScreensaverActive}
+              operatorPenalties={operatorPenalties}
+              onAddPenalty={handleAddPenalty}
+              onDeletePenalty={handleDeletePenalty}
+              employees={employees}
+              companyNotices={companyNotices}
+              onSaveNotice={handleSaveNotice}
+              onDeleteNotice={handleDeleteNotice}
+              isReadOnly={isReadOnlyAccount}
+              onBlockedAction={handleBlockedReadOnlyAction}
+              isAdmin={isAdmin}
+              slideOrder={projectionSlideOrder}
+              onChangeSlideOrder={isAdmin ? handleChangeProjectionSlideOrder : undefined}
+              archivedSlides={projectionArchivedSlides}
+              onChangeArchivedSlides={isAdmin ? handleChangeProjectionArchivedSlides : undefined}
+              slideDuration={projectionSlideDuration}
+              onChangeSlideDuration={isAdmin ? handleChangeProjectionSlideDuration : undefined}
+            />
+          </React.Suspense>
         )}
 
 
@@ -28827,12 +29024,16 @@ Atenciosamente,
       </footer>
 
       {/* Modal Informativo Sobre o Sistema / Versão 2.0.0 */}
-      <SystemInfoModal
-        isOpen={isSystemInfoModalOpen}
-        onClose={() => setIsSystemInfoModalOpen(false)}
-        systemLogo={systemLogo}
-        systemName={systemName}
-      />
+      {isSystemInfoModalOpen && (
+        <React.Suspense fallback={null}>
+          <SystemInfoModal
+            isOpen={isSystemInfoModalOpen}
+            onClose={() => setIsSystemInfoModalOpen(false)}
+            systemLogo={systemLogo}
+            systemName={systemName}
+          />
+        </React.Suspense>
+      )}
 
       {/* Modal de Detalhes do Colaborador (Popup Informativo) */}
       {isDetailModalOpen && employeeDetailData && (
@@ -29021,80 +29222,88 @@ Atenciosamente,
         </div>
       )}
 
-      <SettingsModal 
-        isOpen={isSettingsModalOpen} 
-        onClose={() => setIsSettingsModalOpen(false)}
-        onSave={handleSaveSettings}
-        activeTab={activeSettingsTab}
-        setActiveTab={setActiveSettingsTab}
-        filterOperator={filterOperator}
-        setFilterOperator={setFilterOperator}
-        filterDay={filterDay}
-        setFilterDay={setFilterDay}
-        filterStartDate={filterStartDate}
-        setFilterStartDate={setFilterStartDate}
-        filterEndDate={filterEndDate}
-        setFilterEndDate={setFilterEndDate}
-        dashboardMonth={dashboardMonth}
-        setDashboardMonth={setDashboardMonth}
-        operators={activeOperators}
-        goals={goals}
-        setGoals={setGoals}
-        extrusionWasteLimit={extrusionWasteLimit}
-        setExtrusionWasteLimit={setExtrusionWasteLimit}
-        extrusionWasteLimits={extrusionWasteLimits}
-        setExtrusionWasteLimits={setExtrusionWasteLimits}
-        eremaGoals={eremaGoals}
-        setEremaGoals={setEremaGoals}
-        ribbonGoals={ribbonGoals}
-        setRibbonGoals={setRibbonGoals}
-        setIsUserManagementOpen={setIsUserManagementOpen}
-        setIsDowntimeReasonsModalOpen={setIsDowntimeReasonsModalOpen}
-        setIsDowntimeAnalyticsModalOpen={setIsDowntimeAnalyticsModalOpen}
-        setIsOperatorModalOpen={setIsOperatorModalOpen}
-        setIsRoleModalOpen={setIsRoleModalOpen}
-        setIsShiftModalOpen={setIsShiftModalOpen}
-        setIsPermissionModalOpen={setIsPermissionModalOpen}
-        downloadBackup={downloadBackup}
-        onExportOfficialExcel={() => {
-          setOfficialExcelYear(dashboardMonth?.slice(0, 4) || String(new Date().getFullYear()));
-          setIsOfficialExcelModalOpen(true);
-        }}
-        handleRestoreData={handleRestoreData}
-        handleSyncLocalToCloud={handleSyncLocalToCloud}
-        openConfirm={openConfirm}
-        isInitializing={isInitializing}
-        fileInputRef={fileInputRef}
-        systemName={systemName}
-        setSystemName={setSystemName}
-        loginSystemName={loginSystemName}
-        setLoginSystemName={setLoginSystemName}
-        loginSystemSubtitle={loginSystemSubtitle}
-        setLoginSystemSubtitle={setLoginSystemSubtitle}
-        systemLogo={systemLogo}
-        setSystemLogo={setSystemLogo}
-        systemCoverImage={systemCoverImage}
-        setSystemCoverImage={setSystemCoverImage}
-        chartPdfLogo={chartPdfLogo}
-        setChartPdfLogo={setChartPdfLogo}
-        isAdminUser={loggedUser.registration === '1010' || loggedUser.role === 'Administrador'}
-        currentUserRegistration={loggedUser.registration}
-        isInstallable={isInstallable}
-        isStandalone={isStandalone}
-        isIOS={isIOS}
-        handleInstallClick={handleInstallClick}
-        setShowInstallExperience={setShowInstallExperience}
-        onTriggerUpdateNotification={handleTriggerUpdateNotification}
-        screensaverSettings={screensaverSettings}
-        setScreensaverSettings={setScreensaverSettings}
-        onTriggerScreensaverTest={() => setIsScreensaverActive(true)}
-        settingsPerms={userPerms.settings}
-      />
+      {isSettingsModalOpen && (
+        <React.Suspense fallback={null}>
+          <SettingsModal 
+            isOpen={isSettingsModalOpen} 
+            onClose={() => setIsSettingsModalOpen(false)}
+            onSave={handleSaveSettings}
+            activeTab={activeSettingsTab}
+            setActiveTab={setActiveSettingsTab}
+            filterOperator={filterOperator}
+            setFilterOperator={setFilterOperator}
+            filterDay={filterDay}
+            setFilterDay={setFilterDay}
+            filterStartDate={filterStartDate}
+            setFilterStartDate={setFilterStartDate}
+            filterEndDate={filterEndDate}
+            setFilterEndDate={setFilterEndDate}
+            dashboardMonth={dashboardMonth}
+            setDashboardMonth={setDashboardMonth}
+            operators={activeOperators}
+            goals={goals}
+            setGoals={setGoals}
+            extrusionWasteLimit={extrusionWasteLimit}
+            setExtrusionWasteLimit={setExtrusionWasteLimit}
+            extrusionWasteLimits={extrusionWasteLimits}
+            setExtrusionWasteLimits={setExtrusionWasteLimits}
+            eremaGoals={eremaGoals}
+            setEremaGoals={setEremaGoals}
+            ribbonGoals={ribbonGoals}
+            setRibbonGoals={setRibbonGoals}
+            setIsUserManagementOpen={setIsUserManagementOpen}
+            setIsDowntimeReasonsModalOpen={setIsDowntimeReasonsModalOpen}
+            setIsDowntimeAnalyticsModalOpen={setIsDowntimeAnalyticsModalOpen}
+            setIsOperatorModalOpen={setIsOperatorModalOpen}
+            setIsRoleModalOpen={setIsRoleModalOpen}
+            setIsShiftModalOpen={setIsShiftModalOpen}
+            setIsPermissionModalOpen={setIsPermissionModalOpen}
+            downloadBackup={downloadBackup}
+            onExportOfficialExcel={() => {
+              setOfficialExcelYear(dashboardMonth?.slice(0, 4) || String(new Date().getFullYear()));
+              setIsOfficialExcelModalOpen(true);
+            }}
+            handleRestoreData={handleRestoreData}
+            handleSyncLocalToCloud={handleSyncLocalToCloud}
+            openConfirm={openConfirm}
+            isInitializing={isInitializing}
+            fileInputRef={fileInputRef}
+            systemName={systemName}
+            setSystemName={setSystemName}
+            loginSystemName={loginSystemName}
+            setLoginSystemName={setLoginSystemName}
+            loginSystemSubtitle={loginSystemSubtitle}
+            setLoginSystemSubtitle={setLoginSystemSubtitle}
+            systemLogo={systemLogo}
+            setSystemLogo={setSystemLogo}
+            systemCoverImage={systemCoverImage}
+            setSystemCoverImage={setSystemCoverImage}
+            chartPdfLogo={chartPdfLogo}
+            setChartPdfLogo={setChartPdfLogo}
+            isAdminUser={loggedUser.registration === '1010' || loggedUser.role === 'Administrador'}
+            currentUserRegistration={loggedUser.registration}
+            isInstallable={isInstallable}
+            isStandalone={isStandalone}
+            isIOS={isIOS}
+            handleInstallClick={handleInstallClick}
+            setShowInstallExperience={setShowInstallExperience}
+            onTriggerUpdateNotification={handleTriggerUpdateNotification}
+            screensaverSettings={screensaverSettings}
+            setScreensaverSettings={setScreensaverSettings}
+            onTriggerScreensaverTest={() => setIsScreensaverActive(true)}
+            settingsPerms={userPerms.settings}
+          />
+        </React.Suspense>
+      )}
 
-      <PermissionOverlay 
-        isOpen={isPermissionModalOpen}
-        onClose={() => setIsPermissionModalOpen(false)}
-      />
+      {isPermissionModalOpen && (
+        <React.Suspense fallback={null}>
+          <PermissionOverlay 
+            isOpen={isPermissionModalOpen}
+            onClose={() => setIsPermissionModalOpen(false)}
+          />
+        </React.Suspense>
+      )}
 
       <input type="file" ref={fileInputRef} onChange={(e) => {
         const file = e.target.files?.[0];
@@ -29289,39 +29498,49 @@ Atenciosamente,
         )}
       </AnimatePresence>
 
-      <QualityLaunchModal
-        isOpen={isQualityModalOpen}
-        onClose={() => {
-          setIsQualityModalOpen(false);
-          setEditingQualityEntry(null);
-        }}
-        onSave={(entry) => {
-          const canSaveThisQuality = isAdmin || (!isReadOnlyAccount && (editingQualityEntry ? !!userPerms.quality?.editEntry : !!userPerms.quality?.newEntry));
-          if (!canSaveThisQuality) {
-            handleBlockedReadOnlyAction(
-              'Lançamento Bloqueado',
-              'Seu perfil não possui permissão para salvar dados de qualidade.'
-            );
-            setIsQualityModalOpen(false);
-            setEditingQualityEntry(null);
-            return;
-          }
-          handleSaveQualityOccurrence(entry);
-        }}
-        editingEntry={editingQualityEntry}
-        existingEntries={qualityOccurrences}
-        loggedUserName={loggedUser?.name || 'Sistema'}
-      />
+      {isQualityModalOpen && (
+        <React.Suspense fallback={null}>
+          <QualityLaunchModal
+            isOpen={isQualityModalOpen}
+            onClose={() => {
+              setIsQualityModalOpen(false);
+              setEditingQualityEntry(null);
+            }}
+            onSave={(entry) => {
+              const canSaveThisQuality = isAdmin || (!isReadOnlyAccount && (editingQualityEntry ? !!userPerms.quality?.editEntry : !!userPerms.quality?.newEntry));
+              if (!canSaveThisQuality) {
+                handleBlockedReadOnlyAction(
+                  'Lançamento Bloqueado',
+                  'Seu perfil não possui permissão para salvar dados de qualidade.'
+                );
+                setIsQualityModalOpen(false);
+                setEditingQualityEntry(null);
+                return;
+              }
+              handleSaveQualityOccurrence(entry);
+            }}
+            editingEntry={editingQualityEntry}
+            existingEntries={qualityOccurrences}
+            loggedUserName={loggedUser?.name || 'Sistema'}
+          />
+        </React.Suspense>
+      )}
 
-      <ExtruderRecipePreviewModal
-        isOpen={Boolean(recipePreviewEntry)}
-        onClose={() => setRecipePreviewEntry(null)}
-        title={`Receita / Insumos — ${recipePreviewEntry?.machine || ''}`}
-        subtitle={recipePreviewEntry ? `${formatDateBR(recipePreviewEntry.date)} • ${recipePreviewEntry.shift} • ${recipePreviewEntry.operator}` : ''}
-        recipes={recipePreviewEntry?.extruderRecipes || []}
-      />
+      {Boolean(recipePreviewEntry) && (
+        <React.Suspense fallback={null}>
+          <ExtruderRecipePreviewModal
+            isOpen={Boolean(recipePreviewEntry)}
+            onClose={() => setRecipePreviewEntry(null)}
+            title={`Receita / Insumos — ${recipePreviewEntry?.machine || ''}`}
+            subtitle={recipePreviewEntry ? `${formatDateBR(recipePreviewEntry.date)} • ${recipePreviewEntry.shift} • ${recipePreviewEntry.operator}` : ''}
+            recipes={recipePreviewEntry?.extruderRecipes || []}
+          />
+        </React.Suspense>
+      )}
 
-      <LaunchModal isOpen={isModalOpen} onClose={() => { setIsModalOpen(false); setEditingEntry(null); }} onSave={async (e) => {
+      {isModalOpen && (
+        <React.Suspense fallback={null}>
+          <LaunchModal isOpen={isModalOpen} onClose={() => { setIsModalOpen(false); setEditingEntry(null); }} onSave={async (e) => {
         if (isReadOnlyAccount || !canEditProduction) {
           handleBlockedReadOnlyAction(
             'Lançamento Bloqueado',
@@ -29443,8 +29662,12 @@ Atenciosamente,
         }
         setEditingEntry(null);
       }} collaborators={collaborators} employees={employees} vacations={vacations} activeMachines={launchModalMachines} presetMachine={launchModalPresetMachine} availableShifts={availableShifts} initialData={editingEntry} dashboardMonth={dashboardMonth} productionEntries={productionData} ribbonEntries={ribbonEntries} isReadOnly={isReadOnlyAccount} />
+        </React.Suspense>
+      )}
 
-      <EmployeeModal isOpen={isEmployeeModalOpen} onClose={() => { setIsEmployeeModalOpen(false); setSelectedEmployee(null); setSelectedSlot(null); }} onSave={async (data, action, details) => {
+      {isEmployeeModalOpen && (
+        <React.Suspense fallback={null}>
+          <EmployeeModal isOpen={isEmployeeModalOpen} onClose={() => { setIsEmployeeModalOpen(false); setSelectedEmployee(null); setSelectedSlot(null); }} onSave={async (data, action, details) => {
           if (isReadOnlyAccount || !canManagePersonnel) {
             handleBlockedReadOnlyAction(
               'Ação Bloqueada',
@@ -29594,25 +29817,31 @@ Atenciosamente,
             console.error(error);
           }
       }} availableShifts={availableShifts} availableMachines={activeMachines} availableRoles={availableRoles} collaborators={collaborators} customSectors={customSectors} initialData={selectedEmployee} slotInfo={selectedSlot} />
+        </React.Suspense>
+      )}
 
-      <ShiftModal isOpen={isShiftModalOpen} onClose={() => setIsShiftModalOpen(false)} onSave={async (s) => {
-        if (isReadOnlyAccount || !canManageSettings) {
-          handleBlockedReadOnlyAction(
-            'Ação Bloqueada',
-            'O Modo de Leitura é exclusivo para consulta. Não é permitido criar ou alterar turnos.'
-          );
-          setIsShiftModalOpen(false);
-          return;
-        }
-        try {
-          const shiftId = Math.random().toString(36).substr(2, 9);
-          const newShift = { ...s, id: shiftId, userId: currentUser?.uid || 'system' };
-          await saveShiftToSupabase(newShift);
-          setAvailableShifts(prev => [...prev, newShift as unknown as Shift]);
-        } catch (error) {
-          console.error(error);
-        }
-      }} />
+      {isShiftModalOpen && (
+        <React.Suspense fallback={null}>
+          <ShiftModal isOpen={isShiftModalOpen} onClose={() => setIsShiftModalOpen(false)} onSave={async (s) => {
+            if (isReadOnlyAccount || !canManageSettings) {
+              handleBlockedReadOnlyAction(
+                'Ação Bloqueada',
+                'O Modo de Leitura é exclusivo para consulta. Não é permitido criar ou alterar turnos.'
+              );
+              setIsShiftModalOpen(false);
+              return;
+            }
+            try {
+              const shiftId = Math.random().toString(36).substr(2, 9);
+              const newShift = { ...s, id: shiftId, userId: currentUser?.uid || 'system' };
+              await saveShiftToSupabase(newShift);
+              setAvailableShifts(prev => [...prev, newShift as unknown as Shift]);
+            } catch (error) {
+              console.error(error);
+            }
+          }} />
+        </React.Suspense>
+      )}
 
       {/* Pill Flutuante de Alerta de Atualização Pendente (quando adiado) */}
       {isUpdateAvailable && updateDismissed && (
@@ -29626,141 +29855,170 @@ Atenciosamente,
         </div>
       )}
 
-      <UpdateModal
-        isOpen={isUpdateAvailable && !updateDismissed}
-        updateNotes={updateNotes}
-        versionTag={updateVersionTag}
-        onClose={() => {
-          setUpdateDismissed(true);
-          dismissVersion(updateVersionTag || 'dismissed');
-        }}
-        onUpdate={() => {
-          executeAppUpdate();
-        }}
-      />
-      <HistoryModal isOpen={isHistoryModalOpen} onClose={() => setIsHistoryModalOpen(false)} logs={personnelLogs} />
-      <TrainingModal
-        isOpen={isTrainingModalOpen}
-        onClose={() => setIsTrainingModalOpen(false)}
-        collaborators={collaborators}
-        employees={employees}
-        records={trainingRecords}
-        onSave={handleSaveTraining}
-        onDelete={(id) => {
-          openConfirm(
-            'Excluir Ficha',
-            'Tem certeza que deseja excluir esta ficha de treinamento permanentemente?',
-            () => handleDeleteTraining(id)
-          );
-        }}
-        onEditTemplate={() => setIsTemplateModalOpen(true)}
-      />
+      {isUpdateAvailable && !updateDismissed && (
+        <React.Suspense fallback={null}>
+          <UpdateModal
+            isOpen={isUpdateAvailable && !updateDismissed}
+            updateNotes={updateNotes}
+            versionTag={updateVersionTag}
+            onClose={() => {
+              setUpdateDismissed(true);
+              dismissVersion(updateVersionTag || 'dismissed');
+            }}
+            onUpdate={() => {
+              executeAppUpdate();
+            }}
+          />
+        </React.Suspense>
+      )}
+      {isHistoryModalOpen && (
+        <React.Suspense fallback={null}>
+          <HistoryModal isOpen={isHistoryModalOpen} onClose={() => setIsHistoryModalOpen(false)} logs={personnelLogs} />
+        </React.Suspense>
+      )}
+      {isTrainingModalOpen && (
+        <React.Suspense fallback={null}>
+          <TrainingModal
+            isOpen={isTrainingModalOpen}
+            onClose={() => setIsTrainingModalOpen(false)}
+            collaborators={collaborators}
+            employees={employees}
+            records={trainingRecords}
+            onSave={handleSaveTraining}
+            onDelete={(id) => {
+              openConfirm(
+                'Excluir Ficha',
+                'Tem certeza que deseja excluir esta ficha de treinamento permanentemente?',
+                () => handleDeleteTraining(id)
+              );
+            }}
+            onEditTemplate={() => setIsTemplateModalOpen(true)}
+          />
+        </React.Suspense>
+      )}
 
-      <TrainingTemplateModal
-        isOpen={isTemplateModalOpen}
-        onClose={() => setIsTemplateModalOpen(false)}
-        template={trainingTemplate}
-        onSave={handleSaveTrainingTemplate}
-      />
+      {isTemplateModalOpen && (
+        <React.Suspense fallback={null}>
+          <TrainingTemplateModal
+            isOpen={isTemplateModalOpen}
+            onClose={() => setIsTemplateModalOpen(false)}
+            template={trainingTemplate}
+            onSave={handleSaveTrainingTemplate}
+          />
+        </React.Suspense>
+      )}
 
-      <UserManagementModal
-        isOpen={isUserManagementOpen}
-        onClose={() => setIsUserManagementOpen(false)}
-        users={systemUsers}
-        onUpdateUsers={setSystemUsers}
-        availableRoles={availableRoles}
-        collaborators={collaborators}
-        loggedUser={loggedUser}
-        setLoggedUser={setLoggedUser}
-        onForceLogoutAllDevices={handleForceLogoutAllDevices}
-      />
-
-      <ActiveUsersModal
-        isOpen={isActiveUsersModalOpen}
-        onClose={() => setIsActiveUsersModalOpen(false)}
-        activeSessions={activeSessions}
-        accessLogs={accessLogs}
-        activityLogs={activityLogs}
-        onDisconnectUser={handleDisconnectUser}
-        onClearHistory={isAdmin ? handleClearAccessLogs : undefined}
-        onClearActivities={isAdmin ? handleClearActivities : undefined}
-        currentUserId={loggedUser?.id || loggedUser?.registration}
-        isAdmin={isAdmin}
-      />
-      <QuickAllocationModal
-        isOpen={isQuickAllocModalOpen}
-        onClose={() => setIsQuickAllocModalOpen(false)}
-        defaultSector={quickAllocSector}
-        collaborators={collaborators}
-        availableRoles={availableRoles}
-        availableShifts={availableShifts.map(s => s.name)}
-        machines={activeMachines}
-        customSectors={customSectors}
-        onAdd={async (newEmp) => {
-          if (isReadOnlyAccount || !canManagePersonnel) {
-            handleBlockedReadOnlyAction(
-              'Ação Bloqueada',
-              'O Modo de Leitura é exclusivo para consulta. Não é permitido adicionar colaboradores.'
-            );
-            setIsQuickAllocModalOpen(false);
-            return;
-          }
-          try {
-            const id = Math.random().toString(36).substring(2, 15);
-            const now = new Date().toISOString();
-            const empData = {
-              ...newEmp,
-              id,
-              userId: currentUser?.uid || 'system',
-              updatedAt: now
-            };
-            await saveEmployeeToSupabase(cleanUndefined(empData));
-
-            const logId = Math.random().toString(36).substring(2, 15);
-            const logObj: PersonnelLog = {
-              id: logId,
-              userId: currentUser?.uid || 'system',
-              date: now,
-              employeeName: newEmp.name,
-              action: 'Contratação' as any,
-              details: `Inclusão rápida via Quadro de Pessoal (${newEmp.sector} - ${newEmp.machine})`,
-              user: loggedUser?.name || 'Sistema'
-            };
-            setPersonnelLogs(prev => [logObj, ...prev]);
-            await savePersonnelLogToSupabase(cleanUndefined(logObj));
-
-            const simulatedEmps = [...employees, empData as Employee];
-            setEmployees(simulatedEmps);
-            await syncOperatorsSetting(simulatedEmps);
-          } catch (err) {
-            console.error(err);
-          }
-        }}
-      />
-      {isSupabaseModalOpen && (
-        <SupabaseModal
-          isOpen={isSupabaseModalOpen}
-          onClose={() => setIsSupabaseModalOpen(false)}
-          productionEntries={productionData}
-          employees={employees}
+      {isUserManagementOpen && (
+        <UserManagementModal
+          isOpen={isUserManagementOpen}
+          onClose={() => setIsUserManagementOpen(false)}
+          users={systemUsers}
+          onUpdateUsers={setSystemUsers}
+          availableRoles={availableRoles}
           collaborators={collaborators}
-          shifts={availableShifts}
-          personnelLogs={personnelLogs}
-          settings={{
-            global: { operators, availableRoles, goals },
-            training_template: trainingTemplate
-          }}
-          companyNotices={companyNotices}
-          trainingRecords={trainingRecords}
-          operatorTrainingSheets={operatorTrainingSheets}
-          operatorPenalties={operatorPenalties}
-          ribbonEntries={ribbonEntries}
-          onShowToast={(msg) => addNotification(msg)}
+          loggedUser={loggedUser}
+          setLoggedUser={setLoggedUser}
+          onForceLogoutAllDevices={handleForceLogoutAllDevices}
         />
+      )}
+
+      {isActiveUsersModalOpen && (
+        <React.Suspense fallback={null}>
+          <ActiveUsersModal
+            isOpen={isActiveUsersModalOpen}
+            onClose={() => setIsActiveUsersModalOpen(false)}
+            activeSessions={activeSessions}
+            accessLogs={accessLogs}
+            activityLogs={activityLogs}
+            onDisconnectUser={handleDisconnectUser}
+            onClearHistory={isAdmin ? handleClearAccessLogs : undefined}
+            onClearActivities={isAdmin ? handleClearActivities : undefined}
+            currentUserId={loggedUser?.id || loggedUser?.registration}
+            isAdmin={isAdmin}
+          />
+        </React.Suspense>
+      )}
+      {isQuickAllocModalOpen && (
+        <React.Suspense fallback={null}>
+          <QuickAllocationModal
+            isOpen={isQuickAllocModalOpen}
+            onClose={() => setIsQuickAllocModalOpen(false)}
+            defaultSector={quickAllocSector}
+            collaborators={collaborators}
+            availableRoles={availableRoles}
+            availableShifts={availableShifts.map(s => s.name)}
+            machines={activeMachines}
+            customSectors={customSectors}
+            onAdd={async (newEmp) => {
+              if (isReadOnlyAccount || !canManagePersonnel) {
+                handleBlockedReadOnlyAction(
+                  'Ação Bloqueada',
+                  'O Modo de Leitura é exclusivo para consulta. Não é permitido adicionar colaboradores.'
+                );
+                setIsQuickAllocModalOpen(false);
+                return;
+              }
+              try {
+                const id = Math.random().toString(36).substring(2, 15);
+                const now = new Date().toISOString();
+                const empData = {
+                  ...newEmp,
+                  id,
+                  userId: currentUser?.uid || 'system',
+                  updatedAt: now
+                };
+                await saveEmployeeToSupabase(cleanUndefined(empData));
+
+                const logId = Math.random().toString(36).substring(2, 15);
+                const logObj: PersonnelLog = {
+                  id: logId,
+                  userId: currentUser?.uid || 'system',
+                  date: now,
+                  employeeName: newEmp.name,
+                  action: 'Contratação' as any,
+                  details: `Inclusão rápida via Quadro de Pessoal (${newEmp.sector} - ${newEmp.machine})`,
+                  user: loggedUser?.name || 'Sistema'
+                };
+                setPersonnelLogs(prev => [logObj, ...prev]);
+                await savePersonnelLogToSupabase(cleanUndefined(logObj));
+
+                const simulatedEmps = [...employees, empData as Employee];
+                setEmployees(simulatedEmps);
+                await syncOperatorsSetting(simulatedEmps);
+              } catch (err) {
+                console.error(err);
+              }
+            }}
+          />
+        </React.Suspense>
+      )}
+      {isSupabaseModalOpen && (
+        <React.Suspense fallback={null}>
+          <SupabaseModal
+            isOpen={isSupabaseModalOpen}
+            onClose={() => setIsSupabaseModalOpen(false)}
+            productionEntries={productionData}
+            employees={employees}
+            collaborators={collaborators}
+            shifts={availableShifts}
+            personnelLogs={personnelLogs}
+            settings={{
+              global: { operators, availableRoles, goals },
+              training_template: trainingTemplate
+            }}
+            companyNotices={companyNotices}
+            trainingRecords={trainingRecords}
+            operatorTrainingSheets={operatorTrainingSheets}
+            operatorPenalties={operatorPenalties}
+            ribbonEntries={ribbonEntries}
+            onShowToast={(msg) => addNotification(msg)}
+          />
+        </React.Suspense>
       )}
       {isDatabaseModalOpen && (
         <ErrorBoundary fallbackTitle="Base de Dados de Pessoal" onClose={() => setIsDatabaseModalOpen(false)}>
-          <DatabaseModal
+          <React.Suspense fallback={null}>
+            <DatabaseModal
             isOpen={isDatabaseModalOpen}
             onClose={() => setIsDatabaseModalOpen(false)}
             employees={employees || []}
@@ -29939,134 +30197,169 @@ Atenciosamente,
             onDeleteCollaborator={handleDeleteCollaborator}
             onCleanDuplicateCollaborators={handleCleanDuplicateCollaborators}
           />
+          </React.Suspense>
         </ErrorBoundary>
       )}
-      <WeeklyProductionSummaryModal
-        isOpen={isWeeklySummaryOpen}
-        onClose={() => setIsWeeklySummaryOpen(false)}
-        productionData={productionData}
-        ribbonData={ribbonEntries}
-        employees={employees}
-        isReadOnly={isReadOnlyAccount}
-        canView={canViewWeeklySummary}
-        onBlockedAction={handleBlockedReadOnlyAction}
-        setPdfModal={setPdfModal}
-      />
-      <DowntimeReasonsModal
-        isOpen={isDowntimeReasonsModalOpen}
-        onClose={() => setIsDowntimeReasonsModalOpen(false)}
-      />
-      <DowntimeAnalyticsModal
-        isOpen={isDowntimeAnalyticsModalOpen}
-        onClose={() => setIsDowntimeAnalyticsModalOpen(false)}
-        productionData={productionData}
-        ribbonEntries={ribbonEntries}
-      />
-      <Cast1CalculatorModal
-        isOpen={isCast1CalculatorOpen}
-        onClose={() => setIsCast1CalculatorOpen(false)}
-        systemLogo={systemLogo}
-      />
+      {isWeeklySummaryOpen && (
+        <React.Suspense fallback={null}>
+          <WeeklyProductionSummaryModal
+            isOpen={isWeeklySummaryOpen}
+            onClose={() => setIsWeeklySummaryOpen(false)}
+            productionData={productionData}
+            ribbonData={ribbonEntries}
+            employees={employees}
+            isReadOnly={isReadOnlyAccount}
+            canView={canViewWeeklySummary}
+            onBlockedAction={handleBlockedReadOnlyAction}
+            setPdfModal={setPdfModal}
+          />
+        </React.Suspense>
+      )}
+      {isDowntimeReasonsModalOpen && (
+        <React.Suspense fallback={null}>
+          <DowntimeReasonsModal
+            isOpen={isDowntimeReasonsModalOpen}
+            onClose={() => setIsDowntimeReasonsModalOpen(false)}
+          />
+        </React.Suspense>
+      )}
+      {isDowntimeAnalyticsModalOpen && (
+        <React.Suspense fallback={null}>
+          <DowntimeAnalyticsModal
+            isOpen={isDowntimeAnalyticsModalOpen}
+            onClose={() => setIsDowntimeAnalyticsModalOpen(false)}
+            productionData={productionData}
+            ribbonEntries={ribbonEntries}
+          />
+        </React.Suspense>
+      )}
+      {isCast1CalculatorOpen && (
+        <React.Suspense fallback={null}>
+          <Cast1CalculatorModal
+            isOpen={isCast1CalculatorOpen}
+            onClose={() => setIsCast1CalculatorOpen(false)}
+            systemLogo={systemLogo}
+          />
+        </React.Suspense>
+      )}
       {isCollaboratorModalOpen && (
         <div className="fixed inset-0 z-[300]">
-          <CollaboratorModal
-            isOpen={isCollaboratorModalOpen}
-            onClose={() => { setIsCollaboratorModalOpen(false); setSelectedCollaborator(null); }}
-            onSave={handleSaveCollaborator}
-            initialData={selectedCollaborator}
-            availableRoles={availableRoles}
-            existingCollaborators={collaborators}
-          />
+          <React.Suspense fallback={null}>
+            <CollaboratorModal
+              isOpen={isCollaboratorModalOpen}
+              onClose={() => { setIsCollaboratorModalOpen(false); setSelectedCollaborator(null); }}
+              onSave={handleSaveCollaborator}
+              initialData={selectedCollaborator}
+              availableRoles={availableRoles}
+              existingCollaborators={collaborators}
+            />
+          </React.Suspense>
         </div>
       )}
-      <RecentCollaboratorsModal
-        isOpen={isRecentCollaboratorsModalOpen}
-        onClose={() => setIsRecentCollaboratorsModalOpen(false)}
-        collaborators={unallocatedRecentCollaborators}
-        onSelectToAllocate={(col) => {
-          setIsRecentCollaboratorsModalOpen(false);
-          setSelectedEmployee({
-            id: '',
-            name: col.name,
-            role: col.role,
-            registration: col.registration,
-            collaboratorId: col.id,
-            sector: 'Extrusão',
-            machine: activeMachines[0] || 'Cast 1',
-            shift: availableShifts[0]?.name || 'Diurno 1',
-            status: 'Ativo',
-            updatedAt: new Date().toISOString()
-          } as any);
-          setSelectedSlot({
-            sector: 'Extrusão',
-            machine: activeMachines[0] || 'Cast 1',
-            shift: availableShifts[0]?.name || 'Diurno 1',
-            role: col.role || 'Operador 1'
-          });
-          setIsEmployeeModalOpen(true);
-        }}
-        onEditCollaborator={(col) => {
-          setIsRecentCollaboratorsModalOpen(false);
-          setSelectedCollaborator(col);
-          setIsCollaboratorModalOpen(true);
-        }}
-        isReadOnly={isReadOnlyAccount || (!isAdmin && !userPerms.personnel.manage)}
-      />
-      <PersonnelStatModal
-        isOpen={!!personnelStatModalType}
-        onClose={() => setPersonnelStatModalType(null)}
-        type={personnelStatModalType}
-        employees={employees}
-        vacancies={vacanciesDetailedList}
-        customSectors={customSectors}
-        onManageVacation={(emp) => handleOpenVacationReturnModal(emp)}
-        onSelectVacancy={(v) => {
-          setPersonnelStatModalType(null);
-          setSelectedSlot({
-            sector: v.sector,
-            machine: v.machine,
-            shift: v.shift,
-            role: v.role,
-            dismissedId: v.dismissedId,
-            dismissedName: v.dismissedName,
-            dismissedReason: v.dismissedReason
-          });
-          setIsEmployeeModalOpen(true);
-        }}
-        onDeleteVacancy={(v) => {
-          if (!canManagePersonnel) return;
-          const disEmp = v.dismissedId ? employees.find(e => e.id === v.dismissedId) : undefined;
-          handleDeleteVacancySlot(v.sector, v.machine, v.shift, v.role, undefined, disEmp);
-        }}
-      />
-      <SectorModal
-        isOpen={isSectorModalOpen}
-        onClose={() => {
-          setIsSectorModalOpen(false);
-          setSelectedSectorForEdit(null);
-        }}
-        onSave={handleSaveCustomSector}
-        onDelete={handleDeleteCustomSector}
-        initialData={selectedSectorForEdit}
-        existingSectorNames={['Liderança', 'Extrusão', 'Reciclagem', 'Fita', ...customSectors.map(s => s.name)]}
-        allocatedEmployeesCount={employees.filter(e => selectedSectorForEdit && normalize(e.sector) === normalize(selectedSectorForEdit.name) && isEmployed(e.status)).length}
-      />
+      {isRecentCollaboratorsModalOpen && (
+        <React.Suspense fallback={null}>
+          <RecentCollaboratorsModal
+            isOpen={isRecentCollaboratorsModalOpen}
+            onClose={() => setIsRecentCollaboratorsModalOpen(false)}
+            collaborators={unallocatedRecentCollaborators}
+            onSelectToAllocate={(col) => {
+              setIsRecentCollaboratorsModalOpen(false);
+              setSelectedEmployee({
+                id: '',
+                name: col.name,
+                role: col.role,
+                registration: col.registration,
+                collaboratorId: col.id,
+                sector: 'Extrusão',
+                machine: activeMachines[0] || 'Cast 1',
+                shift: availableShifts[0]?.name || 'Diurno 1',
+                status: 'Ativo',
+                updatedAt: new Date().toISOString()
+              } as any);
+              setSelectedSlot({
+                sector: 'Extrusão',
+                machine: activeMachines[0] || 'Cast 1',
+                shift: availableShifts[0]?.name || 'Diurno 1',
+                role: col.role || 'Operador 1'
+              });
+              setIsEmployeeModalOpen(true);
+            }}
+            onEditCollaborator={(col) => {
+              setIsRecentCollaboratorsModalOpen(false);
+              setSelectedCollaborator(col);
+              setIsCollaboratorModalOpen(true);
+            }}
+            isReadOnly={isReadOnlyAccount || (!isAdmin && !userPerms.personnel.manage)}
+          />
+        </React.Suspense>
+      )}
+      {!!personnelStatModalType && (
+        <React.Suspense fallback={null}>
+          <PersonnelStatModal
+            isOpen={!!personnelStatModalType}
+            onClose={() => setPersonnelStatModalType(null)}
+            type={personnelStatModalType}
+            employees={employees}
+            vacancies={vacanciesDetailedList}
+            customSectors={customSectors}
+            onManageVacation={(emp) => handleOpenVacationReturnModal(emp)}
+            onSelectVacancy={(v) => {
+              setPersonnelStatModalType(null);
+              setSelectedSlot({
+                sector: v.sector,
+                machine: v.machine,
+                shift: v.shift,
+                role: v.role,
+                dismissedId: v.dismissedId,
+                dismissedName: v.dismissedName,
+                dismissedReason: v.dismissedReason
+              });
+              setIsEmployeeModalOpen(true);
+            }}
+            onDeleteVacancy={(v) => {
+              if (!canManagePersonnel) return;
+              const disEmp = v.dismissedId ? employees.find(e => e.id === v.dismissedId) : undefined;
+              handleDeleteVacancySlot(v.sector, v.machine, v.shift, v.role, undefined, disEmp);
+            }}
+          />
+        </React.Suspense>
+      )}
+      {isSectorModalOpen && (
+        <React.Suspense fallback={null}>
+          <SectorModal
+            isOpen={isSectorModalOpen}
+            onClose={() => {
+              setIsSectorModalOpen(false);
+              setSelectedSectorForEdit(null);
+            }}
+            onSave={handleSaveCustomSector}
+            onDelete={handleDeleteCustomSector}
+            initialData={selectedSectorForEdit}
+            existingSectorNames={['Liderança', 'Extrusão', 'Reciclagem', 'Fita', ...customSectors.map(s => s.name)]}
+            allocatedEmployeesCount={employees.filter(e => selectedSectorForEdit && normalize(e.sector) === normalize(selectedSectorForEdit.name) && isEmployed(e.status)).length}
+          />
+        </React.Suspense>
+      )}
 
-      <VacationReturnModal
-        isOpen={isVacationReturnModalOpen}
-        onClose={() => {
-          setIsVacationReturnModalOpen(false);
-          setVacationReturnEmployee(null);
-          setVacationReturnSubstitute(null);
-        }}
-        employee={vacationReturnEmployee}
-        substituteEmployee={vacationReturnSubstitute}
-        onSaveReturnDate={handleSaveReturnDate}
-        onEndVacation={handleEndVacation}
-        onAssignSubstitute={(subId) => vacationReturnEmployee ? handleAssignSubstitute(vacationReturnEmployee.id, subId) : Promise.resolve()}
-        availableEmployees={employees}
-        canManage={canManagePersonnel}
-      />
+      {isVacationReturnModalOpen && (
+        <React.Suspense fallback={null}>
+          <VacationReturnModal
+            isOpen={isVacationReturnModalOpen}
+            onClose={() => {
+              setIsVacationReturnModalOpen(false);
+              setVacationReturnEmployee(null);
+              setVacationReturnSubstitute(null);
+            }}
+            employee={vacationReturnEmployee}
+            substituteEmployee={vacationReturnSubstitute}
+            onSaveReturnDate={handleSaveReturnDate}
+            onEndVacation={handleEndVacation}
+            onAssignSubstitute={(subId) => vacationReturnEmployee ? handleAssignSubstitute(vacationReturnEmployee.id, subId) : Promise.resolve()}
+            availableEmployees={employees}
+            canManage={canManagePersonnel}
+          />
+        </React.Suspense>
+      )}
 
       {/* Fila Offline Supabase: aparece apenas quando houver registros locais pendentes de reenvio */}
       {pendingOutboxCount > 0 && !isExternalTvView && !isExternalTvRoute() && (
@@ -30561,18 +30854,22 @@ Atenciosamente,
         </div>
       )}
 
-      <ConfirmDialog
-        isOpen={confirmDialog.isOpen}
-        title={confirmDialog.title}
-        message={confirmDialog.message}
-        onConfirm={confirmDialog.onConfirm}
-        onClose={() => setConfirmDialog(prev => ({ ...prev, isOpen: false }))}
-        type={confirmDialog.type}
-      />
+      {confirmDialog.isOpen && (
+        <React.Suspense fallback={null}>
+          <ConfirmDialog
+            isOpen={confirmDialog.isOpen}
+            title={confirmDialog.title}
+            message={confirmDialog.message}
+            onConfirm={confirmDialog.onConfirm}
+            onClose={() => setConfirmDialog(prev => ({ ...prev, isOpen: false }))}
+            type={confirmDialog.type}
+          />
+        </React.Suspense>
+      )}
 
       {/* Modal do Relatório Anual de Processo (PDF Padrão Manupackaging) */}
       {isAnnualReportModalOpen && (() => {
-        const availableYears = getAvailableReportYears(productionData, ribbonEntries);
+        const availableYears = getAvailableReportYearsLocal(productionData, ribbonEntries);
         const yearPrefix = `${annualReportYear}-`;
         const yrExt = productionData.filter(e => e && typeof e.date === 'string' && e.date.startsWith(yearPrefix));
         const yrRib = ribbonEntries.filter(e => e && typeof e.date === 'string' && e.date.startsWith(yearPrefix));
@@ -30713,7 +31010,7 @@ Atenciosamente,
 
       {/* Modal de Exportação Excel Completo (.xlsx) e Sincronização Automática (Power Query) */}
       {isOfficialExcelModalOpen && (() => {
-        const availableYears = getAvailableReportYears(productionData, ribbonEntries);
+        const availableYears = getAvailableReportYearsLocal(productionData, ribbonEntries);
         const filterDateFn = (d?: string) => {
           if (!d) return false;
           if (officialExcelScope === 'year') return d.startsWith(`${officialExcelYear}-`);
@@ -30922,12 +31219,14 @@ Atenciosamente,
                     </div>
                   </>
                 ) : (
-                  <ExcelSyncPanel
-                    isAdminUser={loggedUser.registration === '1010' || loggedUser.role === 'Administrador'}
-                    currentUserRegistration={loggedUser.registration}
-                    onExportCompleteExcel={handleExportOfficialExcelDatabase}
-                    isExportingExcel={isExportingOfficialExcel}
-                  />
+                  <React.Suspense fallback={null}>
+                    <ExcelSyncPanel
+                      isAdminUser={loggedUser.registration === '1010' || loggedUser.role === 'Administrador'}
+                      currentUserRegistration={loggedUser.registration}
+                      onExportCompleteExcel={handleExportOfficialExcelDatabase}
+                      isExportingExcel={isExportingOfficialExcel}
+                    />
+                  </React.Suspense>
                 )}
               </div>
             </div>
@@ -30935,145 +31234,177 @@ Atenciosamente,
         );
       })()}
 
-      <PdfChoiceModal
-        isOpen={pdfModal.isOpen}
-        title={pdfModal.title}
-        isReadOnly={isReadOnlyAccount}
-        onBlockedDownload={() => {
-          handleBlockedReadOnlyAction(
-            'Download Bloqueado',
-            'O download de relatórios e documentos em PDF não é permitido no Modo de Leitura. O arquivo foi aberto para visualização interna protegida no sistema.'
-          );
-        }}
-        onClose={() => setPdfModal(prev => ({ ...prev, isOpen: false }))}
-        onDownload={() => {
-          if (isReadOnlyAccount) {
-            handleBlockedReadOnlyAction(
-              'Download Bloqueado',
-              'O download de relatórios em PDF não é permitido no Modo de Leitura. O documento foi aberto para visualização interna no sistema.'
-            );
-            setPdfModal(prev => ({ ...prev, isOpen: false }));
-            setIsInternalPdfViewerOpen(true);
-            return;
-          }
-          if (pdfModal.doc) {
-            pdfModal.doc.save(pdfModal.filename);
-          }
-        }}
-        onView={() => {
-          setPdfModal(prev => ({ ...prev, isOpen: false }));
-          setIsInternalPdfViewerOpen(true);
-        }}
-      />
+      {pdfModal.isOpen && (
+        <React.Suspense fallback={null}>
+          <PdfChoiceModal
+            isOpen={pdfModal.isOpen}
+            title={pdfModal.title}
+            isReadOnly={isReadOnlyAccount}
+            onBlockedDownload={() => {
+              handleBlockedReadOnlyAction(
+                'Download Bloqueado',
+                'O download de relatórios e documentos em PDF não é permitido no Modo de Leitura. O arquivo foi aberto para visualização interna protegida no sistema.'
+              );
+            }}
+            onClose={() => setPdfModal(prev => ({ ...prev, isOpen: false }))}
+            onDownload={() => {
+              if (isReadOnlyAccount) {
+                handleBlockedReadOnlyAction(
+                  'Download Bloqueado',
+                  'O download de relatórios em PDF não é permitido no Modo de Leitura. O documento foi aberto para visualização interna no sistema.'
+                );
+                setPdfModal(prev => ({ ...prev, isOpen: false }));
+                setIsInternalPdfViewerOpen(true);
+                return;
+              }
+              if (pdfModal.doc) {
+                pdfModal.doc.save(pdfModal.filename);
+              }
+            }}
+            onView={() => {
+              setPdfModal(prev => ({ ...prev, isOpen: false }));
+              setIsInternalPdfViewerOpen(true);
+            }}
+          />
+        </React.Suspense>
+      )}
 
-      <InternalPdfViewerModal
-        isOpen={isInternalPdfViewerOpen}
-        onClose={() => setIsInternalPdfViewerOpen(false)}
-        doc={pdfModal.doc}
-        filename={pdfModal.filename}
-        title={pdfModal.title}
-        isReadOnly={isReadOnlyAccount}
-        onDownload={() => {
-          if (!isReadOnlyAccount && pdfModal.doc) {
-            pdfModal.doc.save(pdfModal.filename);
-          }
-        }}
-      />
+      {isInternalPdfViewerOpen && (
+        <React.Suspense fallback={null}>
+          <InternalPdfViewerModal
+            isOpen={isInternalPdfViewerOpen}
+            onClose={() => setIsInternalPdfViewerOpen(false)}
+            doc={pdfModal.doc}
+            filename={pdfModal.filename}
+            title={pdfModal.title}
+            isReadOnly={isReadOnlyAccount}
+            onDownload={() => {
+              if (!isReadOnlyAccount && pdfModal.doc) {
+                pdfModal.doc.save(pdfModal.filename);
+              }
+            }}
+          />
+        </React.Suspense>
+      )}
 
-      <ReadOnlyBlockedModal
-        isOpen={readOnlyBlockedModal.isOpen}
-        onClose={() => setReadOnlyBlockedModal(prev => ({ ...prev, isOpen: false }))}
-        title={readOnlyBlockedModal.title}
-        message={readOnlyBlockedModal.message}
-      />
+      {readOnlyBlockedModal.isOpen && (
+        <React.Suspense fallback={null}>
+          <ReadOnlyBlockedModal
+            isOpen={readOnlyBlockedModal.isOpen}
+            onClose={() => setReadOnlyBlockedModal(prev => ({ ...prev, isOpen: false }))}
+            title={readOnlyBlockedModal.title}
+            message={readOnlyBlockedModal.message}
+          />
+        </React.Suspense>
+      )}
 
-      <RoleModal
-        isOpen={isRoleModalOpen}
-        onClose={() => setIsRoleModalOpen(false)}
-        roles={availableRoles}
-        onUpdate={async (newRoles) => {
-          setAvailableRoles(newRoles);
-          try {
-            await mergeSettingsInSupabase('global', { availableRoles: newRoles });
-          } catch (err) {
-            console.error("Erro ao salvar funções:", err);
-          }
-        }}
-      />
+      {isRoleModalOpen && (
+        <React.Suspense fallback={null}>
+          <RoleModal
+            isOpen={isRoleModalOpen}
+            onClose={() => setIsRoleModalOpen(false)}
+            roles={availableRoles}
+            onUpdate={async (newRoles) => {
+              setAvailableRoles(newRoles);
+              try {
+                await mergeSettingsInSupabase('global', { availableRoles: newRoles });
+              } catch (err) {
+                console.error("Erro ao salvar funções:", err);
+              }
+            }}
+          />
+        </React.Suspense>
+      )}
 
-      <StockConciliationPreviewModal
-        isOpen={isPreviewConciliationOpen}
-        onClose={() => setIsPreviewConciliationOpen(false)}
-        stockDate={selectedStockDate}
-        stockEntries={stockEntries}
-        productionData={productionData}
-        formatWeight={formatWeight}
-        onExportPDF={exportStockAndConciliationPDF}
-        systemLogo={systemLogo}
-      />
-
-      <RibbonMachineGoalsModal
-        isOpen={isRibbonGoalsModalOpen}
-        onClose={() => setIsRibbonGoalsModalOpen(false)}
-        dashboardMonth={dashboardMonth}
-        ribbonGoals={ribbonGoals}
-        onSaveGoals={(month, goals) => {
-          setRibbonGoals(prev => {
-            const updated = { ...prev, [month]: goals };
-            localStorage.setItem('manupackaging_ribbon_goals', JSON.stringify(updated));
-            mergeSettingsInSupabase('global', { ribbonGoals: updated }).catch(err => {
-              console.error("Erro ao salvar metas no Supabase:", err);
-            });
-            return updated;
-          });
-        }}
-        setRibbonGoals={setRibbonGoals}
-      />
-
-      {/* Paleta Global de Comandos & Navegabilidade Ultrarrápida (Ctrl + K) */}
-      <CommandPalette
-        isOpen={isCommandPaletteOpen}
-        onClose={() => setIsCommandPaletteOpen(false)}
-        onNavigateTab={handleCommandPaletteNavigate}
-        onOpenModal={handleCommandPaletteOpenModal}
-        employees={employees}
-        isAdmin={isAdmin}
-        canManage={canManagePersonnel || isAdmin}
-        onFilterEmployee={handleCommandPaletteFilterEmployee}
-        isReadOnly={isReadOnlyAccount}
-      />
-
-      {/* Trilha de Auditoria & Rastreabilidade Operacional (ISO 9001) */}
-      {(isAdmin || userPerms.settings?.auditTrail) && (
-        <AuditTrailModal
-          isOpen={isAuditTrailOpen}
-          onClose={() => setIsAuditTrailOpen(false)}
+      {isPreviewConciliationOpen && (
+        <StockConciliationPreviewModal
+          isOpen={isPreviewConciliationOpen}
+          onClose={() => setIsPreviewConciliationOpen(false)}
+          stockDate={selectedStockDate}
+          stockEntries={stockEntries}
+          productionData={productionData}
+          formatWeight={formatWeight}
+          onExportPDF={exportStockAndConciliationPDF}
+          systemLogo={systemLogo}
         />
       )}
 
+      {isRibbonGoalsModalOpen && (
+        <React.Suspense fallback={null}>
+          <RibbonMachineGoalsModal
+            isOpen={isRibbonGoalsModalOpen}
+            onClose={() => setIsRibbonGoalsModalOpen(false)}
+            dashboardMonth={dashboardMonth}
+            ribbonGoals={ribbonGoals}
+            onSaveGoals={(month, goals) => {
+              setRibbonGoals(prev => {
+                const updated = { ...prev, [month]: goals };
+                localStorage.setItem('manupackaging_ribbon_goals', JSON.stringify(updated));
+                mergeSettingsInSupabase('global', { ribbonGoals: updated }).catch(err => {
+                  console.error("Erro ao salvar metas no Supabase:", err);
+                });
+                return updated;
+              });
+            }}
+            setRibbonGoals={setRibbonGoals}
+          />
+        </React.Suspense>
+      )}
+
+      {/* Paleta Global de Comandos & Navegabilidade Ultrarrápida (Ctrl + K) */}
+      {isCommandPaletteOpen && (
+        <React.Suspense fallback={null}>
+          <CommandPalette
+            isOpen={isCommandPaletteOpen}
+            onClose={() => setIsCommandPaletteOpen(false)}
+            onNavigateTab={handleCommandPaletteNavigate}
+            onOpenModal={handleCommandPaletteOpenModal}
+            employees={employees}
+            isAdmin={isAdmin}
+            canManage={canManagePersonnel || isAdmin}
+            onFilterEmployee={handleCommandPaletteFilterEmployee}
+            isReadOnly={isReadOnlyAccount}
+          />
+        </React.Suspense>
+      )}
+
+      {/* Trilha de Auditoria & Rastreabilidade Operacional (ISO 9001) */}
+      {isAuditTrailOpen && (isAdmin || userPerms.settings?.auditTrail) && (
+        <React.Suspense fallback={null}>
+          <AuditTrailModal
+            isOpen={isAuditTrailOpen}
+            onClose={() => setIsAuditTrailOpen(false)}
+          />
+        </React.Suspense>
+      )}
+
       {/* ==================== INÍCIO OPÇÃO 3: MINI DOCK FLUTUANTE (DESFAZER: OPÇÃO 3) ==================== */}
-      <FloatingQuickDock
-        onOpenProductionModal={handleOpenSectorLaunchModal}
-        onNavigateOvertime={() => {
-          if (isReadOnlyAccount) {
-            handleBlockedReadOnlyAction(
-              'Solicitação Bloqueada',
-              'O Modo de Leitura não permite solicitar ou lançar horas extras.'
-            );
-            return;
-          }
-          setActiveTab('personnel');
-          setPersonnelSubView('overtime');
-        }}
-        onOpenCast1Calculator={() => setIsCast1CalculatorOpen(true)}
-        onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
-        onOpenAuditTrail={(isAdmin || userPerms.settings?.auditTrail) ? () => setIsAuditTrailOpen(true) : undefined}
-        isOnline={isOnline}
-        isSyncing={productionSyncStatus.isSyncing}
-        canCreateEntry={canOpenAnyLaunch && !isReadOnlyAccount}
-        canCreateOvertime={!isReadOnlyAccount && !!userPerms.personnel.overtime}
-        isReadOnly={isReadOnlyAccount}
-      />
+      <ErrorBoundary fallback={null}>
+        <React.Suspense fallback={null}>
+          <FloatingQuickDock
+            onOpenProductionModal={handleOpenSectorLaunchModal}
+            onNavigateOvertime={() => {
+              if (isReadOnlyAccount) {
+                handleBlockedReadOnlyAction(
+                  'Solicitação Bloqueada',
+                  'O Modo de Leitura não permite solicitar ou lançar horas extras.'
+                );
+                return;
+              }
+              setActiveTab('personnel');
+              setPersonnelSubView('overtime');
+            }}
+            onOpenCast1Calculator={() => setIsCast1CalculatorOpen(true)}
+            onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
+            onOpenAuditTrail={(isAdmin || userPerms.settings?.auditTrail) ? () => setIsAuditTrailOpen(true) : undefined}
+            isOnline={isOnline}
+            isSyncing={productionSyncStatus.isSyncing}
+            canCreateEntry={canOpenAnyLaunch && !isReadOnlyAccount}
+            canCreateOvertime={!isReadOnlyAccount && !!userPerms.personnel.overtime}
+            isReadOnly={isReadOnlyAccount}
+          />
+        </React.Suspense>
+      </ErrorBoundary>
       {/* ==================== FIM OPÇÃO 3: MINI DOCK FLUTUANTE (DESFAZER: OPÇÃO 3) ==================== */}
 
       {!inactivityLockedUser && <AppSnowfallOverlay />}
@@ -32850,10 +33181,12 @@ const UserManagementModal: React.FC<{
                 </p>
               </div>
 
-              <GranularPermissionsEditor 
-                permissions={permissions}
-                onChange={setPermissions}
-              />
+              <React.Suspense fallback={null}>
+                <GranularPermissionsEditor 
+                  permissions={permissions}
+                  onChange={setPermissions}
+                />
+              </React.Suspense>
             </div>
 
             <div className="pt-2">
@@ -33290,15 +33623,17 @@ const UserManagementModal: React.FC<{
 
                           {/* Editor Granular de Permissões */}
                           <div className="mb-4">
-                            <GranularPermissionsEditor
-                              permissions={currentPerms}
-                              onChange={(newPerms) => {
-                                setInlinePerms(prev => ({
-                                  ...prev,
-                                  [u.id]: newPerms
-                                }));
-                              }}
-                            />
+                            <React.Suspense fallback={null}>
+                              <GranularPermissionsEditor
+                                permissions={currentPerms}
+                                onChange={(newPerms) => {
+                                  setInlinePerms(prev => ({
+                                    ...prev,
+                                    [u.id]: newPerms
+                                  }));
+                                }}
+                              />
+                            </React.Suspense>
                           </div>
 
                           {/* Ações do painel inline */}

@@ -2,6 +2,9 @@ import React, { useState, useEffect, useRef } from 'react';
 import { X, Plus, Trash2, Edit2, Image as ImageIcon, Upload, Camera, ShieldAlert, Users, AlertCircle, Check, Sparkles } from 'lucide-react';
 import { CompanyNotice } from '../types';
 import { compressBase64ImageForStorage } from '../lib/supabase';
+import cafeteriaTreeImg from '../assets/christmas/cafeteria-tree.png';
+import { ChristmasHollySvg, SantaHatSvg } from './ChristmasDecor';
+import { CHRISTMAS_RH_NOTICE_ID } from '../data/defaultNotices';
 
 interface CompanyNoticeModalProps {
   isOpen: boolean;
@@ -14,10 +17,10 @@ interface CompanyNoticeModalProps {
   onBlockedAction?: (title?: string, message?: string) => void;
 }
 
-const PRESET_IMAGES = {
+const PRESET_IMAGES: Record<'rh' | 'safety', { label: string; url: string; theme?: 'default' | 'christmas' }[]> = {
   rh: [
+    { label: 'Árvore de Natal (Animada)', url: cafeteriaTreeImg, theme: 'christmas' },
     { label: 'Reunião / Equipe RH', url: 'https://images.unsplash.com/photo-1522071820081-009f0129c71c?auto=format&fit=crop&w=1200&q=80' },
-    { label: 'Treinamento / Auditório', url: 'https://images.unsplash.com/photo-1556761175-5973dc0f32e7?auto=format&fit=crop&w=1200&q=80' },
     { label: 'Fábrica / Colaboradores', url: 'https://images.unsplash.com/photo-1581092160607-ee22621dd758?auto=format&fit=crop&w=1200&q=80' },
   ],
   safety: [
@@ -43,6 +46,7 @@ export const CompanyNoticeModal: React.FC<CompanyNoticeModalProps> = ({
 
   const [formData, setFormData] = useState<Omit<CompanyNotice, 'id'>>({
     category: category,
+    theme: 'default',
     title: '',
     subtitle: '',
     description: '',
@@ -75,6 +79,7 @@ export const CompanyNoticeModal: React.FC<CompanyNoticeModalProps> = ({
     setEditingNotice(null);
     setFormData({
       category: category,
+      theme: category === 'rh' ? 'christmas' : 'default',
       title: '',
       subtitle: '',
       description: '',
@@ -97,6 +102,7 @@ export const CompanyNoticeModal: React.FC<CompanyNoticeModalProps> = ({
     setEditingNotice(notice);
     setFormData({
       category: notice.category,
+      theme: notice.theme || (notice.id === CHRISTMAS_RH_NOTICE_ID ? 'christmas' : 'default'),
       title: notice.title,
       subtitle: notice.subtitle || '',
       description: notice.description,
@@ -122,7 +128,7 @@ export const CompanyNoticeModal: React.FC<CompanyNoticeModalProps> = ({
     reader.onload = async (event) => {
       const base64 = event.target?.result as string;
       const compressed = await compressBase64ImageForStorage(base64, 800, 600, 0.58);
-      setFormData((prev) => ({ ...prev, imageUrl: compressed }));
+      setFormData((prev) => ({ ...prev, imageUrl: compressed, theme: 'default' }));
     };
     reader.readAsDataURL(file);
   };
@@ -160,25 +166,29 @@ export const CompanyNoticeModal: React.FC<CompanyNoticeModalProps> = ({
         {/* Header */}
         <div className={`p-5 flex items-center justify-between border-b ${
           category === 'rh'
-            ? 'bg-gradient-to-r from-blue-700 to-indigo-800 text-white'
+            ? 'bg-gradient-to-r from-[#072b28] via-[#0c4a3e] to-[#7f1d1d] border-amber-400/50 text-white'
             : 'bg-gradient-to-r from-emerald-700 via-teal-800 to-slate-900 text-white'
         }`}>
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-white/10 flex items-center justify-center border border-white/20">
-              {category === 'rh' ? <Users className="w-5 h-5" /> : <ShieldAlert className="w-5 h-5 text-emerald-300" />}
+            <div className="relative w-10 h-10 rounded-2xl bg-white/10 flex items-center justify-center border border-amber-300/35">
+              {category === 'rh' && <SantaHatSvg className="w-6 h-6 absolute -top-2.5 -right-2 z-20" />}
+              {category === 'rh' ? <Users className="w-5 h-5 text-amber-200" /> : <ShieldAlert className="w-5 h-5 text-emerald-300" />}
             </div>
             <div>
-              <h2 className="text-lg font-black tracking-tight uppercase">
-                {category === 'rh' ? 'Gerenciar Avisos de RH' : 'Gerenciar Avisos de Segurança (SST)'}
+              <h2 className="text-lg font-black tracking-tight uppercase flex items-center gap-2">
+                <span>{category === 'rh' ? 'Gerenciar Avisos de RH' : 'Gerenciar Avisos de Segurança (SST)'}</span>
+                {category === 'rh' && <ChristmasHollySvg className="w-5 h-5 shrink-0" />}
               </h2>
               <p className="text-xs font-medium text-white/80">
-                Os avisos serão exibidos em tela cheia na Projeção de TV
+                {category === 'rh'
+                  ? 'Especial de Natal · Os avisos aparecem em tela cheia na Gestão Visual'
+                  : 'Os avisos serão exibidos em tela cheia na Projeção de TV'}
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition-all"
+            className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition-all cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
@@ -226,7 +236,11 @@ export const CompanyNoticeModal: React.FC<CompanyNoticeModalProps> = ({
                           <img
                             src={notice.imageUrl}
                             alt={notice.title}
-                            className="w-14 h-14 rounded-xl object-cover shrink-0 border border-slate-200"
+                            className={`w-14 h-14 rounded-xl shrink-0 border ${
+                              notice.theme === 'christmas' || notice.id === CHRISTMAS_RH_NOTICE_ID
+                                ? 'object-contain bg-[#081728] p-1 border-amber-400/60'
+                                : 'object-cover border-slate-200'
+                            }`}
                           />
                         ) : (
                           <div className="w-14 h-14 rounded-xl bg-slate-200 flex items-center justify-center shrink-0 text-slate-400">
@@ -234,12 +248,21 @@ export const CompanyNoticeModal: React.FC<CompanyNoticeModalProps> = ({
                           </div>
                         )}
                         <div className="min-w-0">
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-2 flex-wrap">
                             <span className={`text-[9px] font-black px-2 py-0.5 rounded-full uppercase ${
-                              notice.priority === 'high' ? 'bg-rose-100 text-rose-800' : 'bg-blue-100 text-blue-800'
+                              notice.theme === 'christmas' || notice.id === CHRISTMAS_RH_NOTICE_ID
+                                ? 'bg-red-700 text-amber-100'
+                                : notice.priority === 'high'
+                                ? 'bg-rose-100 text-rose-800'
+                                : 'bg-blue-100 text-blue-800'
                             }`}>
                               {notice.badgeText || 'AVISO'}
                             </span>
+                            {(notice.theme === 'christmas' || notice.id === CHRISTMAS_RH_NOTICE_ID) && (
+                              <span className="text-[9px] font-black px-2 py-0.5 rounded-full uppercase bg-emerald-100 text-emerald-800 border border-emerald-300">
+                                Árvore Animada
+                              </span>
+                            )}
                             {notice.date && <span className="text-[10px] font-bold text-slate-400">{notice.date}</span>}
                           </div>
                           <h4 className="text-sm font-black text-slate-900 truncate mt-0.5">{notice.title}</h4>
@@ -393,20 +416,38 @@ export const CompanyNoticeModal: React.FC<CompanyNoticeModalProps> = ({
                 </div>
 
                 {formData.imageUrl ? (
-                  <div className="relative rounded-2xl overflow-hidden border border-slate-200 max-h-48 bg-slate-900 flex items-center justify-center">
-                    <img
-                      src={formData.imageUrl}
-                      alt="Preview"
-                      className="max-h-48 w-auto object-contain rounded-2xl"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setFormData((prev) => ({ ...prev, imageUrl: '' }))}
-                      className="absolute top-2 right-2 bg-rose-600 text-white p-1.5 rounded-full shadow-md hover:bg-rose-700"
-                      title="Remover Imagem"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
+                  <div className="space-y-2">
+                    <div className="relative rounded-2xl overflow-hidden border border-slate-200 max-h-48 bg-slate-900 flex items-center justify-center p-2">
+                      <img
+                        src={formData.imageUrl}
+                        alt="Preview"
+                        className="max-h-44 w-auto object-contain rounded-xl"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setFormData((prev) => ({ ...prev, imageUrl: '', theme: 'default' }))}
+                        className="absolute top-2 right-2 bg-rose-600 text-white p-1.5 rounded-full shadow-md hover:bg-rose-700 cursor-pointer"
+                        title="Remover Imagem"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                    {category === 'rh' && (
+                      <label className="flex items-center gap-2 text-xs font-bold text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={formData.theme === 'christmas'}
+                          onChange={(e) =>
+                            setFormData((prev) => ({
+                              ...prev,
+                              theme: e.target.checked ? 'christmas' : 'default',
+                            }))
+                          }
+                          className="rounded border-emerald-400 text-emerald-700"
+                        />
+                        <span>Exibir com animação da Árvore de Natal + Presentes na Gestão Visual</span>
+                      </label>
+                    )}
                   </div>
                 ) : (
                   <div className="space-y-2">
@@ -416,10 +457,24 @@ export const CompanyNoticeModal: React.FC<CompanyNoticeModalProps> = ({
                         <button
                           key={preset.url}
                           type="button"
-                          onClick={() => setFormData((prev) => ({ ...prev, imageUrl: preset.url }))}
-                          className="group relative rounded-xl overflow-hidden border border-slate-200 hover:border-blue-500 transition-all text-left"
+                          onClick={() =>
+                            setFormData((prev) => ({
+                              ...prev,
+                              imageUrl: preset.url,
+                              theme: preset.theme || 'default',
+                            }))
+                          }
+                          className="group relative rounded-xl overflow-hidden border border-slate-200 hover:border-blue-500 transition-all text-left cursor-pointer"
                         >
-                          <img src={preset.url} alt={preset.label} className="w-full h-16 object-cover" />
+                          <img
+                            src={preset.url}
+                            alt={preset.label}
+                            className={`w-full h-16 ${
+                              preset.theme === 'christmas'
+                                ? 'object-contain bg-[#081728] p-1'
+                                : 'object-cover'
+                            }`}
+                          />
                           <span className="block text-[9px] font-extrabold text-slate-700 p-1 truncate bg-white">
                             {preset.label}
                           </span>

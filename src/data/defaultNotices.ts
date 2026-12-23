@@ -1,6 +1,25 @@
 import { CompanyNotice } from '../types';
+import cafeteriaTreeImg from '../assets/christmas/cafeteria-tree.png';
+
+export const CHRISTMAS_RH_NOTICE_ID = 'rh_natal_manupackaging_2026';
+
+export const CHRISTMAS_RH_NOTICE: CompanyNotice = {
+  id: CHRISTMAS_RH_NOTICE_ID,
+  category: 'rh',
+  theme: 'christmas',
+  title: 'Feliz Natal e Boas Festas!',
+  subtitle: 'Manupackaging Fitasa & Amazônia',
+  badgeText: 'MENSAGEM DE NATAL · RH',
+  priority: 'info',
+  date: 'Natal 2026',
+  description:
+    'Agradecemos a cada colaborador pelo empenho, dedicação e trabalho em equipe ao longo de todo este ano.\n\nAssim como nossa árvore montada com o fruto do nosso próprio trabalho, cada conquista reflete a força da nossa união. Desejamos a você e à sua família um Natal iluminado e um Ano Novo repleto de saúde, paz e sucesso!',
+  imageUrl: cafeteriaTreeImg,
+  imageCaption: 'Árvore de Natal Manupackaging · Boas Festas',
+};
 
 export const DEFAULT_COMPANY_NOTICES: CompanyNotice[] = [
+  CHRISTMAS_RH_NOTICE,
   {
     id: 'rh_default_1',
     category: 'rh',

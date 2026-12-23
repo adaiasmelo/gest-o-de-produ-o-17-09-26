@@ -27,6 +27,11 @@ let isChecking = false;
  * Busca o arquivo de versão no Cloudflare com cache desativado
  */
 export async function fetchRemoteVersion(): Promise<VersionInfo | null> {
+  if (import.meta.env?.DEV) return null;
+  if (typeof window !== 'undefined') {
+    const h = (window.location.hostname || '').toLowerCase();
+    if (h.startsWith('ais-dev-') || h.startsWith('ais-pre-')) return null;
+  }
   if (isChecking) return null;
   isChecking = true;
   try {

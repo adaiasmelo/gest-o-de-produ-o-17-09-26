@@ -201,6 +201,9 @@ export async function syncPwaLogoIcons(
       // Sincroniza com o servidor Express local para que manifest.webmanifest e /pwa-*.png sirvam esta logo imediatamente
       const syncedServerVersion = sessionStorage.getItem('manupackaging_pwa_server_synced_v');
       if (syncedServerVersion !== payload.version || options?.syncToCloud) {
+        try {
+          sessionStorage.setItem('manupackaging_pwa_server_synced_v', payload.version);
+        } catch {}
         fetch('/api/pwa/sync-logo', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -214,14 +217,18 @@ export async function syncPwaLogoIcons(
           })
         })
           .then((r) => {
-            if (r.ok) {
+            if (!r.ok) {
               try {
-                sessionStorage.setItem('manupackaging_pwa_server_synced_v', payload!.version);
+                if (syncedServerVersion) sessionStorage.setItem('manupackaging_pwa_server_synced_v', syncedServerVersion);
+                else sessionStorage.removeItem('manupackaging_pwa_server_synced_v');
               } catch {}
             }
           })
           .catch(() => {
-            // Static deployments without Express server rely on Supabase + Edge Functions
+            try {
+              if (syncedServerVersion) sessionStorage.setItem('manupackaging_pwa_server_synced_v', syncedServerVersion);
+              else sessionStorage.removeItem('manupackaging_pwa_server_synced_v');
+            } catch {}
           });
       }
 

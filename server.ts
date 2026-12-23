@@ -175,7 +175,7 @@ async function startServer() {
         : null;
     if (fileToSend) {
       res.setHeader('Content-Type', 'image/png');
-      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
+      res.setHeader('Cache-Control', process.env.NODE_ENV !== 'production' ? 'public, max-age=300' : 'no-cache, no-store, must-revalidate, max-age=0');
       return res.sendFile(fileToSend);
     }
     return res.status(404).end();
@@ -187,13 +187,31 @@ async function startServer() {
       if (!icon192 || !icon512 || typeof icon192 !== 'string' || typeof icon512 !== 'string') {
         return res.status(400).json({ error: 'Ícones PNG 192x192 e 512x512 são obrigatórios.' });
       }
+      const nextVersion = typeof version === 'string' && version.trim() ? version.trim() : String(Date.now());
+      const nextSystemName = typeof systemName === 'string' && systemName.trim() ? systemName.trim() : 'Manupackaging - Controle de Produção';
+      const nextMaskable = typeof iconMaskable512 === 'string' && iconMaskable512 ? iconMaskable512 : icon512;
+      const nextApple = typeof appleTouch180 === 'string' && appleTouch180 ? appleTouch180 : icon192;
+
+      const existing = readPwaIconsFromDisk();
+      if (
+        existing &&
+        existing.version === nextVersion &&
+        existing.systemName === nextSystemName &&
+        existing.icon192 === icon192 &&
+        existing.icon512 === icon512 &&
+        existing.iconMaskable512 === nextMaskable &&
+        existing.appleTouch180 === nextApple
+      ) {
+        return res.json({ status: 'ok', version: existing.version, cached: true });
+      }
+
       const nextState: ServerPwaIconsState = {
-        version: typeof version === 'string' && version.trim() ? version.trim() : String(Date.now()),
-        systemName: typeof systemName === 'string' && systemName.trim() ? systemName.trim() : 'Manupackaging - Controle de Produção',
+        version: nextVersion,
+        systemName: nextSystemName,
         icon192,
         icon512,
-        iconMaskable512: typeof iconMaskable512 === 'string' && iconMaskable512 ? iconMaskable512 : icon512,
-        appleTouch180: typeof appleTouch180 === 'string' && appleTouch180 ? appleTouch180 : icon192,
+        iconMaskable512: nextMaskable,
+        appleTouch180: nextApple,
         updatedAt: new Date().toISOString()
       };
       writePwaIconsToDisk(nextState);
@@ -210,7 +228,7 @@ async function startServer() {
     const shortName = appName.split('-')[0].trim().slice(0, 20) || 'Manupackaging';
 
     res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
+    res.setHeader('Cache-Control', process.env.NODE_ENV !== 'production' && !state ? 'public, max-age=300' : 'no-cache, no-store, must-revalidate, max-age=0');
     return res.json({
       name: appName,
       short_name: shortName,
@@ -2053,15 +2071,60 @@ ${rawText}`;
     });
   });
 
-  // Vite middleware for development
-  if (process.env.NODE_ENV !== "production") {
+  // Serve prebuilt dist/ bundle when up-to-date (reduces HTTP requests from ~50 to ~7 on first load and ~1 on reloads),
+  // automatically falling back to Vite dev middleware whenever src/ has unbuilt edits.
+  const distPath = path.join(process.cwd(), 'dist');
+  const isDistUpToDate = (): boolean => {
+    try {
+      const distIndex = path.join(distPath, 'index.html');
+      const distAssets = path.join(distPath, 'assets');
+      if (!fs.existsSync(distIndex) || !fs.existsSync(distAssets)) return false;
+      const distMtime = fs.statSync(distIndex).mtimeMs;
+      const rootIndex = path.join(process.cwd(), 'index.html');
+      if (fs.existsSync(rootIndex) && fs.statSync(rootIndex).mtimeMs > distMtime + 1000) {
+        return false;
+      }
+      const getLatestMtime = (dir: string): number => {
+        let latest = 0;
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) {
+            const sub = getLatestMtime(full);
+            if (sub > latest) latest = sub;
+          } else {
+            const mt = fs.statSync(full).mtimeMs;
+            if (mt > latest) latest = mt;
+          }
+        }
+        return latest;
+      };
+      const srcDir = path.join(process.cwd(), 'src');
+      if (fs.existsSync(srcDir) && getLatestMtime(srcDir) > distMtime + 1000) {
+        return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const usePrebuiltDist =
+    process.env.NODE_ENV === "production" ||
+    (process.env.FORCE_VITE_DEV !== "1" && isDistUpToDate());
+
+  if (!usePrebuiltDist) {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        watch: {
+          ignored: ['**/data/**', '**/public/version.json', '**/dist/**', '**/.aistudio/**'],
+        },
+      },
       appType: "spa",
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.join(process.cwd(), 'dist');
     const serveSpaEntryNoCache = (_req: express.Request, res: express.Response) => {
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
       res.sendFile(path.join(distPath, 'index.html'));
@@ -2069,7 +2132,10 @@ ${rawText}`;
     app.get(['/tv', '/tv/', '/tv.html', '/projecao', '/projecao/', '/projecao.html'], serveSpaEntryNoCache);
     app.use(express.static(distPath, {
       setHeaders: (res, filePath) => {
-        if (
+        const normalized = filePath.replace(/\\/g, '/');
+        if (normalized.includes('/dist/assets/')) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        } else if (
           filePath.endsWith('index.html') ||
           filePath.endsWith('tv.html') ||
           filePath.endsWith('projecao.html') ||
@@ -2079,6 +2145,8 @@ ${rawText}`;
           filePath.endsWith('version.json')
         ) {
           res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
+        } else if (/\.(png|jpg|jpeg|webp|svg|ico|woff2?)$/i.test(filePath)) {
+          res.setHeader('Cache-Control', 'public, max-age=3600');
         }
       }
     }));

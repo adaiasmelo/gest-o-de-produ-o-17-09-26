@@ -1,9 +1,32 @@
 import React, { ErrorInfo, ReactNode } from 'react';
 import { AlertTriangle, RefreshCw, XCircle } from 'lucide-react';
 
+export function lazyWithRetry<T extends React.ComponentType<any>>(
+  importer: () => Promise<{ default: T }>,
+  retries = 3
+): React.LazyExoticComponent<T> {
+  return React.lazy(async () => {
+    let lastError: unknown;
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      try {
+        return await importer();
+      } catch (err) {
+        lastError = err;
+        if (attempt < retries) {
+          const delayMs = 450 * (attempt + 1) + Math.floor(Math.random() * 250);
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+        }
+      }
+    }
+    throw lastError;
+  });
+}
+
 interface Props {
   children: ReactNode;
   fallbackTitle?: string;
+  fallback?: ReactNode;
+  inline?: boolean;
   onReset?: () => void;
   onClose?: () => void;
 }
@@ -55,6 +78,46 @@ export class ErrorBoundary extends React.Component<Props, State> {
 
   render() {
     if (this.state.hasError) {
+      if (this.props.fallback !== undefined) {
+        return this.props.fallback;
+      }
+
+      if (this.props.inline) {
+        return (
+          <div className="bg-white rounded-2xl p-6 max-w-xl mx-auto my-4 shadow-sm border border-amber-200 text-center space-y-3">
+            <div className="w-11 h-11 bg-amber-100 text-amber-600 rounded-xl flex items-center justify-center mx-auto">
+              <AlertTriangle size={22} />
+            </div>
+            <div className="space-y-1">
+              <h3 className="text-sm font-black text-slate-800 uppercase tracking-tight">
+                {this.props.fallbackTitle || 'Módulo temporariamente indisponível'}
+              </h3>
+              <p className="text-xs text-slate-600 font-medium">
+                Não foi possível carregar esta seção no momento. Você pode tentar novamente ou usar os menus superiores normalmente.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={this.handleReset}
+                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-1.5"
+              >
+                <RefreshCw size={14} />
+                <span>Tentar Novamente</span>
+              </button>
+              <button
+                type="button"
+                onClick={this.handleHardReload}
+                className="px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer flex items-center gap-1.5"
+              >
+                <RefreshCw size={14} />
+                <span>Atualizar Página</span>
+              </button>
+            </div>
+          </div>
+        );
+      }
+
       return (
         <div className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-slate-900/80 backdrop-blur-md animate-in fade-in duration-200">
           <div className="bg-white rounded-3xl p-6 sm:p-8 max-w-lg w-full shadow-2xl border border-red-200 text-center space-y-4">
