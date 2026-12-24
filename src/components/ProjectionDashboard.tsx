@@ -4041,9 +4041,6 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                                           <h3 className="text-sm sm:text-base xl:text-lg font-black text-[#042838] leading-tight truncate">
                                             {op.name}
                                           </h3>
-                                          <p className="text-[11px] font-bold text-[#2B596E] mt-0.5 tabular-nums">
-                                            {op.count} {op.count === 1 ? 'turno no mês' : 'turnos no mês'}
-                                          </p>
                                         </div>
                                       </div>
 
@@ -4104,7 +4101,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                                             {op.name}
                                           </p>
                                           <p className="text-[11px] xl:text-xs font-extrabold text-[#007399] uppercase tracking-wider mt-0.5 truncate">
-                                            {op.machine} · {op.count} {op.count === 1 ? 'turno' : 'turnos'}
+                                            {op.machine}
                                           </p>
                                         </div>
                                       </div>
