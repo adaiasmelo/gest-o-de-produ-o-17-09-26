@@ -2502,6 +2502,11 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
   const [selectedSlot, setSelectedSlot] = useState<any>(null);
   const [selectedEntries, setSelectedEntries] = useState<string[]>([]);
   const [searchTerm, setSearchTerm] = useState('');
+  const [extrusionReportFilterDay, setExtrusionReportFilterDay] = useState('');
+  const [extrusionReportFilterOperator, setExtrusionReportFilterOperator] = useState('all');
+  const [extrusionReportFilterShift, setExtrusionReportFilterShift] = useState('all');
+  const [isExtrusionReportActionsOpen, setIsExtrusionReportActionsOpen] = useState(false);
+  const extrusionReportActionsRef = useRef<HTMLDivElement | null>(null);
   const [loginMatricula, setLoginMatricula] = useState('');
   const [loginPass, setLoginPass] = useState('');
   const [pdfModal, setPdfModal] = useState<{
@@ -2666,7 +2671,25 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
 
   useEffect(() => {
     setSelectedEntries([]);
-  }, [activeTab, searchTerm, filterDay, filterStartDate, filterEndDate, filterOperator, dashboardMonth]);
+  }, [activeTab, searchTerm, filterDay, filterStartDate, filterEndDate, filterOperator, dashboardMonth, extrusionReportFilterDay, extrusionReportFilterOperator, extrusionReportFilterShift]);
+
+  useEffect(() => {
+    if (!isExtrusionReportActionsOpen) return;
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (extrusionReportActionsRef.current && !extrusionReportActionsRef.current.contains(e.target as Node)) {
+        setIsExtrusionReportActionsOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsExtrusionReportActionsOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isExtrusionReportActionsOpen]);
 
   useEffect(() => {
     if (ribbonMachine === 'Ghezzi' || ribbonMachine === 'Gehl' || ribbonMachine === 'Ghezze') {
@@ -10497,13 +10520,64 @@ Atenciosamente,
       .sort((a, b) => b.value - a.value);
   }, [filteredDashboardData]);
 
+  const extrusionReportOperators = useMemo(() => {
+    const names = new Set<string>();
+    const source = extrusionReportFilterDay
+      ? (Array.isArray(productionData) ? productionData.filter(e => e && e.date === extrusionReportFilterDay) : [])
+      : filteredDashboardData;
+    source.forEach(e => {
+      const op = (e?.operator || '').trim();
+      if (op && !e.isNoWorkDay && !e.isMaintenanceEntry) {
+        names.add(op);
+      }
+    });
+    if (extrusionReportFilterOperator !== 'all') {
+      names.add(extrusionReportFilterOperator);
+    }
+    return Array.from(names).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  }, [filteredDashboardData, productionData, extrusionReportFilterDay, extrusionReportFilterOperator]);
+
+  const extrusionReportShiftOptions = useMemo(() => {
+    const shifts = new Set<string>();
+    if (availableShifts.length > 0) {
+      availableShifts.forEach(s => {
+        if (s?.name) shifts.add(s.name);
+      });
+    } else {
+      ['A', 'B', 'C', 'D'].forEach(sh => shifts.add(sh));
+    }
+    filteredDashboardData.forEach(e => {
+      const sh = (e?.shift || '').trim();
+      if (sh) shifts.add(sh);
+    });
+    return Array.from(shifts);
+  }, [availableShifts, filteredDashboardData]);
+
   const filteredReportData = useMemo(() => {
-    return filteredDashboardData.filter(e => {
-      const matchSearch = e.operator.toLowerCase().includes(searchTerm.toLowerCase()) || 
-                          e.machine.toLowerCase().includes(searchTerm.toLowerCase());
-      return matchSearch;
+    const baseList = extrusionReportFilterDay
+      ? (Array.isArray(productionData) ? productionData : []).filter(e => {
+          if (!e || !e.date) return false;
+          const isExcludedMonth = e.date.substring(5, 7) === '05' || e.date.substring(5, 7) === '06';
+          const isExistingPastEntry = !e.updatedAt || e.updatedAt < '2026-06-12T17:44:00Z';
+          if (isExcludedMonth && e.machine.toLowerCase().includes('cast 2') && isExistingPastEntry) {
+            return false;
+          }
+          return e.date === extrusionReportFilterDay;
+        })
+      : filteredDashboardData;
+
+    const query = searchTerm.trim().toLowerCase();
+    return baseList.filter(e => {
+      const matchSearch = !query ||
+        (e.operator || '').toLowerCase().includes(query) ||
+        (e.machine || '').toLowerCase().includes(query) ||
+        (e.shift || '').toLowerCase().includes(query) ||
+        (e.date ? e.date.split('-').reverse().join('/') : '').includes(query);
+      const matchOperator = extrusionReportFilterOperator === 'all' || e.operator === extrusionReportFilterOperator;
+      const matchShift = extrusionReportFilterShift === 'all' || e.shift === extrusionReportFilterShift;
+      return matchSearch && matchOperator && matchShift;
     }).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-  }, [filteredDashboardData, searchTerm]);
+  }, [filteredDashboardData, productionData, searchTerm, extrusionReportFilterDay, extrusionReportFilterOperator, extrusionReportFilterShift]);
 
   const reportTotals = useMemo(() => {
     return filteredReportData.reduce((acc, curr) => ({
@@ -21379,46 +21453,204 @@ Atenciosamente,
 
         {activeTab === 'extrusion' && extrusionSubTab === 'reports' && (
           <div className="space-y-6 animate-in fade-in duration-300 select-none cursor-default">
-            <div className="bg-white p-5 rounded-3xl border border-slate-100 shadow-sm flex flex-col md:flex-row gap-4">
-              <div className="relative flex-1">
-                <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
-                <input type="text" placeholder="Pesquisar..." value={searchTerm} onChange={e => setSearchTerm(e.target.value)} className="w-full bg-slate-50 border border-slate-200 rounded-2xl pl-12 pr-4 py-3.5 text-sm font-bold focus:ring-2 focus:ring-blue-500/10 focus:border-blue-500 outline-none" />
-              </div>
-              <div className="flex gap-2 flex-wrap md:flex-nowrap">
-                {selectedEntries.length > 0 && canEditProduction && (
-                  <button 
-                    onClick={handleDeleteSelected}
-                    className="px-6 py-3.5 bg-red-600 text-white rounded-2xl font-black text-[11px] uppercase flex items-center justify-center gap-2 shadow-lg shadow-red-100 transition-all active:scale-95 animate-in zoom-in duration-200"
+            <div className="bg-white p-4 sm:p-5 rounded-3xl border border-slate-100 shadow-sm flex flex-col lg:flex-row lg:items-center gap-3">
+              {/* Barra de Pesquisa */}
+              <div className="relative flex-1 min-w-[200px]">
+                <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={17} />
+                <input
+                  type="text"
+                  placeholder="Pesquisar operador, máquina..."
+                  value={searchTerm}
+                  onChange={e => setSearchTerm(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-11 pr-8 py-2.5 text-xs sm:text-sm font-bold text-slate-700 focus:ring-2 focus:ring-blue-500/10 focus:border-blue-500 outline-none"
+                />
+                {searchTerm && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchTerm('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-red-500 rounded transition-colors cursor-pointer"
+                    title="Limpar pesquisa"
                   >
-                    <Trash2 size={18}/> Excluir Selecionados ({selectedEntries.length})
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+
+              {/* Filtros (Data, Operador, Turno) + Excluir + Menuzinho de Exportar/Backup */}
+              <div className="flex flex-wrap items-center gap-2.5">
+                {/* Filtro Data Específica (Igual Setor Corte de Fita) */}
+                <div className="relative flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2" title="Filtrar Dia Específico">
+                  <input
+                    type="date"
+                    value={extrusionReportFilterDay}
+                    onChange={(e) => setExtrusionReportFilterDay(e.target.value)}
+                    className="text-xs font-black text-slate-700 bg-transparent outline-none cursor-pointer"
+                  />
+                  {extrusionReportFilterDay && (
+                    <button
+                      type="button"
+                      onClick={() => setExtrusionReportFilterDay('')}
+                      className="p-0.5 text-slate-400 hover:text-red-500 rounded transition-colors cursor-pointer"
+                      title="Limpar dia"
+                    >
+                      <X size={12} />
+                    </button>
+                  )}
+                </div>
+
+                {/* Filtro Operador (Igual Setor Corte de Fita) */}
+                <div className="min-w-[140px]">
+                  <select
+                    value={extrusionReportFilterOperator}
+                    onChange={(e) => setExtrusionReportFilterOperator(e.target.value)}
+                    className="w-full px-2.5 py-2 border border-slate-200 rounded-xl text-xs font-black text-slate-700 bg-white focus:ring-1 focus:ring-blue-500 focus:outline-none cursor-pointer"
+                    title="Filtrar por Operador"
+                  >
+                    <option value="all">Todos Operadores</option>
+                    {extrusionReportOperators.map(op => (
+                      <option key={op} value={op}>{op}</option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Filtro Turno (Igual Setor Corte de Fita) */}
+                <div className="min-w-[125px]">
+                  <select
+                    value={extrusionReportFilterShift}
+                    onChange={(e) => setExtrusionReportFilterShift(e.target.value)}
+                    className="w-full px-2.5 py-2 border border-slate-200 rounded-xl text-xs font-black text-slate-700 bg-white focus:ring-1 focus:ring-blue-500 focus:outline-none cursor-pointer"
+                    title="Filtrar por Turno"
+                  >
+                    <option value="all">Todos Turnos</option>
+                    {extrusionReportShiftOptions.map(sh => (
+                      <option key={sh} value={sh}>{sh}</option>
+                    ))}
+                  </select>
+                </div>
+
+                {(extrusionReportFilterDay !== '' || extrusionReportFilterOperator !== 'all' || extrusionReportFilterShift !== 'all' || searchTerm.trim() !== '') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExtrusionReportFilterDay('');
+                      setExtrusionReportFilterOperator('all');
+                      setExtrusionReportFilterShift('all');
+                      setSearchTerm('');
+                    }}
+                    className="text-[11px] font-black uppercase text-red-500 hover:underline px-1.5 cursor-pointer whitespace-nowrap"
+                  >
+                    Limpar Filtros
                   </button>
                 )}
 
-                <button onClick={exportToCSV} className="px-6 py-3.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl font-black text-[11px] uppercase flex items-center justify-center gap-2 shadow-lg shadow-emerald-100 transition-all active:scale-95 whitespace-nowrap cursor-pointer">
-                  <FileDown size={18}/> Exportar Excel (Mês)
-                </button>
-                <button
-                  onClick={() => {
-                    setOfficialExcelYear(dashboardMonth?.slice(0, 4) || String(new Date().getFullYear()));
-                    setOfficialExcelModalTab('export');
-                    setIsOfficialExcelModalOpen(true);
-                  }}
-                  className="px-6 py-3.5 bg-[#065266] hover:bg-[#043b49] text-white rounded-2xl font-black text-[11px] uppercase flex items-center justify-center gap-2 shadow-lg transition-all active:scale-95 whitespace-nowrap cursor-pointer"
-                  title="Exportar Excel Completo (.xlsx multi-abas) ou conectar em tempo real no Power Query"
-                >
-                  <FileSpreadsheet size={18} className="text-[#C7D86D]" /> Exportar Excel Completo
-                </button>
-                <button onClick={downloadBackup} className="px-6 py-3.5 bg-indigo-600 text-white hover:bg-indigo-750 rounded-2xl font-black text-[11px] uppercase flex items-center justify-center gap-2 shadow-lg shadow-indigo-100 transition-all active:scale-95 whitespace-nowrap cursor-pointer" title="Extrair Backup Completo em formato JSON">
-                  <Database size={18}/> Extrair Backup (JSON)
-                </button>
-                <button 
-                  onClick={() => fileInputRef.current?.click()} 
-                  className="px-6 py-3.5 bg-slate-700 hover:bg-slate-800 text-white rounded-2xl font-black text-[11px] uppercase flex items-center justify-center gap-2 shadow-lg transition-all active:scale-95 whitespace-nowrap cursor-pointer"
-                  title="Importar ou Restaurar arquivo de Backup JSON neste e nos outros aparelhos"
-                >
-                  <Upload size={18} />
-                  <span>Importar Backup</span>
-                </button>
+                {selectedEntries.length > 0 && canEditProduction && (
+                  <button
+                    type="button"
+                    onClick={handleDeleteSelected}
+                    className="px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white rounded-xl font-black text-[11px] uppercase flex items-center justify-center gap-1.5 shadow-md shadow-red-100 transition-all active:scale-95 animate-in zoom-in duration-200 cursor-pointer whitespace-nowrap"
+                  >
+                    <Trash2 size={15}/> Excluir ({selectedEntries.length})
+                  </button>
+                )}
+
+                {/* Menuzinho compacto de Exportar & Backup JSON */}
+                <div className="relative" ref={extrusionReportActionsRef}>
+                  <button
+                    type="button"
+                    onClick={() => setIsExtrusionReportActionsOpen(prev => !prev)}
+                    className="px-4 py-2.5 bg-[#065266] hover:bg-[#043b49] text-white rounded-xl font-black text-[11px] uppercase flex items-center justify-center gap-2 shadow-sm transition-all active:scale-95 whitespace-nowrap cursor-pointer"
+                    title="Opções de Exportação Excel e Backup JSON"
+                    aria-expanded={isExtrusionReportActionsOpen}
+                    aria-haspopup="menu"
+                  >
+                    <FileDown size={16} className="text-[#C7D86D]" />
+                    <span>Exportar / Backup</span>
+                    <ChevronDown size={14} className={`transition-transform duration-200 ${isExtrusionReportActionsOpen ? 'rotate-180' : ''}`} />
+                  </button>
+
+                  {isExtrusionReportActionsOpen && (
+                    <div
+                      role="menu"
+                      className="absolute right-0 mt-2 w-64 bg-white rounded-2xl border border-slate-200 shadow-2xl py-2 z-50 animate-in fade-in zoom-in-95 duration-150"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setIsExtrusionReportActionsOpen(false);
+                          exportToCSV();
+                        }}
+                        className="w-full px-4 py-2.5 text-left hover:bg-emerald-50 flex items-center gap-3 transition-colors cursor-pointer"
+                      >
+                        <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                          <FileDown size={16} />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs font-black text-slate-800 uppercase leading-tight">Exportar Excel (Mês)</p>
+                          <p className="text-[10px] font-medium text-slate-500 truncate">Planilha CSV dos registros filtrados</p>
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setIsExtrusionReportActionsOpen(false);
+                          setOfficialExcelYear(dashboardMonth?.slice(0, 4) || String(new Date().getFullYear()));
+                          setOfficialExcelModalTab('export');
+                          setIsOfficialExcelModalOpen(true);
+                        }}
+                        className="w-full px-4 py-2.5 text-left hover:bg-teal-50 flex items-center gap-3 transition-colors cursor-pointer"
+                      >
+                        <div className="w-8 h-8 rounded-lg bg-[#065266]/10 text-[#065266] flex items-center justify-center shrink-0">
+                          <FileSpreadsheet size={16} />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs font-black text-slate-800 uppercase leading-tight">Exportar Excel Completo</p>
+                          <p className="text-[10px] font-medium text-slate-500 truncate">Arquivo .xlsx multi-abas / Power Query</p>
+                        </div>
+                      </button>
+
+                      <div className="my-1.5 border-t border-slate-100" />
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setIsExtrusionReportActionsOpen(false);
+                          downloadBackup();
+                        }}
+                        className="w-full px-4 py-2.5 text-left hover:bg-indigo-50 flex items-center gap-3 transition-colors cursor-pointer"
+                      >
+                        <div className="w-8 h-8 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0">
+                          <Database size={16} />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs font-black text-slate-800 uppercase leading-tight">Extrair Backup (JSON)</p>
+                          <p className="text-[10px] font-medium text-slate-500 truncate">Cópia de segurança completa</p>
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setIsExtrusionReportActionsOpen(false);
+                          fileInputRef.current?.click();
+                        }}
+                        className="w-full px-4 py-2.5 text-left hover:bg-slate-100 flex items-center gap-3 transition-colors cursor-pointer"
+                      >
+                        <div className="w-8 h-8 rounded-lg bg-slate-200 text-slate-700 flex items-center justify-center shrink-0">
+                          <Upload size={16} />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs font-black text-slate-800 uppercase leading-tight">Importar Backup (JSON)</p>
+                          <p className="text-[10px] font-medium text-slate-500 truncate">Restaurar arquivo de backup</p>
+                        </div>
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
             <div className="bg-white rounded-[2.5rem] border border-slate-100 shadow-sm overflow-hidden">
