@@ -2,9 +2,9 @@ import React, { useState, useEffect, useRef } from 'react';
 import { X, Plus, Trash2, Edit2, Image as ImageIcon, Upload, Camera, ShieldAlert, Users, AlertCircle, Check, Sparkles } from 'lucide-react';
 import { CompanyNotice } from '../types';
 import { compressBase64ImageForStorage } from '../lib/supabase';
-import cafeteriaTreeImg from '../assets/christmas/cafeteria-tree.png';
-import { ChristmasHollySvg, SantaHatSvg } from './ChristmasDecor';
-import { CHRISTMAS_RH_NOTICE_ID } from '../data/defaultNotices';
+import newYearBackdropImg from '../assets/images/newyear_2027_backdrop_1798279128355.jpg';
+import { NewYearSparkEmblemSvg, NewYearStarCrestSvg } from './NewYearLoginDecor';
+import { NEW_YEAR_RH_NOTICE_ID, CHRISTMAS_RH_NOTICE_ID } from '../data/defaultNotices';
 
 interface CompanyNoticeModalProps {
   isOpen: boolean;
@@ -17,9 +17,9 @@ interface CompanyNoticeModalProps {
   onBlockedAction?: (title?: string, message?: string) => void;
 }
 
-const PRESET_IMAGES: Record<'rh' | 'safety', { label: string; url: string; theme?: 'default' | 'christmas' }[]> = {
+const PRESET_IMAGES: Record<'rh' | 'safety', { label: string; url: string; theme?: 'default' | 'christmas' | 'newyear' }[]> = {
   rh: [
-    { label: 'Árvore de Natal (Animada)', url: cafeteriaTreeImg, theme: 'christmas' },
+    { label: 'Ano Novo 2027 (Animado)', url: newYearBackdropImg, theme: 'newyear' },
     { label: 'Reunião / Equipe RH', url: 'https://images.unsplash.com/photo-1522071820081-009f0129c71c?auto=format&fit=crop&w=1200&q=80' },
     { label: 'Fábrica / Colaboradores', url: 'https://images.unsplash.com/photo-1581092160607-ee22621dd758?auto=format&fit=crop&w=1200&q=80' },
   ],
@@ -79,7 +79,7 @@ export const CompanyNoticeModal: React.FC<CompanyNoticeModalProps> = ({
     setEditingNotice(null);
     setFormData({
       category: category,
-      theme: category === 'rh' ? 'christmas' : 'default',
+      theme: category === 'rh' ? 'newyear' : 'default',
       title: '',
       subtitle: '',
       description: '',
@@ -102,7 +102,13 @@ export const CompanyNoticeModal: React.FC<CompanyNoticeModalProps> = ({
     setEditingNotice(notice);
     setFormData({
       category: notice.category,
-      theme: notice.theme || (notice.id === CHRISTMAS_RH_NOTICE_ID ? 'christmas' : 'default'),
+      theme:
+        notice.theme === 'newyear' ||
+        notice.theme === 'christmas' ||
+        notice.id === NEW_YEAR_RH_NOTICE_ID ||
+        notice.id === CHRISTMAS_RH_NOTICE_ID
+          ? 'newyear'
+          : 'default',
       title: notice.title,
       subtitle: notice.subtitle || '',
       description: notice.description,
@@ -166,22 +172,22 @@ export const CompanyNoticeModal: React.FC<CompanyNoticeModalProps> = ({
         {/* Header */}
         <div className={`p-5 flex items-center justify-between border-b ${
           category === 'rh'
-            ? 'bg-gradient-to-r from-[#072b28] via-[#0c4a3e] to-[#7f1d1d] border-amber-400/50 text-white'
+            ? 'bg-gradient-to-r from-[#04182a] via-[#072b45] to-[#0c3b57] border-amber-300/50 text-white'
             : 'bg-gradient-to-r from-emerald-700 via-teal-800 to-slate-900 text-white'
         }`}>
           <div className="flex items-center gap-3">
             <div className="relative w-10 h-10 rounded-2xl bg-white/10 flex items-center justify-center border border-amber-300/35">
-              {category === 'rh' && <SantaHatSvg className="w-6 h-6 absolute -top-2.5 -right-2 z-20" />}
+              {category === 'rh' && <NewYearStarCrestSvg className="w-6 h-6 absolute -top-2.5 -right-2 z-20" />}
               {category === 'rh' ? <Users className="w-5 h-5 text-amber-200" /> : <ShieldAlert className="w-5 h-5 text-emerald-300" />}
             </div>
             <div>
               <h2 className="text-lg font-black tracking-tight uppercase flex items-center gap-2">
                 <span>{category === 'rh' ? 'Gerenciar Avisos de RH' : 'Gerenciar Avisos de Segurança (SST)'}</span>
-                {category === 'rh' && <ChristmasHollySvg className="w-5 h-5 shrink-0" />}
+                {category === 'rh' && <NewYearSparkEmblemSvg className="w-5 h-5 shrink-0" />}
               </h2>
               <p className="text-xs font-medium text-white/80">
                 {category === 'rh'
-                  ? 'Especial de Natal · Os avisos aparecem em tela cheia na Gestão Visual'
+                  ? 'Especial Ano Novo 2027 · Os avisos aparecem em tela cheia na Gestão Visual'
                   : 'Os avisos serão exibidos em tela cheia na Projeção de TV'}
               </p>
             </div>
@@ -237,8 +243,11 @@ export const CompanyNoticeModal: React.FC<CompanyNoticeModalProps> = ({
                             src={notice.imageUrl}
                             alt={notice.title}
                             className={`w-14 h-14 rounded-xl shrink-0 border ${
-                              notice.theme === 'christmas' || notice.id === CHRISTMAS_RH_NOTICE_ID
-                                ? 'object-contain bg-[#081728] p-1 border-amber-400/60'
+                              notice.theme === 'newyear' ||
+                              notice.theme === 'christmas' ||
+                              notice.id === NEW_YEAR_RH_NOTICE_ID ||
+                              notice.id === CHRISTMAS_RH_NOTICE_ID
+                                ? 'object-cover bg-[#041222] border-amber-400/60'
                                 : 'object-cover border-slate-200'
                             }`}
                           />
@@ -250,17 +259,23 @@ export const CompanyNoticeModal: React.FC<CompanyNoticeModalProps> = ({
                         <div className="min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className={`text-[9px] font-black px-2 py-0.5 rounded-full uppercase ${
-                              notice.theme === 'christmas' || notice.id === CHRISTMAS_RH_NOTICE_ID
-                                ? 'bg-red-700 text-amber-100'
+                              notice.theme === 'newyear' ||
+                              notice.theme === 'christmas' ||
+                              notice.id === NEW_YEAR_RH_NOTICE_ID ||
+                              notice.id === CHRISTMAS_RH_NOTICE_ID
+                                ? 'bg-[#072b45] text-amber-200 border border-amber-400/45'
                                 : notice.priority === 'high'
                                 ? 'bg-rose-100 text-rose-800'
                                 : 'bg-blue-100 text-blue-800'
                             }`}>
                               {notice.badgeText || 'AVISO'}
                             </span>
-                            {(notice.theme === 'christmas' || notice.id === CHRISTMAS_RH_NOTICE_ID) && (
-                              <span className="text-[9px] font-black px-2 py-0.5 rounded-full uppercase bg-emerald-100 text-emerald-800 border border-emerald-300">
-                                Árvore Animada
+                            {(notice.theme === 'newyear' ||
+                              notice.theme === 'christmas' ||
+                              notice.id === NEW_YEAR_RH_NOTICE_ID ||
+                              notice.id === CHRISTMAS_RH_NOTICE_ID) && (
+                              <span className="text-[9px] font-black px-2 py-0.5 rounded-full uppercase bg-amber-100 text-amber-900 border border-amber-300">
+                                Ano Novo 2027
                               </span>
                             )}
                             {notice.date && <span className="text-[10px] font-bold text-slate-400">{notice.date}</span>}
@@ -433,19 +448,19 @@ export const CompanyNoticeModal: React.FC<CompanyNoticeModalProps> = ({
                       </button>
                     </div>
                     {category === 'rh' && (
-                      <label className="flex items-center gap-2 text-xs font-bold text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2 cursor-pointer">
+                      <label className="flex items-center gap-2 text-xs font-bold text-[#072b45] bg-amber-50 border border-amber-300/70 rounded-xl px-3 py-2 cursor-pointer">
                         <input
                           type="checkbox"
-                          checked={formData.theme === 'christmas'}
+                          checked={formData.theme === 'newyear' || formData.theme === 'christmas'}
                           onChange={(e) =>
                             setFormData((prev) => ({
                               ...prev,
-                              theme: e.target.checked ? 'christmas' : 'default',
+                              theme: e.target.checked ? 'newyear' : 'default',
                             }))
                           }
-                          className="rounded border-emerald-400 text-emerald-700"
+                          className="rounded border-amber-400 text-[#072b45]"
                         />
-                        <span>Exibir com animação da Árvore de Natal + Presentes na Gestão Visual</span>
+                        <span>Exibir com animação de Ano Novo 2026 → 2027 na Gestão Visual</span>
                       </label>
                     )}
                   </div>
@@ -470,8 +485,8 @@ export const CompanyNoticeModal: React.FC<CompanyNoticeModalProps> = ({
                             src={preset.url}
                             alt={preset.label}
                             className={`w-full h-16 ${
-                              preset.theme === 'christmas'
-                                ? 'object-contain bg-[#081728] p-1'
+                              preset.theme === 'newyear'
+                                ? 'object-cover bg-[#041222]'
                                 : 'object-cover'
                             }`}
                           />

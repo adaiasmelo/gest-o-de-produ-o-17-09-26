@@ -1,25 +1,28 @@
 import { CompanyNotice } from '../types';
-import cafeteriaTreeImg from '../assets/christmas/cafeteria-tree.png';
+import newYearBackdropImg from '../assets/images/newyear_2027_backdrop_1798279128355.jpg';
 
 export const CHRISTMAS_RH_NOTICE_ID = 'rh_natal_manupackaging_2026';
+export const NEW_YEAR_RH_NOTICE_ID = 'rh_ano_novo_manupackaging_2027';
 
-export const CHRISTMAS_RH_NOTICE: CompanyNotice = {
-  id: CHRISTMAS_RH_NOTICE_ID,
+export const NEW_YEAR_RH_NOTICE: CompanyNotice = {
+  id: NEW_YEAR_RH_NOTICE_ID,
   category: 'rh',
-  theme: 'christmas',
-  title: 'Feliz Natal e Boas Festas!',
-  subtitle: 'Manupackaging Fitasa & Amazônia',
-  badgeText: 'MENSAGEM DE NATAL · RH',
+  theme: 'newyear',
+  title: 'Feliz Ano Novo e Próspero 2027!',
+  subtitle: 'Manupackaging Fitasa & Amazônia · Virada 2026 → 2027',
+  badgeText: 'MENSAGEM DE ANO NOVO · RH',
   priority: 'info',
-  date: 'Natal 2026',
+  date: 'Ano Novo 2027',
   description:
-    'Agradecemos a cada colaborador pelo empenho, dedicação e trabalho em equipe ao longo de todo este ano.\n\nAssim como nossa árvore montada com o fruto do nosso próprio trabalho, cada conquista reflete a força da nossa união. Desejamos a você e à sua família um Natal iluminado e um Ano Novo repleto de saúde, paz e sucesso!',
-  imageUrl: cafeteriaTreeImg,
-  imageCaption: 'Árvore de Natal Manupackaging · Boas Festas',
+    'Encerramos 2026 com profundo agradecimento a cada colaborador pelo empenho, comprometimento e trabalho em equipe que construíram nossas conquistas em cada turno.\n\nQue 2027 seja um ano próspero, iluminado e repleto de saúde, segurança, união e grandes realizações para você e toda a sua família. Feliz Ano Novo!',
+  imageUrl: newYearBackdropImg,
+  imageCaption: 'Virada 2026 → 2027 · Próspero Ano Novo Manupackaging',
 };
 
+export const CHRISTMAS_RH_NOTICE: CompanyNotice = NEW_YEAR_RH_NOTICE;
+
 export const DEFAULT_COMPANY_NOTICES: CompanyNotice[] = [
-  CHRISTMAS_RH_NOTICE,
+  NEW_YEAR_RH_NOTICE,
   {
     id: 'rh_default_1',
     category: 'rh',

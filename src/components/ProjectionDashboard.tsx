@@ -45,15 +45,15 @@ const DOWNTIME_SECTORS_STEPS_COUNT = 1;
 const DOWNTIME_PARETO_STEPS_COUNT = 10;
 import { Plus, Megaphone, CheckCircle2, FileText, Camera, Upload, Trash2, Presentation, Sparkles } from 'lucide-react';
 import {
-  SantaHatSvg,
-  ChristmasHollySvg,
-  ProjectionHeaderChristmasDecor,
-  ProjectionSnowfallOverlay,
-  RhChristmasSlideDecor,
-  RhChristmasTreeShowcase,
-  FooterChristmasParade,
-} from './ChristmasDecor';
-import { CHRISTMAS_RH_NOTICE_ID } from '../data/defaultNotices';
+  NewYearStarCrestSvg,
+  NewYearSparkEmblemSvg,
+  ProjectionHeaderNewYearDecor,
+  ProjectionNewYearOverlay,
+  RhNewYearSlideDecor,
+  RhNewYear2027Showcase,
+  FooterNewYearCelebration,
+} from './NewYearLoginDecor';
+import { NEW_YEAR_RH_NOTICE_ID, CHRISTMAS_RH_NOTICE_ID } from '../data/defaultNotices';
 
 interface ProjectionDashboardProps {
   productionData: ProductionEntry[];
@@ -1936,11 +1936,11 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
           <div className="pointer-events-none absolute inset-0 overflow-hidden">
             <div className="pointer-events-none absolute right-0 top-0 bottom-0 w-48 opacity-15 bg-[repeating-linear-gradient(-45deg,#A8D419_0px,#A8D419_6px,transparent_6px,transparent_14px)]" />
           </div>
-          <ProjectionHeaderChristmasDecor />
+          <ProjectionHeaderNewYearDecor />
 
           <div className="flex items-center gap-2.5 md:gap-4 min-w-0 relative z-10">
             <div className="relative shrink-0">
-              <SantaHatSvg className="w-7 h-7 md:w-8 md:h-8 absolute -top-[9px] -right-[9px] z-20" />
+              <NewYearStarCrestSvg className="w-6 h-6 md:w-7 md:h-7 absolute -top-[8px] -right-[8px] z-20" />
               <div className="w-10 h-10 md:w-12 md:h-12 bg-white rounded-xl flex items-center justify-center text-[#005A7D] shadow-md border-2 border-[#A8D419] overflow-hidden">
                 {systemLogo ? (
                   <img src={systemLogo} alt="Logo" className="w-full h-full object-cover" />
@@ -1963,9 +1963,9 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                     <span className="w-2 h-2 rounded-full bg-[#C5F028]"></span> AO VIVO
                   </span>
                 )}
-                <span className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[10px] font-black uppercase tracking-widest bg-red-900/50 text-amber-200 border border-amber-300/45 shrink-0">
-                  <ChristmasHollySvg className="w-4 h-4 shrink-0" />
-                  <span>Boas Festas</span>
+                <span className="hidden xl:inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-[0.16em] text-amber-200 shrink-0 pl-1">
+                  <NewYearSparkEmblemSvg className="w-4 h-4 shrink-0" />
+                  <span>Feliz Ano Novo · 2027</span>
                 </span>
               </div>
               <p className="hidden md:block text-[11px] md:text-xs font-bold text-[#CBE7F2] tracking-[0.16em] uppercase truncate mt-0.5">
@@ -2021,11 +2021,11 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
             <div className="pointer-events-none absolute inset-0 overflow-hidden">
               <div className="pointer-events-none absolute right-0 top-0 bottom-0 w-40 opacity-12 bg-[repeating-linear-gradient(-45deg,#A8D419_0px,#A8D419_6px,transparent_6px,transparent_14px)]" />
             </div>
-            <ProjectionHeaderChristmasDecor />
+            <ProjectionHeaderNewYearDecor />
 
             <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 relative z-10">
               <div className="relative shrink-0">
-                <SantaHatSvg className="w-6 h-6 sm:w-7 sm:h-7 absolute -top-[8px] -right-[8px] z-20" />
+                <NewYearStarCrestSvg className="w-5 h-5 sm:w-6 sm:h-6 absolute -top-[7px] -right-[7px] z-20" />
                 <div className="w-9 h-9 sm:w-10 sm:h-10 bg-white rounded-xl flex items-center justify-center text-[#005A7D] shadow-md border-2 border-[#A8D419] overflow-hidden">
                   {systemLogo ? (
                     <img src={systemLogo} alt="Logo" className="w-full h-full object-cover" />
@@ -2039,9 +2039,9 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                   <h1 className="text-sm sm:text-lg md:text-xl font-black text-white tracking-tight uppercase truncate leading-none">
                     {systemName} <span className="text-[#C5F028] font-black">| GESTÃO VISUAL</span>
                   </h1>
-                  <span className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[10px] font-black uppercase tracking-widest bg-red-900/50 text-amber-200 border border-amber-300/45 shrink-0">
-                    <ChristmasHollySvg className="w-4 h-4 shrink-0" />
-                    <span>Boas Festas</span>
+                  <span className="hidden lg:inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-[0.16em] text-amber-200 shrink-0 pl-1">
+                    <NewYearSparkEmblemSvg className="w-3.5 h-3.5 shrink-0" />
+                    <span>Feliz Ano Novo · 2027</span>
                   </span>
                 </div>
                 <p className="hidden sm:block text-[10px] md:text-[11px] font-bold text-[#CBE7F2] tracking-[0.14em] uppercase truncate mt-0.5">
@@ -2367,7 +2367,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
 
       {/* Main Viewport com Moldura Arquitetônica Azul + Lima */}
       <main className={`flex-1 p-2 md:p-3 lg:p-3.5 relative bg-[#EBF3F7] flex flex-col justify-between h-full min-h-0 ${viewMode === 'slides' ? 'overflow-hidden' : 'overflow-y-auto custom-scrollbar'}`}>
-        <ProjectionSnowfallOverlay />
+        <ProjectionNewYearOverlay />
         <div className={`w-full flex-1 flex flex-col justify-between min-h-0 rounded-2xl border-2 border-[#005A7D]/20 bg-[#F6FAFC] p-2.5 md:p-3.5 shadow-inner relative ${viewMode === 'slides' ? 'overflow-hidden' : ''}`}>
           <div className="pointer-events-none absolute top-0 left-0 w-16 h-1 bg-[#A8D419] rounded-tl-xl" />
           <div className="pointer-events-none absolute top-0 right-0 w-16 h-1 bg-[#005A7D] rounded-tr-xl" />
@@ -4154,26 +4154,26 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                   );
                 })()}
 
-                {/* SLIDE 8: AVISOS DE RECURSOS HUMANOS (RH) — CARACTERIZADO DE NATAL */}
+                {/* SLIDE 8: AVISOS DE RECURSOS HUMANOS (RH) — CARACTERIZADO DE ANO NOVO 2026 → 2027 */}
                 {activeSlideId === 8 && (
                   <div className="w-full flex-1 flex flex-col justify-between gap-2.5 md:gap-3 h-full min-h-0 overflow-hidden">
-                    {/* Slide Header Temático de Natal */}
-                    <div className="relative flex items-center justify-between bg-gradient-to-r from-[#072b28] via-[#0c4a3e] to-[#7f1d1d] border-b-[3px] border-amber-400 px-4 py-2 sm:py-2.5 rounded-xl shadow-md shrink-0">
+                    {/* Slide Header Temático de Ano Novo 2027 */}
+                    <div className="relative flex items-center justify-between bg-gradient-to-r from-[#04182a] via-[#072b45] to-[#0c3b57] border-b-[3px] border-amber-300 px-4 py-2 sm:py-2.5 rounded-xl shadow-md shrink-0">
                       <div className="flex items-center gap-3 relative z-10">
                         <div className="relative shrink-0">
-                          <SantaHatSvg className="w-6 h-6 sm:w-7 sm:h-7 absolute -top-2.5 -right-2 z-20" />
-                          <div className="w-8 h-8 sm:w-10 sm:h-10 bg-amber-400 text-[#062233] rounded-lg flex items-center justify-center shadow-sm border border-amber-200">
+                          <NewYearStarCrestSvg className="w-6 h-6 sm:w-7 sm:h-7 absolute -top-2.5 -right-2 z-20" />
+                          <div className="w-8 h-8 sm:w-10 sm:h-10 bg-amber-300 text-[#051829] rounded-lg flex items-center justify-center shadow-sm border border-amber-100">
                             <Users className="w-4 h-4 sm:w-5 sm:h-5" />
                           </div>
                         </div>
                         <div>
                           <h2 className="text-sm sm:text-base md:text-lg font-black text-white uppercase tracking-tight flex items-center gap-2">
                             <span>Recursos Humanos</span>
-                            <span className="text-amber-300">· Especial de Natal</span>
-                            <ChristmasHollySvg className="w-5 h-5 sm:w-6 sm:h-6 shrink-0" />
+                            <span className="text-amber-300">· Especial Ano Novo 2027</span>
+                            <NewYearSparkEmblemSvg className="w-5 h-5 sm:w-6 sm:h-6 shrink-0" />
                           </h2>
                           <p className="hidden sm:block text-[10px] md:text-[11px] font-bold text-amber-100/90 uppercase tracking-wider">
-                            Comunicados Oficiais · Feliz Natal e Boas Festas Manupackaging
+                            Comunicados Oficiais · Feliz Ano Novo e Próspero 2027 Manupackaging
                           </p>
                         </div>
                       </div>
@@ -4203,7 +4203,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                         {allowManageRhNotices && (
                           <button
                             onClick={() => setNoticeModalCategory('rh')}
-                            className="px-3 py-1.5 bg-amber-400 hover:bg-amber-300 text-[#062233] rounded-lg text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 shadow-sm transition-all active:scale-95 shrink-0 cursor-pointer"
+                            className="px-3 py-1.5 bg-amber-300 hover:bg-amber-200 text-[#051829] rounded-lg text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 shadow-sm transition-all active:scale-95 shrink-0 cursor-pointer"
                           >
                             <Plus className="w-3.5 h-3.5" />
                             <span>Gerenciar Avisos</span>
@@ -4212,24 +4212,24 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                       </div>
                     </div>
 
-                    {/* RH Notice Display Container (Totalmente Caracterizado de Natal) */}
+                    {/* RH Notice Display Container (Totalmente Caracterizado de Ano Novo 2026 → 2027) */}
                     <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
                       {rhNotices.length === 0 ? (
-                        <div className="relative h-full bg-gradient-to-br from-[#081b2d] via-[#0a2338] to-[#0c2d34] rounded-2xl border-2 border-amber-300/45 p-6 flex flex-col items-center justify-center text-center space-y-3 overflow-hidden text-white">
-                          <RhChristmasSlideDecor />
-                          <div className="relative z-10 w-14 h-14 bg-amber-400/20 text-amber-300 rounded-2xl flex items-center justify-center border border-amber-300/40">
+                        <div className="relative h-full bg-gradient-to-br from-[#051526] via-[#082038] to-[#0a2a42] rounded-2xl border-2 border-amber-300/45 p-6 flex flex-col items-center justify-center text-center space-y-3 overflow-hidden text-white">
+                          <RhNewYearSlideDecor />
+                          <div className="relative z-10 w-14 h-14 bg-amber-300/15 text-amber-200 rounded-2xl flex items-center justify-center border border-amber-300/40">
                             <Users className="w-7 h-7" />
                           </div>
                           <div className="relative z-10">
                             <h3 className="text-base sm:text-lg font-black text-amber-200 uppercase tracking-tight">Nenhum aviso de RH no momento</h3>
                             <p className="text-xs font-medium text-cyan-100/80 max-w-md mx-auto mt-1">
-                              {allowManageRhNotices ? 'Clique no botão acima "Gerenciar Avisos" para publicar novos comunicados de Natal e avisos para a equipe.' : 'Nenhum comunicado institucional cadastrado.'}
+                              {allowManageRhNotices ? 'Clique no botão acima "Gerenciar Avisos" para publicar novos comunicados de Ano Novo e avisos para a equipe.' : 'Nenhum comunicado institucional cadastrado.'}
                             </p>
                           </div>
                           {allowManageRhNotices && (
                             <button
                               onClick={() => setNoticeModalCategory('rh')}
-                              className="relative z-10 px-4 py-2 bg-amber-400 hover:bg-amber-300 text-[#062233] rounded-lg text-xs font-black uppercase tracking-wider shadow-sm transition-all active:scale-95 flex items-center gap-2 cursor-pointer"
+                              className="relative z-10 px-4 py-2 bg-amber-300 hover:bg-amber-200 text-[#051829] rounded-lg text-xs font-black uppercase tracking-wider shadow-sm transition-all active:scale-95 flex items-center gap-2 cursor-pointer"
                             >
                               <Plus className="w-4 h-4" />
                               <span>Adicionar Primeiro Aviso</span>
@@ -4239,8 +4239,11 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                       ) : (
                         (() => {
                           const notice = rhNotices[activeRhIndex % rhNotices.length];
-                          const isChristmasNotice =
-                            notice.theme === 'christmas' || notice.id === CHRISTMAS_RH_NOTICE_ID;
+                          const isNewYearNotice =
+                            notice.theme === 'newyear' ||
+                            notice.theme === 'christmas' ||
+                            notice.id === NEW_YEAR_RH_NOTICE_ID ||
+                            notice.id === CHRISTMAS_RH_NOTICE_ID;
                           const paragraphs = (notice.description || '')
                             .split(/\n+/)
                             .map((p) => p.trim())
@@ -4279,28 +4282,28 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                           return (
                             <div
                               key={notice.id || activeRhIndex}
-                              className="h-full min-h-0 bg-gradient-to-br from-[#071828] via-[#0a2235] to-[#0b2b2a] rounded-2xl border-2 border-amber-300/50 shadow-[0_18px_45px_rgba(0,0,0,0.3)] p-3 sm:p-4 lg:p-5 flex flex-col justify-between overflow-hidden relative text-white"
+                              className="h-full min-h-0 bg-gradient-to-br from-[#051526] via-[#082038] to-[#0a2a42] rounded-2xl border-2 border-amber-300/50 shadow-[0_18px_45px_rgba(0,0,0,0.3)] p-3 sm:p-4 lg:p-5 flex flex-col justify-between overflow-hidden relative text-white"
                             >
-                              <RhChristmasSlideDecor />
+                              <RhNewYearSlideDecor />
 
                               {/* Top Badge & Date & Actions */}
                               <div className="relative z-10 flex items-center justify-between gap-2 pb-2 mb-2 border-b border-amber-300/20 shrink-0">
                                 <div className="flex items-center gap-2">
                                   <span
                                     className={`px-3 py-1 rounded-md text-[10px] sm:text-xs font-black uppercase tracking-widest inline-flex items-center gap-1.5 ${
-                                      isChristmasNotice
-                                        ? 'bg-gradient-to-r from-red-700 to-rose-700 text-amber-100 border border-amber-300/50 shadow-sm'
+                                      isNewYearNotice
+                                        ? 'bg-gradient-to-r from-[#0a304d] to-[#0f4568] text-amber-200 border border-amber-300/55 shadow-sm'
                                         : notice.priority === 'high'
                                         ? 'bg-rose-600 text-white'
                                         : notice.priority === 'medium'
                                         ? 'bg-amber-500 text-white'
-                                        : 'bg-emerald-700 text-amber-100 border border-amber-300/35'
+                                        : 'bg-[#0b3a59] text-amber-100 border border-amber-300/35'
                                     }`}
                                   >
                                     <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                                     <span>{notice.badgeText || 'COMUNICADO RH'}</span>
                                   </span>
-                                  {notice.priority === 'high' && !isChristmasNotice && (
+                                  {notice.priority === 'high' && !isNewYearNotice && (
                                     <span className="hidden sm:inline-block px-2.5 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-rose-500/20 text-rose-200 border border-rose-400/40">
                                       Prioridade Alta
                                     </span>
@@ -4333,7 +4336,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                               </div>
 
                               {/* Main Content Area */}
-                              {isChristmasNotice || notice.imageUrl ? (
+                              {isNewYearNotice || notice.imageUrl ? (
                                 <div className="relative z-10 flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3 lg:gap-5 items-stretch overflow-hidden">
                                   {/* Left Text Column */}
                                   <div className="lg:col-span-7 flex flex-col justify-center min-h-0 overflow-hidden pr-0 lg:pr-1">
@@ -4363,9 +4366,9 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                                   </div>
 
                                   {/* Right Visual Column */}
-                                  <div className="lg:col-span-5 h-full min-h-0 rounded-2xl overflow-hidden border-2 border-amber-300/40 bg-[#051322] relative shadow-lg flex items-center justify-center">
-                                    {isChristmasNotice ? (
-                                      <RhChristmasTreeShowcase caption={notice.imageCaption} />
+                                  <div className="lg:col-span-5 h-full min-h-0 rounded-2xl overflow-hidden border-2 border-amber-300/40 bg-[#041222] relative shadow-lg flex items-center justify-center">
+                                    {isNewYearNotice ? (
+                                      <RhNewYear2027Showcase caption={notice.imageCaption} />
                                     ) : (
                                       <>
                                         <img
@@ -5004,9 +5007,9 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
         </div>
       )}
 
-      {/* Footer Institucional Manu Packaging (Faixa Azul Corporativo + Verde Lima + Desfile Natalino) */}
+      {/* Footer Institucional Manu Packaging (Faixa Azul Corporativo + Verde Lima + Celebração Ano Novo 2027) */}
       <footer className="relative bg-gradient-to-r from-[#003E58] via-[#005A7D] to-[#003E58] border-t-[3px] border-[#A8D419] flex flex-col shrink-0 shadow-md overflow-hidden">
-        <FooterChristmasParade />
+        <FooterNewYearCelebration />
 
         <div className="px-4 md:px-6 py-1 flex items-center justify-between text-[10px] md:text-[11px] font-bold text-[#D6EFF8] gap-4">
           <div className="flex items-center gap-3 md:gap-4 min-w-0">
@@ -5027,7 +5030,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
             <span>UMA NOVA GESTÃO, UM NOVO AMBIENTE</span>
             <span className="text-amber-300/60">·</span>
             <span className="inline-flex items-center gap-1 text-amber-200">
-              <Sparkles className="w-3 h-3 text-amber-300" /> BOAS FESTAS
+              <Sparkles className="w-3 h-3 text-amber-300" /> FELIZ ANO NOVO · 2027
             </span>
           </div>
 

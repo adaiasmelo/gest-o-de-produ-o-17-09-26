@@ -332,16 +332,101 @@ html, body {
   will-change: transform, opacity;
 }
 
+/* Decoração Ano Novo 2026 → 2027 (Login Corporativo Manupackaging) */
+@keyframes newyear-ember-rise {
+  0% {
+    transform: translate3d(0, 6vh, 0) scale(0.7);
+    opacity: 0;
+  }
+  15% {
+    opacity: var(--ember-opacity, 0.55);
+  }
+  82% {
+    opacity: var(--ember-opacity, 0.55);
+  }
+  100% {
+    transform: translate3d(var(--ember-drift, 14px), -106vh, 0) scale(1.1);
+    opacity: 0;
+  }
+}
+
+@keyframes newyear-firework-bloom {
+  0%, 100% {
+    transform: scale(0.76) rotate(0deg);
+    opacity: 0.16;
+  }
+  45% {
+    transform: scale(1.06) rotate(8deg);
+    opacity: 0.78;
+  }
+  70% {
+    transform: scale(1.12) rotate(12deg);
+    opacity: 0.34;
+  }
+}
+
+.animate-newyear-ember {
+  animation: newyear-ember-rise var(--ember-duration, 18s) linear infinite;
+  will-change: transform, opacity;
+}
+
+.animate-newyear-firework {
+  animation: newyear-firework-bloom 6.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  will-change: transform, opacity;
+}
+
+@keyframes newyear-marquee {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@keyframes newyear-shooting-star {
+  0% {
+    transform: translate3d(-12vw, 0, 0) scaleX(0.6);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.95;
+  }
+  65% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate3d(112vw, 0, 0) scaleX(1.2);
+    opacity: 0;
+  }
+}
+
+.animate-newyear-marquee {
+  animation: newyear-marquee 38s linear infinite;
+  will-change: transform;
+}
+
+.animate-newyear-shooting-star {
+  animation: newyear-shooting-star var(--star-dur, 9s) linear infinite;
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-christmas-twinkle,
   .animate-christmas-sway,
   .animate-christmas-aura,
   .animate-christmas-snow,
+  .animate-newyear-ember,
+  .animate-newyear-firework,
+  .animate-newyear-marquee,
+  .animate-newyear-shooting-star,
   .parade-lane,
   .parade-actor {
     animation: none !important;
   }
-  .animate-christmas-snow {
+  .animate-christmas-snow,
+  .animate-newyear-ember,
+  .animate-newyear-shooting-star {
     display: none !important;
   }
 }

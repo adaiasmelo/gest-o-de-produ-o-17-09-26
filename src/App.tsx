@@ -18,7 +18,7 @@ import {
 } from 'recharts';
 import { ProductionEntry, Shift, Employee, Collaborator, PersonnelLog, SystemUser, UserPermissions, TrainingRecord, TrainingTemplate, StockItem, StockEntry, RibbonCuttingEntry, StopItem, OperatorTrainingSheet, Vacation, ActiveSession, AccessLog, UserActivityLog, OperatorPenalty, CompanyNotice, EcoBalanceSettings, CustomSector, MaintenanceIssue, MaintenanceInventoryItem, MaintenanceInventoryTransaction, QualityOccurrence } from './types';
 import { recordUserActivity, subscribeUserActivities, clearUserActivities, loadActivityLogsFromCache } from './services/activityService';
-import { DEFAULT_COMPANY_NOTICES, CHRISTMAS_RH_NOTICE, CHRISTMAS_RH_NOTICE_ID } from './data/defaultNotices';
+import { DEFAULT_COMPANY_NOTICES, NEW_YEAR_RH_NOTICE, NEW_YEAR_RH_NOTICE_ID, CHRISTMAS_RH_NOTICE_ID } from './data/defaultNotices';
 import ErrorBoundary, { lazyWithRetry } from './components/ErrorBoundary';
 
 const EcoBalanceCard = lazyWithRetry(() => import('./components/EcoBalanceCard').then(m => ({ default: m.EcoBalanceCard })));
@@ -145,12 +145,12 @@ import { SettingsPermissions } from './types';
 const SystemInfoModal = lazyWithRetry(() => import('./components/SystemInfoModal').then(m => ({ default: m.SystemInfoModal })));
 const SettingsModal = lazyWithRetry(() => import('./components/SettingsModal').then(m => ({ default: m.SettingsModal })));
 import {
-  SantaHatSvg,
-  LoginChristmasBackdrop,
-  LoginCafeteriaTreeShowcase,
-  HeaderBottomChristmasDecor,
-  AppSnowfallOverlay,
-} from './components/ChristmasDecor';
+  LoginNewYearBackdrop,
+  LoginNewYearShowcase,
+  NewYearStarCrestSvg,
+  HeaderBottomNewYearDecor,
+  AppNewYearEmbersOverlay,
+} from './components/NewYearLoginDecor';
 
 
 
@@ -2236,35 +2236,36 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     }
   })());
 
-  const christmasRhDismissedRef = useRef<boolean>((() => {
+  const newYearRhDismissedRef = useRef<boolean>((() => {
     try {
-      return localStorage.getItem('manupackaging_christmas_rh_dismissed_2026') === 'true';
+      return localStorage.getItem('manupackaging_newyear_rh_dismissed_2027') === 'true';
     } catch {
       return false;
     }
   })());
-  const christmasRhSeededRef = useRef<boolean>(false);
+  const newYearRhSeededRef = useRef<boolean>(false);
 
-  const mergeChristmasRhNotice = (list: CompanyNotice[]): CompanyNotice[] => {
-    if (christmasRhDismissedRef.current) return list;
-    const hasChristmas = list.some(
-      (n) => n && (n.id === CHRISTMAS_RH_NOTICE_ID || (n.category === 'rh' && n.theme === 'christmas'))
+  const mergeNewYearRhNotice = (list: CompanyNotice[]): CompanyNotice[] => {
+    const cleaned = (list || []).filter((n) => n && n.id !== CHRISTMAS_RH_NOTICE_ID);
+    if (newYearRhDismissedRef.current) return cleaned;
+    const hasNewYear = cleaned.some(
+      (n) => n && (n.id === NEW_YEAR_RH_NOTICE_ID || (n.category === 'rh' && n.theme === 'newyear'))
     );
-    return hasChristmas ? list : [CHRISTMAS_RH_NOTICE, ...list];
+    return hasNewYear ? cleaned : [NEW_YEAR_RH_NOTICE, ...cleaned];
   };
 
   const [companyNotices, setCompanyNotices] = useState<CompanyNotice[]>(() => {
     try {
       const saved = localStorage.getItem('manupackaging_company_notices');
       if (saved) {
-        return mergeChristmasRhNotice(JSON.parse(saved));
+        return mergeNewYearRhNotice(JSON.parse(saved));
       }
       if (localStorage.getItem('manupackaging_notices_modified') === 'true' || isExternalTvRoute()) {
-        return mergeChristmasRhNotice([]);
+        return mergeNewYearRhNotice([]);
       }
-      return mergeChristmasRhNotice(DEFAULT_COMPANY_NOTICES);
+      return mergeNewYearRhNotice(DEFAULT_COMPANY_NOTICES);
     } catch {
-      return mergeChristmasRhNotice(isExternalTvRoute() ? [] : DEFAULT_COMPANY_NOTICES);
+      return mergeNewYearRhNotice(isExternalTvRoute() ? [] : DEFAULT_COMPANY_NOTICES);
     }
   });
   const companyNoticesRef = useRef<CompanyNotice[]>(companyNotices);
@@ -2355,10 +2356,10 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       );
       return;
     }
-    if (targetNotice?.id === CHRISTMAS_RH_NOTICE_ID || id === CHRISTMAS_RH_NOTICE_ID) {
-      christmasRhDismissedRef.current = true;
-      try { localStorage.setItem('manupackaging_christmas_rh_dismissed_2026', 'true'); } catch {}
-      mergeSettingsInSupabase('global', { christmasRhNoticeDismissed2026: true }).catch(() => {});
+    if (targetNotice?.id === NEW_YEAR_RH_NOTICE_ID || id === NEW_YEAR_RH_NOTICE_ID) {
+      newYearRhDismissedRef.current = true;
+      try { localStorage.setItem('manupackaging_newyear_rh_dismissed_2027', 'true'); } catch {}
+      mergeSettingsInSupabase('global', { newYearRhNoticeDismissed2027: true }).catch(() => {});
     }
     noticesModifiedRef.current = true;
     deleteCompanyNoticeFromSupabase(id).catch((e) => {
@@ -3457,11 +3458,11 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
           }
         }
       }
-      if (data.christmasRhNoticeDismissed2026 === true) {
-        christmasRhDismissedRef.current = true;
-        try { localStorage.setItem('manupackaging_christmas_rh_dismissed_2026', 'true'); } catch {}
+      if (data.newYearRhNoticeDismissed2027 === true) {
+        newYearRhDismissedRef.current = true;
+        try { localStorage.setItem('manupackaging_newyear_rh_dismissed_2027', 'true'); } catch {}
         setCompanyNotices((prev) => {
-          const filtered = prev.filter((n) => n.id !== CHRISTMAS_RH_NOTICE_ID);
+          const filtered = prev.filter((n) => n.id !== NEW_YEAR_RH_NOTICE_ID && n.id !== CHRISTMAS_RH_NOTICE_ID);
           if (filtered.length !== prev.length) {
             try { localStorage.setItem('manupackaging_company_notices', JSON.stringify(filtered)); } catch {}
           }
@@ -3473,7 +3474,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
         try { localStorage.setItem('manupackaging_notices_modified', 'true'); } catch {}
         const current = companyNoticesRef.current || [];
         if (current.length > 0 && current.every(n => String(n.id || '').startsWith('rh_default_') || String(n.id || '').startsWith('safety_default_'))) {
-          const nextNotices = mergeChristmasRhNotice([]);
+          const nextNotices = mergeNewYearRhNotice([]);
           setCompanyNotices(nextNotices);
           try { localStorage.setItem('manupackaging_company_notices', JSON.stringify(nextNotices)); } catch {}
         }
@@ -3926,25 +3927,29 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       if (isDisposed) return;
       if (rows.length > 0) {
         const mapped = rows.map(row => ({ ...mapRawRow<CompanyNotice>(row), id: row.id }));
-        const hasChristmas = mapped.some(
-          (n) => n && (n.id === CHRISTMAS_RH_NOTICE_ID || (n.category === 'rh' && n.theme === 'christmas'))
+        const hasOldChristmas = mapped.some((n) => n && n.id === CHRISTMAS_RH_NOTICE_ID);
+        const hasNewYear = mapped.some(
+          (n) => n && (n.id === NEW_YEAR_RH_NOTICE_ID || (n.category === 'rh' && n.theme === 'newyear'))
         );
-        const data = mergeChristmasRhNotice(mapped);
+        const data = mergeNewYearRhNotice(mapped);
         setCompanyNotices(data);
         try { localStorage.setItem('manupackaging_company_notices', JSON.stringify(data)); } catch {}
-        if (!hasChristmas && !christmasRhDismissedRef.current && !christmasRhSeededRef.current && !isTvExternal && !isReadOnlyAccount) {
-          christmasRhSeededRef.current = true;
-          saveCompanyNoticeToSupabase(CHRISTMAS_RH_NOTICE).catch(() => {});
+        if (hasOldChristmas && !isTvExternal && !isReadOnlyAccount) {
+          deleteCompanyNoticeFromSupabase(CHRISTMAS_RH_NOTICE_ID).catch(() => {});
+        }
+        if (!hasNewYear && !newYearRhDismissedRef.current && !newYearRhSeededRef.current && !isTvExternal && !isReadOnlyAccount) {
+          newYearRhSeededRef.current = true;
+          saveCompanyNoticeToSupabase(NEW_YEAR_RH_NOTICE).catch(() => {});
         }
       } else {
         const isModified = noticesModifiedRef.current || localStorage.getItem('manupackaging_notices_modified') === 'true';
         const base = isModified ? [] : DEFAULT_COMPANY_NOTICES;
-        const data = mergeChristmasRhNotice(base);
+        const data = mergeNewYearRhNotice(base);
         setCompanyNotices(data);
         try { localStorage.setItem('manupackaging_company_notices', JSON.stringify(data)); } catch {}
-        if (!christmasRhDismissedRef.current && !christmasRhSeededRef.current && !isTvExternal && !isReadOnlyAccount) {
-          christmasRhSeededRef.current = true;
-          saveCompanyNoticeToSupabase(CHRISTMAS_RH_NOTICE).catch(() => {});
+        if (!newYearRhDismissedRef.current && !newYearRhSeededRef.current && !isTvExternal && !isReadOnlyAccount) {
+          newYearRhSeededRef.current = true;
+          saveCompanyNoticeToSupabase(NEW_YEAR_RH_NOTICE).catch(() => {});
         }
       }
     };
@@ -16121,39 +16126,41 @@ Atenciosamente,
           <img 
             src={systemCoverImage || '/assets/aistudio/image_4577cc3d.png' || 'https://images.unsplash.com/photo-1581091226825-a6a2a5aee158?auto=format&fit=crop&w=1600&q=80'} 
             alt="Fundo do Sistema" 
-            className="w-full h-full object-cover object-center filter brightness-[0.35] blur-[1px] scale-105"
+            className="w-full h-full object-cover object-center filter brightness-[0.26] blur-[1px] scale-105"
           />
-          <div className="absolute inset-0 bg-slate-950/65 backdrop-blur-[2px]" />
+          <div className="absolute inset-0 bg-[#04101d]/75 backdrop-blur-[2px]" />
         </div>
 
-        <LoginChristmasBackdrop />
+        <LoginNewYearBackdrop />
 
         {isStandalone && !isLockOverlay && (
           <button
             type="button"
             data-fullscreen-toggle="true"
             onClick={toggleFullscreen}
-            className="fixed top-3 right-3 z-50 px-3 py-1.5 rounded-xl bg-slate-900/75 hover:bg-slate-800/90 text-cyan-200 border border-cyan-500/35 backdrop-blur-md text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 shadow-lg transition-all cursor-pointer active:scale-95"
+            className="fixed top-3 right-3 z-50 px-3 py-1.5 rounded-xl bg-slate-900/75 hover:bg-slate-800/90 text-amber-200 border border-amber-300/35 backdrop-blur-md text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 shadow-lg transition-all cursor-pointer active:scale-95"
             title={isFullscreen ? 'Pressione ESC ou clique para sair da tela cheia' : 'Ativar Tela Cheia'}
           >
-            {isFullscreen ? <Minimize2 size={13} className="text-cyan-400" /> : <Maximize2 size={13} className="text-cyan-400" />}
+            {isFullscreen ? <Minimize2 size={13} className="text-amber-300" /> : <Maximize2 size={13} className="text-amber-300" />}
             <span>{isFullscreen ? 'ESC p/ sair' : 'Tela Cheia'}</span>
           </button>
         )}
 
-        <div className="relative z-10 flex items-center justify-center gap-3 sm:gap-5 lg:gap-10 w-full max-w-5xl px-1">
-        <div className="w-full max-w-[355px] sm:max-w-[360px] md:max-w-[390px] lg:max-w-[400px] bg-[#0c1a2e]/85 backdrop-blur-2xl rounded-[2.5rem] px-5 py-5 sm:px-6 sm:py-6 shadow-[0_0_50px_rgba(8,145,178,0.25),0_20px_50px_rgba(0,0,0,0.8)] border border-cyan-500/30 relative z-10 animate-in fade-in zoom-in-95 duration-500 text-white">
+        <div className="relative z-10 flex items-center justify-center gap-4 sm:gap-6 lg:gap-12 w-full max-w-5xl px-1">
+        <div className="w-full max-w-[355px] sm:max-w-[360px] md:max-w-[390px] lg:max-w-[400px] bg-[#071628]/88 backdrop-blur-2xl rounded-[2.25rem] px-5 py-5 sm:px-6 sm:py-6 shadow-[0_0_55px_rgba(245,208,97,0.12),0_20px_55px_rgba(0,0,0,0.82)] border border-amber-300/25 relative z-10 animate-in fade-in zoom-in-95 duration-500 text-white overflow-hidden">
+           {/* Filete dourado champanhe sutil no topo do card */}
+           <div className="absolute inset-x-8 top-0 h-[2px] bg-gradient-to-r from-transparent via-amber-300/75 to-transparent pointer-events-none" />
+
            <div className="flex flex-col items-center mb-3">
               <div className="relative inline-flex items-center justify-center mb-2">
-                <SantaHatSvg className="w-11 h-11 sm:w-12 sm:h-12 absolute -top-[16px] -right-[16px] sm:-top-[18px] sm:-right-[18px] z-30" />
                 <div 
                   id="login-screen-logo"
-                  className="w-16 h-16 sm:w-18 sm:h-18 bg-gradient-to-br from-cyan-600 via-cyan-700 to-teal-900 rounded-[1.4rem] flex items-center justify-center text-white shadow-[0_0_30px_rgba(6,182,212,0.4)] relative overflow-hidden group select-none animate-logo-glow border border-cyan-400/40"
+                  className="w-16 h-16 sm:w-18 sm:h-18 bg-gradient-to-br from-cyan-600 via-cyan-700 to-teal-900 rounded-[1.4rem] flex items-center justify-center text-white shadow-[0_0_28px_rgba(245,208,97,0.28)] relative overflow-hidden group select-none animate-logo-glow border border-amber-300/45"
                 >
-                  <div className="absolute inset-0 bg-cyan-400/20 rounded-[1.4rem] animate-pulse blur-xl"></div>
-                  {/* Feixe de luz passando e brilhando no M / Logo exatamente como no final do vídeo */}
+                  <div className="absolute inset-0 bg-amber-300/15 rounded-[1.4rem] animate-pulse blur-xl"></div>
+                  {/* Feixe de luz passando e brilhando no M / Logo */}
                   <div className="absolute inset-0 overflow-hidden rounded-[1.4rem] pointer-events-none z-20">
-                    <div className="w-[140%] h-full absolute top-0 -left-1/3 bg-gradient-to-r from-transparent via-white/85 to-transparent skew-x-[-25deg] animate-logo-shimmer" />
+                    <div className="w-[140%] h-full absolute top-0 -left-1/3 bg-gradient-to-r from-transparent via-amber-100/85 to-transparent skew-x-[-25deg] animate-logo-shimmer" />
                   </div>
                   {systemLogo ? (
                     <img src={systemLogo} alt="Logo" className="w-full h-full object-cover relative z-10" />
@@ -16170,7 +16177,12 @@ Atenciosamente,
                   {loginSystemSubtitle}
                 </p>
               )}
-              <p className="text-[8.5px] font-black text-cyan-400 uppercase tracking-[0.2em] mt-1.5 flex items-center gap-1.5 justify-center">
+              <div className="mt-1.5 flex items-center justify-center gap-2 text-[9.5px] sm:text-[10px] font-semibold tracking-wider text-amber-200/90 tabular-nums">
+                <span>Feliz Ano Novo</span>
+                <span className="text-amber-300/50" aria-hidden="true">·</span>
+                <span>2026 → 2027</span>
+              </div>
+              <p className="text-[8.5px] font-black text-cyan-400 uppercase tracking-[0.2em] mt-1 flex items-center gap-1.5 justify-center">
                 <ShieldCheck size={12} className="text-cyan-400"/> ÁREA RESTRITA
               </p>
            </div>
@@ -16403,7 +16415,7 @@ Atenciosamente,
               </button>
             </div>
         </div>
-        <LoginCafeteriaTreeShowcase />
+        <LoginNewYearShowcase />
         </div>
  
         {/* Biometric Registration Prompt Modal */}
@@ -16771,7 +16783,7 @@ Atenciosamente,
       <header className="bg-white px-3 py-2 sm:px-4 sm:py-2.5 md:px-6 md:py-3 flex items-center justify-between sticky top-0 z-40 border-b border-slate-100 no-print shadow-xs w-full max-w-full">
         <div className="flex items-center gap-2 sm:gap-3 md:gap-4 flex-1 min-w-0 mr-1 sm:mr-2">
           <div className="relative flex-shrink-0">
-            <SantaHatSvg className="w-7 h-7 sm:w-8 sm:h-8 md:w-9 md:h-9 absolute -top-[10px] -right-[10px] sm:-top-[12px] sm:-right-[12px] md:-top-[13px] md:-right-[13px] z-20" />
+            <NewYearStarCrestSvg className="w-6 h-6 sm:w-7 sm:h-7 md:w-8 md:h-8 absolute -top-[9px] -right-[9px] sm:-top-[10px] sm:-right-[10px] z-20" />
             <div 
               id="header-system-logo"
               className="w-8 h-8 sm:w-9 sm:h-9 md:w-11 md:h-11 bg-blue-600 rounded-lg sm:rounded-xl flex items-center justify-center text-white shadow-md overflow-hidden border border-blue-500 relative select-none"
@@ -16889,7 +16901,7 @@ Atenciosamente,
             </svg>
           </button>
         </div>
-        <HeaderBottomChristmasDecor />
+        <HeaderBottomNewYearDecor />
       </header>
 
       {/* Menu Principal Unificado (Drawer 4 Barrinhas) */}
@@ -31407,7 +31419,7 @@ Atenciosamente,
       </ErrorBoundary>
       {/* ==================== FIM OPÇÃO 3: MINI DOCK FLUTUANTE (DESFAZER: OPÇÃO 3) ==================== */}
 
-      {!inactivityLockedUser && <AppSnowfallOverlay />}
+      {!inactivityLockedUser && <AppNewYearEmbersOverlay />}
 
       <AnimatePresence>
         {fullscreenChart && ['stops-motifs-card', 'ribbon-chart-composed', 'ribbon-chart-prod', 'ribbon-chart-waste', 'ribbon-chart-scatter', 'ribbon-chart-stacked'].includes(fullscreenChart) && (

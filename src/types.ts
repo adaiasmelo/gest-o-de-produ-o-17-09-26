@@ -635,7 +635,7 @@ export interface OperatorPenalty {
 export interface CompanyNotice {
   id: string;
   category: 'rh' | 'safety';
-  theme?: 'default' | 'christmas';
+  theme?: 'default' | 'christmas' | 'newyear';
   title: string;
   subtitle?: string;
   description: string;
