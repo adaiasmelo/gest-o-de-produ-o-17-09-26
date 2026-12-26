@@ -1,6 +1,6 @@
 {
   "id": "com.manupackaging.gestaoavista",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "vendor": "Manupackaging",
   "type": "web",
   "main": "index.html",
@@ -9,6 +9,10 @@
   "largeIcon": "largeIcon.png",
   "bgColor": "#003E58",
   "resolution": "1920x1080",
+  "enablePigScreenSaver": false,
+  "screenSaverProperties": {
+    "preferredType": 2
+  },
   "disableBackHistoryAPI": true,
   "handlesRelaunch": true
 }

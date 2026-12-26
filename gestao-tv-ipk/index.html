@@ -13,17 +13,40 @@
       overflow: hidden;
       background: #003E58;
     }
-    iframe {
+    /* Vídeo local 100% tela cheia (1920x1080) atrás do iframe para manter o pipeline
+       de mídia nativo do webOS ativo (sem tráfego de rede) e bloquear o descanso de tela */
+    #webos-keepawake {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      object-fit: cover;
+      z-index: 1;
+      pointer-events: none;
+      background: #003E58;
+    }
+    #gestao-frame {
       position: fixed;
       inset: 0;
       width: 100vw;
       height: 100vh;
       border: 0;
+      z-index: 2;
       background: #003E58;
     }
   </style>
 </head>
 <body>
+  <video
+    id="webos-keepawake"
+    src="keepawake.mp4"
+    autoplay
+    loop
+    muted
+    playsinline
+    preload="auto"
+  ></video>
+
   <iframe
     id="gestao-frame"
     src="https://gest-o-de-produ-o-2026.pages.dev/tv"
@@ -32,24 +55,91 @@
   ></iframe>
 
   <script>
-    // Evita fechar o app sem querer e mantém foco ativo no webOS
-    document.addEventListener('webOSRelaunch', function () {
-      var f = document.getElementById('gestao-frame');
-      if (f) f.focus();
-    });
+    (function () {
+      var CLIENT_NAME = 'com.manupackaging.gestaoavista';
 
-    // Tenta manter a tela ativa via Wake Lock se disponível no WebView da TV
-    function keepAwake() {
-      try {
-        if (navigator.wakeLock && navigator.wakeLock.request) {
-          navigator.wakeLock.request('screen').catch(function () {});
+      // Camada 1: Interceptação nativa do descanso de tela via WebOSServiceBridge (Luna Bus)
+      function registerWebOSScreenSaverBlocker() {
+        try {
+          if (typeof WebOSServiceBridge === 'undefined') return;
+          var subBridge = new WebOSServiceBridge();
+          subBridge.onservicecallback = function (msg) {
+            try {
+              var data = JSON.parse(msg);
+              if (data && (data.state === 'Active' || data.timestamp)) {
+                var respBridge = new WebOSServiceBridge();
+                respBridge.call(
+                  'luna://com.webos.service.tvpower/power/responseScreenSaverRequest',
+                  JSON.stringify({
+                    clientName: CLIENT_NAME,
+                    ack: false,
+                    timestamp: data.timestamp
+                  })
+                );
+              }
+            } catch (e) {}
+          };
+          subBridge.call(
+            'luna://com.webos.service.tvpower/power/registerScreenSaverRequest',
+            JSON.stringify({
+              subscribe: true,
+              clientName: CLIENT_NAME
+            })
+          );
+        } catch (e) {}
+      }
+
+      // Camada 2: Mantém o vídeo local 1920x1080 sempre em reprodução no decodificador nativo
+      function ensureKeepAwakeVideoPlaying() {
+        try {
+          var v = document.getElementById('webos-keepawake');
+          if (!v) return;
+          v.muted = true;
+          v.loop = true;
+          if (v.paused || v.ended) {
+            var p = v.play();
+            if (p && typeof p.catch === 'function') {
+              p.catch(function () {});
+            }
+          }
+        } catch (e) {}
+      }
+
+      // Camada 3: Wake Lock API como reforço adicional
+      function keepAwakeLock() {
+        try {
+          if (navigator.wakeLock && navigator.wakeLock.request) {
+            navigator.wakeLock.request('screen').catch(function () {});
+          }
+        } catch (e) {}
+      }
+
+      function activateAllKeepAwake() {
+        registerWebOSScreenSaverBlocker();
+        ensureKeepAwakeVideoPlaying();
+        keepAwakeLock();
+      }
+
+      activateAllKeepAwake();
+
+      // Watchdog local (zero requisições de rede) para garantir que o vídeo nunca pause
+      setInterval(ensureKeepAwakeVideoPlaying, 25000);
+
+      document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'visible') {
+          activateAllKeepAwake();
         }
-      } catch (e) {}
-    }
-    keepAwake();
-    document.addEventListener('visibilitychange', function () {
-      if (document.visibilityState === 'visible') keepAwake();
-    });
+      });
+
+      document.addEventListener('webOSRelaunch', function () {
+        var f = document.getElementById('gestao-frame');
+        if (f) f.focus();
+        activateAllKeepAwake();
+      });
+
+      // Qualquer tecla do controle reforça a reprodução do vídeo local
+      window.addEventListener('keydown', ensureKeepAwakeVideoPlaying, { passive: true });
+    })();
   </script>
 </body>
 </html>

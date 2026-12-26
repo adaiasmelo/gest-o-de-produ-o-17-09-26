@@ -17,6 +17,23 @@
     <title>Manupackaging - Gestão Visual (Smart TV)</title>
     <script>
       window.__IS_TV_PROJECTION_DIRECT__ = true;
+      (function () {
+        try {
+          var meta = document.querySelector('meta[name="viewport"]');
+          if (!meta) return;
+          var vw = window.innerWidth || document.documentElement.clientWidth || 0;
+          var vh = window.innerHeight || document.documentElement.clientHeight || 0;
+          var dpr = window.devicePixelRatio || 1;
+          if (vw > 0 && vh > 0 && vw >= vh && (vw < 1200 || vh < 580) && (dpr > 1 || vw >= 640)) {
+            var scale = Math.max(0.25, Math.min(1, Math.min(vw / 1920, vh / 1080)));
+            var s = scale.toFixed(4);
+            meta.setAttribute(
+              'content',
+              'width=1920, initial-scale=' + s + ', minimum-scale=' + s + ', maximum-scale=' + s + ', user-scalable=no'
+            );
+          }
+        } catch (_) {}
+      })();
     </script>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;900&family=Barlow+Condensed:wght@500;600;700;800&family=Montserrat:wght@400;600;700;800&display=swap" rel="stylesheet">
     <style>
@@ -24,20 +41,24 @@
             margin: 0;
             padding: 0;
             width: 100%;
+            height: 100%;
             max-width: 100vw;
-            overflow-x: hidden !important;
+            overflow: hidden !important;
             position: relative;
-            overscroll-behavior-x: none;
-            touch-action: pan-y pinch-zoom;
+            overscroll-behavior: none;
+            touch-action: manipulation;
             font-family: 'Inter', sans-serif;
             background-color: #003E58;
             color: #1e293b;
             -webkit-tap-highlight-color: transparent;
+            -webkit-text-size-adjust: 100%;
+            text-size-adjust: 100%;
         }
         #root {
             width: 100%;
+            height: 100%;
             max-width: 100vw;
-            overflow-x: hidden !important;
+            overflow: hidden !important;
             position: relative;
             z-index: 1;
         }

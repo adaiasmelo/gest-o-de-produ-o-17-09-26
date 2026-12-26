@@ -231,6 +231,85 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
   const allowManageRhNotices = !effectiveTvMode && !isReadOnly && !!canManageRhNotices;
   const allowManageSafetyNotices = !effectiveTvMode && !isReadOnly && !!canManageSafetyNotices;
 
+  // Escala automática de palco 1920x1080 (16:9) na rota /tv para qualquer resolução/densidade.
+  // Na TV LG (1920x1080) e nos notebooks (1200..1920 x 580..1200), permanece em escala nativa 1 (layout idêntico ao atual).
+  const TV_STAGE_BASE_WIDTH = 1920;
+  const TV_STAGE_BASE_HEIGHT = 1080;
+
+  const computeTvStageState = React.useCallback(() => {
+    if (!effectiveStandaloneTv || typeof window === 'undefined') {
+      return { active: false, scale: 1, forceDesktopGrid: false };
+    }
+    const vw = window.innerWidth || document.documentElement.clientWidth || TV_STAGE_BASE_WIDTH;
+    const vh = window.innerHeight || document.documentElement.clientHeight || TV_STAGE_BASE_HEIGHT;
+    const dpr = window.devicePixelRatio || 1;
+
+    // Faixa nativa onde LG TV e notebooks já exibem o slide inteiro perfeitamente (escala 1, sem transform)
+    const isNativeSweetSpot =
+      vw >= 1200 &&
+      vw <= TV_STAGE_BASE_WIDTH &&
+      vh >= 580 &&
+      vh <= 1200;
+
+    if (isNativeSweetSpot) {
+      return { active: false, scale: 1, forceDesktopGrid: false };
+    }
+
+    // Fora da faixa nativa (Android TV com viewport comprimido por density/dpr, 4K, WebView 2560/3840 ou tela menor):
+    // escala proporcional do palco 1920x1080 mantendo 16:9 centralizado sem corte e sem rolagem.
+    const rawScale = Math.min(vw / TV_STAGE_BASE_WIDTH, vh / TV_STAGE_BASE_HEIGHT);
+    const safeScale =
+      Number.isFinite(rawScale) && rawScale > 0
+        ? Math.max(0.2, Math.min(4, Number(rawScale.toFixed(4))))
+        : 1 / Math.max(1, dpr);
+
+    return {
+      active: true,
+      scale: safeScale,
+      forceDesktopGrid: vw < 1280,
+    };
+  }, [effectiveStandaloneTv]);
+
+  const [tvStage, setTvStage] = useState<{ active: boolean; scale: number; forceDesktopGrid: boolean }>(() =>
+    computeTvStageState()
+  );
+
+  useEffect(() => {
+    if (!effectiveStandaloneTv || typeof window === 'undefined') {
+      setTvStage({ active: false, scale: 1, forceDesktopGrid: false });
+      return;
+    }
+
+    let rafId = 0;
+    const updateStage = () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        const next = computeTvStageState();
+        setTvStage((prev) =>
+          prev.active === next.active &&
+          Math.abs(prev.scale - next.scale) < 0.0005 &&
+          prev.forceDesktopGrid === next.forceDesktopGrid
+            ? prev
+            : next
+        );
+      });
+    };
+
+    updateStage();
+    const settleTimer = window.setTimeout(updateStage, 250);
+    window.addEventListener('resize', updateStage);
+    window.addEventListener('orientationchange', updateStage);
+    window.visualViewport?.addEventListener('resize', updateStage);
+
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      window.clearTimeout(settleTimer);
+      window.removeEventListener('resize', updateStage);
+      window.removeEventListener('orientationchange', updateStage);
+      window.visualViewport?.removeEventListener('resize', updateStage);
+    };
+  }, [effectiveStandaloneTv, computeTvStageState]);
+
   // Auto Tela Cheia contínua para Gestão Visual externa (Smart TVs / Telões industriais)
   useEffect(() => {
     if (!isStandaloneTv) return;
@@ -2176,18 +2255,30 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
     }
   };
 
-  return (
-    <>
+  const useScaledTvStage = effectiveStandaloneTv && !isVideoCapturing && tvStage.active;
+
+  const projectionContent = (
     <div
       ref={projectionCaptureRef}
       style={
         isVideoCapturing
           ? { width: '1600px', height: '900px', backgroundColor: '#EBF3F7' }
+          : useScaledTvStage
+          ? {
+              width: `${TV_STAGE_BASE_WIDTH}px`,
+              height: `${TV_STAGE_BASE_HEIGHT}px`,
+              transform: `scale(${tvStage.scale})`,
+              transformOrigin: 'center center',
+            }
           : undefined
       }
       className={`${
-        isVideoCapturing ? 'fixed top-0 left-0 bg-[#EBF3F7]' : 'fixed inset-0 bg-[#EBF3F7]'
-      } z-[200] text-[#062B3D] flex flex-col font-sans overflow-hidden select-none`}
+        isVideoCapturing
+          ? 'fixed top-0 left-0 bg-[#EBF3F7] z-[200]'
+          : useScaledTvStage
+          ? `relative shrink-0 bg-[#EBF3F7]${tvStage.forceDesktopGrid ? ' tv-stage-1920-force-desktop' : ''}`
+          : 'fixed inset-0 bg-[#EBF3F7] z-[200]'
+      } text-[#062B3D] flex flex-col font-sans overflow-hidden select-none`}
     >
       {/* Faixa Superior Institucional: Mistura Azul da Logo + Verde-Lima Claro */}
       <div className="h-1.5 w-full bg-gradient-to-r from-[#005A7D] via-[#0086B3] to-[#A8D419] shrink-0 z-20" />
@@ -5345,6 +5436,17 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
       )}
 
     </div>
+  );
+
+  return (
+    <>
+    {useScaledTvStage ? (
+      <div className="fixed inset-0 z-[200] bg-[#003E58] overflow-hidden flex items-center justify-center select-none">
+        {projectionContent}
+      </div>
+    ) : (
+      projectionContent
+    )}
 
     {/* Modal de Geração de Vídeo MP4 para Pen Drive da Smart TV (fora da área capturada) */}
     <ProjectionVideoExportModal

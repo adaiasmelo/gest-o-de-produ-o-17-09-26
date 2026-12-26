@@ -3,6 +3,7 @@ package com.manupackaging.gestaovisual.tv;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Context;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -12,6 +13,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.util.DisplayMetrics;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -36,9 +38,16 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
 public class MainActivity extends Activity {
 
     private static final String TARGET_URL = "https://gest-o-de-produ-o-2026.pages.dev/tv";
+    private static final int FIXED_VIEWPORT_WIDTH = 2560;
+    private static final int FIXED_INITIAL_SCALE_PERCENT = 75;
+    private static final int FIXED_DENSITY_DPI = DisplayMetrics.DENSITY_MEDIUM; // 160 dpi (mdpi, density = 1.0)
+    private static final int FIXED_TEXT_ZOOM = 75;
     private static final long AUTO_RETRY_DELAY_MS = 15000L;
     private static final long DOUBLE_BACK_EXIT_MS = 2000L;
 
@@ -62,6 +71,17 @@ public class MainActivity extends Activity {
             }
         }
     };
+
+    @Override
+    protected void attachBaseContext(Context newBase) {
+        // Force fixed mdpi (160 dpi, density = 1.0) and neutral fontScale = 1.0
+        // so Android TV does not upscale the WebView as a 960x540 xhdpi mobile/tablet screen.
+        Configuration config = new Configuration(newBase.getResources().getConfiguration());
+        config.densityDpi = FIXED_DENSITY_DPI;
+        config.fontScale = 1.0f;
+        Context normalizedContext = newBase.createConfigurationContext(config);
+        super.attachBaseContext(normalizedContext);
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -109,6 +129,19 @@ public class MainActivity extends Activity {
         webView.requestFocus();
     }
 
+    private String buildDesktopTvUserAgent(String defaultUa) {
+        String chromeToken = "Chrome/124.0.0.0";
+        if (defaultUa != null) {
+            Matcher matcher = Pattern.compile("Chrome/[0-9.]+").matcher(defaultUa);
+            if (matcher.find()) {
+                chromeToken = matcher.group();
+            }
+        }
+        return "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                + chromeToken
+                + " Safari/537.36";
+    }
+
     @SuppressWarnings("deprecation")
     private void configureWindowKeepAwake() {
         Window window = getWindow();
@@ -139,21 +172,28 @@ public class MainActivity extends Activity {
         settings.setDomStorageEnabled(true);
         settings.setDatabaseEnabled(true);
         settings.setMediaPlaybackRequiresUserGesture(false);
+
+        // Fixed aggressive TV scale settings (never dynamically reverted to 100%)
+        settings.setTextZoom(FIXED_TEXT_ZOOM);
         settings.setUseWideViewPort(true);
         settings.setLoadWithOverviewMode(true);
+        settings.setLayoutAlgorithm(WebSettings.LayoutAlgorithm.NORMAL);
         settings.setSupportZoom(false);
         settings.setBuiltInZoomControls(false);
         settings.setDisplayZoomControls(false);
+        settings.setMinimumFontSize(1);
+        settings.setMinimumLogicalFontSize(1);
+
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
         settings.setAllowContentAccess(true);
         settings.setJavaScriptCanOpenWindowsAutomatically(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
 
-        // Keep standard Chromium UA without the "; wv" token so modern web layouts render cleanly on TV
-        String defaultUa = settings.getUserAgentString();
-        if (defaultUa != null && defaultUa.contains("; wv")) {
-            settings.setUserAgentString(defaultUa.replace("; wv", ""));
-        }
+        // Desktop Linux Chrome UA prevents mobile/tablet responsive layouts on Android TV
+        settings.setUserAgentString(buildDesktopTvUserAgent(settings.getUserAgentString()));
+
+        // Fixed 50% initial scale — no dynamic recalculation or layout listener can revert this
+        wv.setInitialScale(FIXED_INITIAL_SCALE_PERCENT);
 
         CookieManager cookieManager = CookieManager.getInstance();
         cookieManager.setAcceptCookie(true);
@@ -181,10 +221,17 @@ public class MainActivity extends Activity {
                 }
                 String scheme = uri.getScheme();
                 if ("https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme)) {
-                    // Keep navigation inside the fullscreen TV WebView
                     return false;
                 }
                 return true;
+            }
+
+            @Override
+            public void onPageCommitVisible(WebView view, String url) {
+                super.onPageCommitVisible(view, url);
+                if (!hasMainFrameError) {
+                    applyFixedWideViewport2560(view);
+                }
             }
 
             @Override
@@ -195,7 +242,8 @@ public class MainActivity extends Activity {
                     mainHandler.removeCallbacks(autoRetryRunnable);
                     loadingOverlay.setVisibility(View.GONE);
                     errorOverlay.setVisibility(View.GONE);
-                    injectTvDpadFocusStyles(view);
+                    applyFixedWideViewport2560(view);
+                    injectTvDpadAndTextAdjustStyles(view);
                     view.requestFocus();
                 }
             }
@@ -246,12 +294,31 @@ public class MainActivity extends Activity {
         return wv;
     }
 
-    private void injectTvDpadFocusStyles(WebView view) {
+    /**
+     * Replaces the page's default device-width/initial-scale=1.0 meta viewport with a fixed
+     * 2560px wide viewport coherent with initialScale=75 (0.75) and no devicePixelRatio math.
+     */
+    private void applyFixedWideViewport2560(WebView view) {
+        if (view == null) {
+            return;
+        }
+        String js = "(function(){"
+                + "var content='width=" + FIXED_VIEWPORT_WIDTH + ", minimum-scale=0.1, maximum-scale=0.75, user-scalable=no';"
+                + "var meta=document.querySelector('meta[name=\"viewport\"]');"
+                + "if(!meta){meta=document.createElement('meta');meta.name='viewport';(document.head||document.documentElement).appendChild(meta);}"
+                + "if(meta.getAttribute('content')!==content){meta.setAttribute('content', content);}"
+                + "window.dispatchEvent(new Event('resize'));"
+                + "})();";
+        view.evaluateJavascript(js, null);
+    }
+
+    private void injectTvDpadAndTextAdjustStyles(WebView view) {
         String js = "(function(){"
                 + "if(document.getElementById('gv-tv-dpad-style')) return;"
                 + "var s=document.createElement('style');"
                 + "s.id='gv-tv-dpad-style';"
-                + "s.textContent='button:focus,a:focus,[tabindex]:focus,input:focus,select:focus{"
+                + "s.textContent='html,body{-webkit-text-size-adjust:none !important;text-size-adjust:none !important;}"
+                + "button:focus,a:focus,[tabindex]:focus,input:focus,select:focus{"
                 + "outline:3px solid #38bdf8 !important;outline-offset:2px !important;"
                 + "box-shadow:0 0 0 4px rgba(56,189,248,0.35) !important;}';"
                 + "(document.head||document.documentElement).appendChild(s);"
@@ -272,16 +339,16 @@ public class MainActivity extends Activity {
         TextView title = new TextView(this);
         title.setText("Gestão Visual");
         title.setTextColor(Color.WHITE);
-        title.setTextSize(26f);
+        title.setTextSize(36f);
         title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setPadding(0, dp(18), 0, dp(6));
+        title.setPadding(0, 24, 0, 10);
         title.setGravity(Gravity.CENTER);
         layout.addView(title);
 
         TextView subtitle = new TextView(this);
         subtitle.setText("Conectando ao painel de produção...");
         subtitle.setTextColor(Color.parseColor("#94A3B8"));
-        subtitle.setTextSize(16f);
+        subtitle.setTextSize(22f);
         subtitle.setGravity(Gravity.CENTER);
         layout.addView(subtitle);
 
@@ -293,12 +360,12 @@ public class MainActivity extends Activity {
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setGravity(Gravity.CENTER);
         layout.setBackgroundColor(Color.parseColor("#090D16"));
-        layout.setPadding(dp(48), dp(32), dp(48), dp(32));
+        layout.setPadding(64, 40, 64, 40);
 
         TextView title = new TextView(this);
         title.setText("Sem conexão com o Gestão Visual");
         title.setTextColor(Color.WHITE);
-        title.setTextSize(26f);
+        title.setTextSize(36f);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setGravity(Gravity.CENTER);
         layout.addView(title);
@@ -306,24 +373,24 @@ public class MainActivity extends Activity {
         errorMessageView = new TextView(this);
         errorMessageView.setText("Verifique o Wi-Fi da TV. Tentando reconectar automaticamente a cada 15 segundos...");
         errorMessageView.setTextColor(Color.parseColor("#94A3B8"));
-        errorMessageView.setTextSize(16f);
+        errorMessageView.setTextSize(22f);
         errorMessageView.setGravity(Gravity.CENTER);
-        errorMessageView.setPadding(0, dp(12), 0, dp(24));
+        errorMessageView.setPadding(0, 18, 0, 32);
         layout.addView(errorMessageView);
 
         retryButton = new Button(this);
         retryButton.setText("Tentar novamente agora");
         retryButton.setTextColor(Color.WHITE);
-        retryButton.setTextSize(17f);
+        retryButton.setTextSize(22f);
         retryButton.setAllCaps(false);
         retryButton.setFocusable(true);
         retryButton.setFocusableInTouchMode(true);
-        retryButton.setPadding(dp(28), dp(14), dp(28), dp(14));
+        retryButton.setPadding(36, 18, 36, 18);
 
         GradientDrawable btnBg = new GradientDrawable();
         btnBg.setColor(Color.parseColor("#006784"));
-        btnBg.setCornerRadius(dp(10));
-        btnBg.setStroke(dp(2), Color.parseColor("#38BDF8"));
+        btnBg.setCornerRadius(12);
+        btnBg.setStroke(3, Color.parseColor("#38BDF8"));
         retryButton.setBackground(btnBg);
 
         retryButton.setOnClickListener(new View.OnClickListener() {
@@ -362,6 +429,7 @@ public class MainActivity extends Activity {
             loadingOverlay.setVisibility(View.VISIBLE);
         }
         if (webView != null) {
+            webView.setInitialScale(FIXED_INITIAL_SCALE_PERCENT);
             webView.loadUrl(TARGET_URL);
             webView.requestFocus();
         }
@@ -433,7 +501,6 @@ public class MainActivity extends Activity {
         if (event != null && event.getAction() == KeyEvent.ACTION_DOWN) {
             int keyCode = event.getKeyCode();
 
-            // Menu / Info / F5 button on remote reloads the TV dashboard immediately
             if (keyCode == KeyEvent.KEYCODE_MENU
                     || keyCode == KeyEvent.KEYCODE_INFO
                     || keyCode == KeyEvent.KEYCODE_F5) {
@@ -442,7 +509,6 @@ public class MainActivity extends Activity {
                 return true;
             }
 
-            // Ensure the WebView keeps focus for D-pad navigation when no error overlay is shown
             if (errorOverlay.getVisibility() != View.VISIBLE && webView != null && !webView.hasFocus()) {
                 webView.requestFocus();
             }
@@ -520,10 +586,5 @@ public class MainActivity extends Activity {
             webView = null;
         }
         super.onDestroy();
-    }
-
-    private int dp(int value) {
-        float density = getResources().getDisplayMetrics().density;
-        return Math.round(value * density);
     }
 }
