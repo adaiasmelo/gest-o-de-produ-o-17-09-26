@@ -274,10 +274,14 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
     typeof document !== 'undefined' && Boolean(document.getElementById('tv-keepawake-video'))
   );
 
-  // Anti-proteção de tela para Smart TV: mantém vídeo 1x1 invisível em loop infinito + Screen Wake Lock API
+  // Anti-proteção de tela para Smart TV (LG webOS / Samsung Tizen / Android TV):
+  // Mantém um vídeo H.264+AAC real 640x360 @ 24fps em tela cheia (opacity: 1, não oculto) rodando em loop contínuo
+  // + MediaSession ativa + watchdog anti-travamento + Screen Wake Lock API
   useEffect(() => {
     let wakeLockSentinel: any = null;
     let disposed = false;
+    let lastObservedTime = -1;
+    let unmutedSilentAudio = false;
 
     const getVideoEl = (): HTMLVideoElement | null => {
       if (typeof document !== 'undefined') {
@@ -287,20 +291,56 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
       return keepAwakeVideoRef.current;
     };
 
-    const ensureVideoPlaying = () => {
+    const syncMediaSession = () => {
+      try {
+        const nav = navigator as any;
+        if (nav?.mediaSession) {
+          if (typeof MediaMetadata !== 'undefined' && !nav.mediaSession.metadata) {
+            nav.mediaSession.metadata = new MediaMetadata({
+              title: 'Gestão Visual Industrial',
+              artist: 'Manupackaging',
+              album: 'Transmissão Contínua',
+            });
+          }
+          nav.mediaSession.playbackState = 'playing';
+        }
+      } catch {}
+    };
+
+    const ensureVideoPlaying = (allowUnmuteSilent = false) => {
       if (disposed) return;
       const video = getVideoEl();
       if (!video) return;
       try {
-        video.muted = true;
-        video.defaultMuted = true;
         video.loop = true;
         video.playsInline = true;
+        if (!allowUnmuteSilent && !unmutedSilentAudio) {
+          video.muted = true;
+          video.defaultMuted = true;
+        } else if (allowUnmuteSilent && !unmutedSilentAudio) {
+          // A trilha AAC do arquivo é 100% silêncio digital; ativá-la após qualquer interação no controle
+          // engaja o pipeline completo de áudio + vídeo da TV (como no YouTube), com fallback seguro para muted.
+          video.muted = false;
+          video.volume = 0.05;
+          unmutedSilentAudio = true;
+        }
         if (video.paused || video.ended) {
           const playPromise = video.play();
-          if (playPromise && typeof playPromise.catch === 'function') {
-            playPromise.catch(() => {});
+          if (playPromise && typeof playPromise.then === 'function') {
+            playPromise
+              .then(() => {
+                syncMediaSession();
+              })
+              .catch(() => {
+                // Fallback imediato para muted caso a TV exija mudo no autoplay
+                unmutedSilentAudio = false;
+                video.muted = true;
+                video.defaultMuted = true;
+                video.play().then(syncMediaSession).catch(() => {});
+              });
           }
+        } else {
+          syncMediaSession();
         }
       } catch {}
     };
@@ -315,43 +355,62 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
       } catch {}
     };
 
-    ensureVideoPlaying();
+    ensureVideoPlaying(false);
     requestWakeLock();
 
     const videoEl = getVideoEl();
     const handlePaused = () => {
       if (!disposed) {
-        setTimeout(ensureVideoPlaying, 250);
+        setTimeout(() => ensureVideoPlaying(false), 250);
       }
+    };
+    const handlePlaying = () => {
+      if (!disposed) syncMediaSession();
     };
     if (videoEl) {
       videoEl.addEventListener('pause', handlePaused);
       videoEl.addEventListener('ended', handlePaused);
+      videoEl.addEventListener('stalled', handlePaused);
+      videoEl.addEventListener('playing', handlePlaying);
     }
 
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
-        ensureVideoPlaying();
+        ensureVideoPlaying(false);
         requestWakeLock();
       }
     };
     const handleWakeTrigger = () => {
-      ensureVideoPlaying();
+      ensureVideoPlaying(true);
       if (!wakeLockSentinel) {
         requestWakeLock();
       }
     };
 
     document.addEventListener('visibilitychange', handleVisibility);
-    window.addEventListener('focus', handleWakeTrigger);
+    window.addEventListener('focus', handleVisibility);
     window.addEventListener('keydown', handleWakeTrigger, { passive: true });
     window.addEventListener('click', handleWakeTrigger, { passive: true });
     window.addEventListener('pointerdown', handleWakeTrigger, { passive: true });
     window.addEventListener('touchstart', handleWakeTrigger, { passive: true });
 
     const watchdogTimer = window.setInterval(() => {
-      ensureVideoPlaying();
-    }, 45000);
+      if (disposed) return;
+      const video = getVideoEl();
+      if (!video) return;
+      if (video.paused || video.ended) {
+        ensureVideoPlaying(false);
+      } else if (video.readyState >= 2 && lastObservedTime >= 0 && Math.abs(video.currentTime - lastObservedTime) < 0.05) {
+        // Vídeo travou no mesmo frame: avança levemente e força retomada
+        try {
+          const dur = Number.isFinite(video.duration) && video.duration > 1 ? video.duration : 60;
+          video.currentTime = (video.currentTime + 0.5) % dur;
+        } catch {}
+        ensureVideoPlaying(false);
+      }
+      lastObservedTime = video.currentTime;
+      syncMediaSession();
+    }, 20000);
 
     return () => {
       disposed = true;
@@ -359,9 +418,11 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
       if (videoEl) {
         videoEl.removeEventListener('pause', handlePaused);
         videoEl.removeEventListener('ended', handlePaused);
+        videoEl.removeEventListener('stalled', handlePaused);
+        videoEl.removeEventListener('playing', handlePlaying);
       }
       document.removeEventListener('visibilitychange', handleVisibility);
-      window.removeEventListener('focus', handleWakeTrigger);
+      window.removeEventListener('focus', handleVisibility);
       window.removeEventListener('keydown', handleWakeTrigger);
       window.removeEventListener('click', handleWakeTrigger);
       window.removeEventListener('pointerdown', handleWakeTrigger);
@@ -1925,7 +1986,23 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
   );
 
   return (
-    <div className="fixed inset-0 z-[200] bg-[#EBF3F7] text-[#062B3D] flex flex-col font-sans overflow-hidden select-none">
+    <div className="fixed inset-0 z-[200] bg-transparent text-[#062B3D] flex flex-col font-sans overflow-hidden select-none">
+      {/* Vídeo H.264+AAC em tela cheia (opacity: 1, não oculto) no fundo para impedir proteção de tela em Smart TVs */}
+      {!hasDocumentKeepAwakeVideo && (
+        <video
+          ref={keepAwakeVideoRef}
+          src="/tv-keepawake.mp4?v=2"
+          autoPlay
+          loop
+          muted
+          playsInline
+          preload="auto"
+          disablePictureInPicture
+          aria-hidden="true"
+          tabIndex={-1}
+          className="fixed inset-0 w-screen h-screen object-cover opacity-100 pointer-events-none z-0 border-0"
+        />
+      )}
       {/* Faixa Superior Institucional: Mistura Azul da Logo + Verde-Lima Claro */}
       <div className="h-1.5 w-full bg-gradient-to-r from-[#005A7D] via-[#0086B3] to-[#A8D419] shrink-0 z-20" />
 
@@ -2365,10 +2442,10 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
         </div>
       )}
 
-      {/* Main Viewport com Moldura Arquitetônica Azul + Lima */}
-      <main className={`flex-1 p-2 md:p-3 lg:p-3.5 relative bg-[#EBF3F7] flex flex-col justify-between h-full min-h-0 ${viewMode === 'slides' ? 'overflow-hidden' : 'overflow-y-auto custom-scrollbar'}`}>
+      {/* Main Viewport com Moldura Arquitetônica Azul + Lima (translúcido para manter o vídeo de fundo ativo no compositor da TV) */}
+      <main className={`flex-1 p-1.5 md:p-2.5 lg:p-3 relative z-10 bg-[#EBF3F7]/78 flex flex-col justify-between h-full min-h-0 ${viewMode === 'slides' ? 'overflow-hidden' : 'overflow-y-auto custom-scrollbar'}`}>
         <ProjectionNewYearOverlay />
-        <div className={`w-full flex-1 flex flex-col justify-between min-h-0 rounded-2xl border-2 border-[#005A7D]/20 bg-[#F6FAFC] p-2.5 md:p-3.5 shadow-inner relative ${viewMode === 'slides' ? 'overflow-hidden' : ''}`}>
+        <div className={`w-full flex-1 flex flex-col justify-between min-h-0 rounded-2xl border-2 border-[#005A7D]/20 bg-[#F6FAFC]/88 p-2 md:p-2.5 lg:p-3 shadow-inner relative ${viewMode === 'slides' ? 'overflow-hidden' : ''}`}>
           <div className="pointer-events-none absolute top-0 left-0 w-16 h-1 bg-[#A8D419] rounded-tl-xl" />
           <div className="pointer-events-none absolute top-0 right-0 w-16 h-1 bg-[#005A7D] rounded-tr-xl" />
 
@@ -2382,186 +2459,186 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                 transition={{ duration: 0.35 }}
                 className="w-full flex-1 flex flex-col justify-between gap-2.5 h-full min-h-0 overflow-hidden"
               >
-                {/* SLIDE 0: VISÃO GERAL DE PRODUÇÃO & METAS (ALTA LEGIBILIDADE PARA TV — ZERO ESPAÇO MORTO) */}
+                {/* SLIDE 0: VISÃO GERAL DE PRODUÇÃO & METAS (ALTA LEGIBILIDADE PARA TV — ZERO CORTE EM 720p/1080p) */}
                 {activeSlideId === 0 && (
-                  <div className="w-full flex-1 flex flex-col justify-between gap-2 h-full min-h-0 overflow-hidden">
+                  <div className="w-full flex-1 flex flex-col justify-between gap-1.5 xl:gap-2 h-full min-h-0 overflow-hidden">
                     {/* Cabeçalho Compacto do Slide */}
                     <div className="flex items-center justify-between border-b-2 border-[#005A7D]/20 pb-1 shrink-0 relative">
-                      <div className="flex items-center gap-2.5">
-                        <span className="w-2 h-6 bg-gradient-to-b from-[#005A7D] to-[#A8D419] rounded-xs shrink-0" />
-                        <h2 className="text-base sm:text-lg md:text-xl lg:text-2xl font-black text-[#003E58] uppercase tracking-tight leading-none">
+                      <div className="flex items-center gap-2">
+                        <span className="w-2 h-5 bg-gradient-to-b from-[#005A7D] to-[#A8D419] rounded-xs shrink-0" />
+                        <h2 className="text-sm sm:text-base md:text-lg lg:text-xl font-black text-[#003E58] uppercase tracking-tight leading-none">
                           Visão Geral de Produção &amp; Metas
                         </h2>
                       </div>
-                      <span className="text-xs md:text-sm font-mono font-black text-[#005A7D] uppercase tracking-widest">
+                      <span className="text-[11px] md:text-xs font-mono font-black text-[#005A7D] uppercase tracking-widest">
                         Extrusão · Reciclagem · Corte de Fita
                       </span>
                       <div className="absolute bottom-[-2px] left-0 w-40 h-[3px] bg-[#A8D419]" />
                     </div>
 
                     {/* FAIXA 1: 5 CARDS KPI DE ALTO IMPACTO PARA LEITURA À DISTÂNCIA */}
-                    <div className="grid grid-cols-2 lg:grid-cols-5 gap-2 shrink-0">
+                    <div className="grid grid-cols-2 lg:grid-cols-5 gap-1.5 xl:gap-2 shrink-0">
                       {/* KPI 1: Produção de Ontem (Extrusão + Fita Ontem em destaque) */}
-                      <div className="bg-white rounded-xl border border-[#005A7D]/25 border-t-4 border-t-[#005A7D] shadow-xs flex flex-col justify-between overflow-hidden">
-                        <div className="px-3.5 pt-2 pb-1.5 flex-1 flex flex-col justify-between">
+                      <div className="bg-white rounded-xl border border-[#005A7D]/25 border-t-4 border-t-[#005A7D] shadow-xs flex flex-col justify-between overflow-hidden min-w-0">
+                        <div className="px-2.5 xl:px-3 pt-1.5 pb-1 flex-1 flex flex-col justify-between min-w-0">
                           <div className="flex items-center justify-between gap-1">
-                            <span className="text-xs xl:text-sm font-black text-[#005A7D] uppercase tracking-wide flex items-center gap-1.5">
-                              <Calendar className="w-4 h-4 text-[#0077A3] shrink-0" /> Produção Ontem
+                            <span className="text-[11px] xl:text-xs font-black text-[#005A7D] uppercase tracking-wide flex items-center gap-1 truncate">
+                              <Calendar className="w-3.5 h-3.5 text-[#0077A3] shrink-0" /> Produção Ontem
                             </span>
-                            <span className="text-[10px] font-black uppercase tracking-wider text-[#0077A3]">Extrusão</span>
+                            <span className="text-[9px] font-black uppercase tracking-wider text-[#0077A3] shrink-0">Extrusão</span>
                           </div>
-                          <div className="text-4xl lg:text-[44px] xl:text-[52px] 2xl:text-[60px] font-black text-[#042838] font-mono tabular-nums tracking-tight leading-none my-1">
-                            {renderWeight(metrics.yesterdayProdTotal, 'text-[0.42em] font-black text-[#005A7D] ml-1')}
+                          <div className="text-2xl lg:text-3xl xl:text-[36px] 2xl:text-[48px] font-black text-[#042838] font-mono tabular-nums tracking-tight leading-none my-1 whitespace-nowrap">
+                            {renderWeight(metrics.yesterdayProdTotal, 'text-[0.42em] font-black text-[#005A7D] ml-0.5')}
                           </div>
                         </div>
-                        <div className="bg-[#D9EEF8] border-t-2 border-[#005A7D]/20 px-3.5 py-1.5 flex items-center justify-between gap-1">
-                          <span className="text-xs xl:text-sm font-black uppercase text-[#003E58]">Fita Ontem:</span>
-                          <span className="font-mono tabular-nums font-black text-[#005A7D] text-base lg:text-lg xl:text-xl leading-none">
+                        <div className="bg-[#D9EEF8] border-t-2 border-[#005A7D]/20 px-2.5 xl:px-3 py-1 flex items-center justify-between gap-1 shrink-0">
+                          <span className="text-[11px] xl:text-xs font-black uppercase text-[#003E58] shrink-0">Fita Ontem:</span>
+                          <span className="font-mono tabular-nums font-black text-[#005A7D] text-sm lg:text-base xl:text-base leading-none whitespace-nowrap">
                             {renderM2(metrics.ribbonYesterdayM2, 'text-[0.65em] font-black text-[#007399] ml-0.5')}
                           </span>
                         </div>
                       </div>
 
                       {/* KPI 2: Meta do Mês (Extrusão) */}
-                      <div className="bg-white rounded-xl border border-[#005A7D]/25 border-t-4 border-t-[#A8D419] shadow-xs flex flex-col justify-between overflow-hidden">
-                        <div className="px-3.5 pt-2 pb-1.5 flex-1 flex flex-col justify-between">
+                      <div className="bg-white rounded-xl border border-[#005A7D]/25 border-t-4 border-t-[#A8D419] shadow-xs flex flex-col justify-between overflow-hidden min-w-0">
+                        <div className="px-2.5 xl:px-3 pt-1.5 pb-1 flex-1 flex flex-col justify-between min-w-0">
                           <div className="flex items-center justify-between gap-1">
-                            <span className="text-xs xl:text-sm font-black text-[#005A7D] uppercase tracking-wide flex items-center gap-1.5">
-                              <Target className="w-4 h-4 text-[#7CA800] shrink-0" /> Meta do Mês
+                            <span className="text-[11px] xl:text-xs font-black text-[#005A7D] uppercase tracking-wide flex items-center gap-1 truncate">
+                              <Target className="w-3.5 h-3.5 text-[#7CA800] shrink-0" /> Meta do Mês
                             </span>
-                            <span className="text-xs xl:text-sm font-black text-[#00334A] bg-[#A8D419] px-2 py-0.5 rounded font-mono tabular-nums leading-none">
+                            <span className="text-[11px] xl:text-xs font-black text-[#00334A] bg-[#A8D419] px-1.5 py-0.5 rounded font-mono tabular-nums leading-none shrink-0">
                               {metrics.goalPercent.toFixed(1)}%
                             </span>
                           </div>
-                          <div className="text-4xl lg:text-[44px] xl:text-[52px] 2xl:text-[60px] font-black text-[#042838] font-mono tabular-nums tracking-tight leading-none my-1">
-                            {renderWeight(metrics.prodMonthTotal, 'text-[0.42em] font-black text-[#005A7D] ml-1')}
+                          <div className="text-2xl lg:text-3xl xl:text-[36px] 2xl:text-[48px] font-black text-[#042838] font-mono tabular-nums tracking-tight leading-none my-0.5 whitespace-nowrap">
+                            {renderWeight(metrics.prodMonthTotal, 'text-[0.42em] font-black text-[#005A7D] ml-0.5')}
                           </div>
-                          <div className="w-full bg-[#DCEBF2] h-2.5 rounded-full overflow-hidden">
+                          <div className="w-full bg-[#DCEBF2] h-1.5 xl:h-2 rounded-full overflow-hidden">
                             <div
                               className="bg-gradient-to-r from-[#005A7D] via-[#0086B3] to-[#A8D419] h-full rounded-full transition-all duration-1000"
                               style={{ width: `${Math.min(100, metrics.goalPercent)}%` }}
                             />
                           </div>
                         </div>
-                        <div className="bg-[#E7F3F8] border-t border-[#005A7D]/15 px-3.5 py-1.5 flex items-center justify-between text-xs xl:text-sm font-extrabold text-[#003E58] gap-1">
-                          <span>Meta: <strong className="font-mono font-black text-[#005A7D]">{renderWeight(metrics.currentGoal, 'text-[0.75em] ml-0.5')}</strong></span>
-                          <span>Falta: <strong className="font-mono font-black text-rose-700">{renderWeight(Math.max(0, metrics.currentGoal - metrics.prodMonthTotal), 'text-[0.75em] ml-0.5')}</strong></span>
+                        <div className="bg-[#E7F3F8] border-t border-[#005A7D]/15 px-2.5 xl:px-3 py-1 flex items-center justify-between text-[10px] xl:text-[11px] font-extrabold text-[#003E58] gap-1 shrink-0">
+                          <span className="truncate">Meta: <strong className="font-mono font-black text-[#005A7D]">{renderWeight(metrics.currentGoal, 'text-[0.75em] ml-0.5')}</strong></span>
+                          <span className="truncate">Falta: <strong className="font-mono font-black text-rose-700">{renderWeight(Math.max(0, metrics.currentGoal - metrics.prodMonthTotal), 'text-[0.75em] ml-0.5')}</strong></span>
                         </div>
                       </div>
 
                       {/* KPI 3: Projeção Fechamento (Extrusão) */}
-                      <div className="bg-white rounded-xl border border-[#005A7D]/25 border-t-4 border-t-[#0077A3] shadow-xs flex flex-col justify-between overflow-hidden">
-                        <div className="px-3.5 pt-2 pb-1.5 flex-1 flex flex-col justify-between">
+                      <div className="bg-white rounded-xl border border-[#005A7D]/25 border-t-4 border-t-[#0077A3] shadow-xs flex flex-col justify-between overflow-hidden min-w-0">
+                        <div className="px-2.5 xl:px-3 pt-1.5 pb-1 flex-1 flex flex-col justify-between min-w-0">
                           <div className="flex items-center justify-between gap-1">
-                            <span className="text-xs xl:text-sm font-black text-[#005A7D] uppercase tracking-wide flex items-center gap-1.5">
-                              <TrendingUp className="w-4 h-4 text-[#0077A3] shrink-0" /> Projeção Mês
+                            <span className="text-[11px] xl:text-xs font-black text-[#005A7D] uppercase tracking-wide flex items-center gap-1 truncate">
+                              <TrendingUp className="w-3.5 h-3.5 text-[#0077A3] shrink-0" /> Projeção Mês
                             </span>
                             {metrics.projVar !== null && (
-                              <span className={`px-2 py-0.5 rounded font-mono tabular-nums text-xs font-black leading-none ${
+                              <span className={`px-1.5 py-0.5 rounded font-mono tabular-nums text-[11px] font-black leading-none shrink-0 ${
                                 metrics.projVar >= 0 ? 'bg-[#A8D419] text-[#00334A]' : 'bg-rose-600 text-white'
                               }`}>
                                 {metrics.projVar >= 0 ? '+' : ''}{metrics.projVar.toFixed(1)}%
                               </span>
                             )}
                           </div>
-                          <div className="text-4xl lg:text-[42px] xl:text-[50px] 2xl:text-[58px] font-black text-[#005A7D] font-mono tabular-nums tracking-tight leading-none my-1">
-                            {renderWeight(metrics.projectedMonthTotal, 'text-[0.42em] font-black text-[#007399] ml-1')}
+                          <div className="text-2xl lg:text-3xl xl:text-[34px] 2xl:text-[46px] font-black text-[#005A7D] font-mono tabular-nums tracking-tight leading-none my-1 whitespace-nowrap">
+                            {renderWeight(metrics.projectedMonthTotal, 'text-[0.42em] font-black text-[#007399] ml-0.5')}
                           </div>
                         </div>
-                        <div className="bg-[#E7F3F8] border-t border-[#005A7D]/15 px-3.5 py-1.5 flex items-center justify-between text-xs xl:text-sm font-extrabold text-[#003E58] gap-1">
-                          <span>Ritmo Nec.:</span>
-                          <span className="font-mono tabular-nums text-amber-700 font-black text-sm xl:text-base leading-none">
-                            {renderWeight(metrics.dailyGoalRequired, 'text-[0.7em] ml-0.5', '/dia')}
+                        <div className="bg-[#E7F3F8] border-t border-[#005A7D]/15 px-2.5 xl:px-3 py-1 flex items-center justify-between text-[10px] xl:text-xs font-extrabold text-[#003E58] gap-1 shrink-0">
+                          <span className="shrink-0">Ritmo Nec.:</span>
+                          <span className="font-mono tabular-nums text-amber-700 font-black text-xs xl:text-sm leading-none whitespace-nowrap">
+                            {renderWeight(metrics.dailyGoalRequired, 'text-[0.72em] ml-0.5', '/dia')}
                           </span>
                         </div>
                       </div>
 
                       {/* KPI 4: SETOR CORTE DE FITA — ACUMULADO MÊS (DESTAQUE AZUL + VERDE LIMA) */}
-                      <div className="bg-gradient-to-br from-[#003E58] via-[#005A7D] to-[#007399] text-white rounded-xl border-2 border-[#A8D419] shadow-sm flex flex-col justify-between overflow-hidden">
-                        <div className="px-3.5 pt-2 pb-1.5 flex-1 flex flex-col justify-between">
+                      <div className="bg-gradient-to-br from-[#003E58] via-[#005A7D] to-[#007399] text-white rounded-xl border-2 border-[#A8D419] shadow-sm flex flex-col justify-between overflow-hidden min-w-0">
+                        <div className="px-2.5 xl:px-3 pt-1.5 pb-1 flex-1 flex flex-col justify-between min-w-0">
                           <div className="flex items-center justify-between gap-1">
-                            <span className="text-xs xl:text-sm font-black text-[#C5F028] uppercase tracking-wide flex items-center gap-1.5">
-                              <Flame className="w-4 h-4 text-[#C5F028] shrink-0" /> Corte de Fita
+                            <span className="text-[11px] xl:text-xs font-black text-[#C5F028] uppercase tracking-wide flex items-center gap-1 truncate">
+                              <Flame className="w-3.5 h-3.5 text-[#C5F028] shrink-0" /> Corte de Fita
                             </span>
-                            <span className="text-xs xl:text-sm font-mono font-black bg-[#A8D419] text-[#00334A] px-2 py-0.5 rounded leading-none">
+                            <span className="text-[11px] xl:text-xs font-mono font-black bg-[#A8D419] text-[#00334A] px-1.5 py-0.5 rounded leading-none shrink-0">
                               {metrics.ribbonGoalPercent.toFixed(1)}%
                             </span>
                           </div>
-                          <div className="text-4xl lg:text-[42px] xl:text-[50px] 2xl:text-[58px] font-black text-white font-mono tabular-nums tracking-tight leading-none my-1">
-                            {renderM2(metrics.ribbonMonthM2, 'text-[0.42em] font-black text-[#C5F028] ml-1')}
+                          <div className="text-xl lg:text-[24px] xl:text-[28px] 2xl:text-[40px] font-black text-white font-mono tabular-nums tracking-tighter leading-none my-1 whitespace-nowrap">
+                            {renderM2(metrics.ribbonMonthM2, 'text-[0.44em] font-black text-[#C5F028] ml-0.5')}
                           </div>
                         </div>
-                        <div className="bg-[#002D40] border-t border-[#A8D419]/50 px-3.5 py-1.5 flex items-center justify-between text-xs xl:text-sm font-extrabold text-[#CBE7F2] gap-1">
-                          <span>Rolos: <strong className="font-mono text-white">{metrics.ribbonMonthRolls.toLocaleString('pt-BR')}</strong></span>
-                          <span>NC: <strong className="font-mono text-[#C5F028]">{metrics.ribbonRejectPerc.toFixed(1)}%</strong></span>
+                        <div className="bg-[#002D40] border-t border-[#A8D419]/50 px-2.5 xl:px-3 py-1 flex items-center justify-between text-[10px] xl:text-xs font-extrabold text-[#CBE7F2] gap-1 shrink-0">
+                          <span className="truncate">Rolos: <strong className="font-mono text-white">{metrics.ribbonMonthRolls.toLocaleString('pt-BR')}</strong></span>
+                          <span className="shrink-0">NC: <strong className="font-mono text-[#C5F028]">{metrics.ribbonRejectPerc.toFixed(1)}%</strong></span>
                         </div>
                       </div>
 
                       {/* KPI 5: Total Eco B Produzido */}
-                      <div className="bg-white rounded-xl border border-[#005A7D]/25 border-t-4 border-t-amber-500 shadow-xs flex flex-col justify-between overflow-hidden col-span-2 lg:col-span-1">
-                        <div className="px-3.5 pt-2 pb-1.5 flex-1 flex flex-col justify-between">
+                      <div className="bg-white rounded-xl border border-[#005A7D]/25 border-t-4 border-t-amber-500 shadow-xs flex flex-col justify-between overflow-hidden col-span-2 lg:col-span-1 min-w-0">
+                        <div className="px-2.5 xl:px-3 pt-1.5 pb-1 flex-1 flex flex-col justify-between min-w-0">
                           <div className="flex items-center justify-between gap-1">
-                            <span className="text-xs xl:text-sm font-black text-[#005A7D] uppercase tracking-wide flex items-center gap-1.5">
-                              <Activity className="w-4 h-4 text-amber-500 shrink-0" /> Total Eco B
+                            <span className="text-[11px] xl:text-xs font-black text-[#005A7D] uppercase tracking-wide flex items-center gap-1 truncate">
+                              <Activity className="w-3.5 h-3.5 text-amber-500 shrink-0" /> Total Eco B
                             </span>
                             {metrics.ecoBVar !== null && (
-                              <span className={`px-2 py-0.5 rounded font-mono tabular-nums text-xs font-black leading-none ${
+                              <span className={`px-1.5 py-0.5 rounded font-mono tabular-nums text-[11px] font-black leading-none shrink-0 ${
                                 metrics.ecoBVar <= 0 ? 'bg-[#A8D419] text-[#00334A]' : 'bg-amber-600 text-white'
                               }`}>
                                 {metrics.ecoBVar >= 0 ? '+' : ''}{metrics.ecoBVar.toFixed(1)}%
                               </span>
                             )}
                           </div>
-                          <div className="text-4xl lg:text-[44px] xl:text-[52px] 2xl:text-[60px] font-black text-amber-600 font-mono tabular-nums tracking-tight leading-none my-1">
-                            {renderWeight(metrics.totalEcoB, 'text-[0.42em] font-black text-amber-700 ml-1')}
+                          <div className="text-2xl lg:text-3xl xl:text-[36px] 2xl:text-[48px] font-black text-amber-600 font-mono tabular-nums tracking-tight leading-none my-1 whitespace-nowrap">
+                            {renderWeight(metrics.totalEcoB, 'text-[0.42em] font-black text-amber-700 ml-0.5')}
                           </div>
                         </div>
-                        <div className="bg-[#FDF6E7] border-t border-amber-200 px-3.5 py-1.5 flex items-center justify-between text-xs xl:text-sm font-extrabold text-[#52390A] gap-1">
-                          <span>BP: <strong className="font-mono text-[#042838]">{renderWeight(metrics.totalEcoBP, 'text-[0.75em] ml-0.5')}</strong></span>
-                          <span>BM: <strong className="font-mono text-[#042838]">{renderWeight(metrics.totalEcoBM, 'text-[0.75em] ml-0.5')}</strong></span>
+                        <div className="bg-[#FDF6E7] border-t border-amber-200 px-2.5 xl:px-3 py-1 flex items-center justify-between text-[10px] xl:text-xs font-extrabold text-[#52390A] gap-1 shrink-0">
+                          <span className="truncate">BP: <strong className="font-mono text-[#042838]">{renderWeight(metrics.totalEcoBP, 'text-[0.75em] ml-0.5')}</strong></span>
+                          <span className="truncate">BM: <strong className="font-mono text-[#042838]">{renderWeight(metrics.totalEcoBM, 'text-[0.75em] ml-0.5')}</strong></span>
                         </div>
                       </div>
                     </div>
 
-                    {/* FAIXA 2 (FULL-WIDTH 12 COLS): TODAS AS 6 MÁQUINAS EM 2 LINHAS LARGAS COM NÚMEROS GIGANTES */}
-                    <div className="grid grid-rows-2 gap-2 flex-1 min-h-0">
+                    {/* FAIXA 2 (FULL-WIDTH 12 COLS): TODAS AS 6 MÁQUINAS EM 2 LINHAS LARGAS COM LEITURA COMPLETA E SEM CORTES */}
+                    <div className="grid grid-rows-2 gap-1.5 xl:gap-2 flex-1 min-h-0">
                       {/* LINHA A: EXTRUSÃO & RECICLAGEM (CAST 1, CAST 2, EREMA) */}
-                      <div className="bg-white/95 border border-[#005A7D]/20 rounded-2xl p-2 flex flex-col justify-between gap-1.5 min-h-0 shadow-xs">
-                        <div className="flex items-center justify-between border-b border-[#005A7D]/15 pb-1 px-1 shrink-0">
-                          <span className="text-xs font-black uppercase tracking-[0.14em] text-[#005A7D] flex items-center gap-2">
-                            <span className="w-2.5 h-2.5 rounded-xs bg-[#005A7D]" />
+                      <div className="bg-white/95 border border-[#005A7D]/20 rounded-2xl p-1.5 xl:p-2 flex flex-col justify-between gap-1 min-h-0 shadow-xs overflow-hidden">
+                        <div className="flex items-center justify-between border-b border-[#005A7D]/15 pb-0.5 px-1 shrink-0">
+                          <span className="text-[11px] xl:text-xs font-black uppercase tracking-[0.14em] text-[#005A7D] flex items-center gap-1.5">
+                            <span className="w-2 h-2 rounded-xs bg-[#005A7D]" />
                             Máquinas · Extrusão &amp; Reciclagem
                           </span>
-                          <span className="text-xs font-mono font-extrabold text-[#2B596E]">
-                            Total Extrusão: <strong className="text-[#003E58] text-sm">{renderWeight(metrics.prodMonthTotal, 'text-[0.8em] ml-0.5')}</strong>
+                          <span className="text-[11px] xl:text-xs font-mono font-extrabold text-[#2B596E]">
+                            Total Extrusão: <strong className="text-[#003E58] text-xs xl:text-sm">{renderWeight(metrics.prodMonthTotal, 'text-[0.8em] ml-0.5')}</strong>
                           </span>
                         </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 flex-1 min-h-0">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 flex-1 min-h-0">
                           {/* CAST 1 */}
                           <div className="bg-[#F6FAFC] border border-[#005A7D]/25 rounded-xl flex flex-col justify-between h-full min-h-0 overflow-hidden">
-                            <div className="px-4 pt-2 flex items-center justify-between gap-2">
-                              <span className="text-sm lg:text-base xl:text-lg font-black text-[#005A7D] uppercase tracking-wide flex items-center gap-1.5">
-                                <Factory className="w-4 h-4 lg:w-5 lg:h-5 text-[#0077A3]" /> Cast 1
+                            <div className="px-3 pt-1.5 flex items-center justify-between gap-1.5 shrink-0">
+                              <span className="text-xs lg:text-sm xl:text-[15px] font-black text-[#005A7D] uppercase tracking-wide flex items-center gap-1.5">
+                                <Factory className="w-4 h-4 text-[#0077A3] shrink-0" /> Cast 1
                               </span>
-                              <span className="text-xs font-black text-[#007399] uppercase tracking-wider">
+                              <span className="text-[10px] xl:text-[11px] font-black text-[#007399] uppercase tracking-wider truncate">
                                 Extrusora · {metrics.cast1ShareGoalPct.toFixed(0)}% ref.
                               </span>
                             </div>
-                            <div className="px-4 my-auto flex items-baseline justify-between gap-2">
-                              <p className="text-4xl lg:text-5xl xl:text-[56px] 2xl:text-[66px] font-black text-[#042838] font-mono tabular-nums leading-none tracking-tight">
+                            <div className="px-3 flex-1 min-h-0 flex items-center">
+                              <p className="text-3xl lg:text-[36px] xl:text-[42px] 2xl:text-[58px] font-black text-[#042838] font-mono tabular-nums leading-none tracking-tight whitespace-nowrap">
                                 {renderWeight(metrics.machineMonthMap['Cast 1'] || 0, 'text-[0.42em] font-black text-[#005A7D] ml-1')}
                               </p>
                             </div>
-                            <div className="bg-[#E3F1F7] border-t border-[#005A7D]/15 px-4 py-1.5 flex items-center justify-between gap-2">
-                              <span className="text-xs lg:text-sm xl:text-base font-extrabold text-[#0A3A52]">
-                                Ontem:{' '}
-                                <strong className="font-mono tabular-nums font-black text-[#042838] text-base lg:text-lg xl:text-2xl ml-1">
-                                  {renderWeight(metrics.machineYesterdayMap['Cast 1'] || 0, 'text-[0.65em] ml-0.5')}
+                            <div className="bg-[#E3F1F7] border-t border-[#005A7D]/15 px-3 py-1 xl:py-1.5 flex items-center justify-between gap-2 shrink-0">
+                              <span className="text-[11px] lg:text-xs xl:text-sm font-extrabold text-[#0A3A52] leading-none flex items-baseline">
+                                Ontem:
+                                <strong className="font-mono tabular-nums font-black text-[#042838] text-sm lg:text-base xl:text-lg 2xl:text-xl ml-1 leading-none">
+                                  {renderWeight(metrics.machineYesterdayMap['Cast 1'] || 0, 'text-[0.68em] ml-0.5')}
                                 </strong>
                               </span>
                               {metrics.cast1Var !== null && (
-                                <span className={`font-mono tabular-nums text-sm lg:text-base xl:text-lg font-black px-2 py-0.5 rounded ${
+                                <span className={`font-mono tabular-nums text-xs lg:text-sm xl:text-[15px] font-black px-2 py-0.5 rounded leading-none shrink-0 ${
                                   metrics.cast1Var >= 0 ? 'bg-[#A8D419] text-[#00334A]' : 'bg-rose-100 text-rose-700'
                                 }`}>
                                   {metrics.cast1Var >= 0 ? '+' : ''}{metrics.cast1Var.toFixed(1)}%
@@ -2572,28 +2649,28 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
 
                           {/* CAST 2 */}
                           <div className="bg-[#F6FAFC] border border-[#005A7D]/25 rounded-xl flex flex-col justify-between h-full min-h-0 overflow-hidden">
-                            <div className="px-4 pt-2 flex items-center justify-between gap-2">
-                              <span className="text-sm lg:text-base xl:text-lg font-black text-[#005A7D] uppercase tracking-wide flex items-center gap-1.5">
-                                <Factory className="w-4 h-4 lg:w-5 lg:h-5 text-[#0086B3]" /> Cast 2
+                            <div className="px-3 pt-1.5 flex items-center justify-between gap-1.5 shrink-0">
+                              <span className="text-xs lg:text-sm xl:text-[15px] font-black text-[#005A7D] uppercase tracking-wide flex items-center gap-1.5">
+                                <Factory className="w-4 h-4 text-[#0086B3] shrink-0" /> Cast 2
                               </span>
-                              <span className="text-xs font-black text-[#007399] uppercase tracking-wider">
+                              <span className="text-[10px] xl:text-[11px] font-black text-[#007399] uppercase tracking-wider truncate">
                                 Extrusora · {metrics.cast2ShareGoalPct.toFixed(0)}% ref.
                               </span>
                             </div>
-                            <div className="px-4 my-auto flex items-baseline justify-between gap-2">
-                              <p className="text-4xl lg:text-5xl xl:text-[56px] 2xl:text-[66px] font-black text-[#005A7D] font-mono tabular-nums leading-none tracking-tight">
+                            <div className="px-3 flex-1 min-h-0 flex items-center">
+                              <p className="text-3xl lg:text-[36px] xl:text-[42px] 2xl:text-[58px] font-black text-[#005A7D] font-mono tabular-nums leading-none tracking-tight whitespace-nowrap">
                                 {renderWeight(metrics.machineMonthMap['Cast 2'] || 0, 'text-[0.42em] font-black text-[#007399] ml-1')}
                               </p>
                             </div>
-                            <div className="bg-[#E3F1F7] border-t border-[#005A7D]/15 px-4 py-1.5 flex items-center justify-between gap-2">
-                              <span className="text-xs lg:text-sm xl:text-base font-extrabold text-[#0A3A52]">
-                                Ontem:{' '}
-                                <strong className="font-mono tabular-nums font-black text-[#042838] text-base lg:text-lg xl:text-2xl ml-1">
-                                  {renderWeight(metrics.machineYesterdayMap['Cast 2'] || 0, 'text-[0.65em] ml-0.5')}
+                            <div className="bg-[#E3F1F7] border-t border-[#005A7D]/15 px-3 py-1 xl:py-1.5 flex items-center justify-between gap-2 shrink-0">
+                              <span className="text-[11px] lg:text-xs xl:text-sm font-extrabold text-[#0A3A52] leading-none flex items-baseline">
+                                Ontem:
+                                <strong className="font-mono tabular-nums font-black text-[#042838] text-sm lg:text-base xl:text-lg 2xl:text-xl ml-1 leading-none">
+                                  {renderWeight(metrics.machineYesterdayMap['Cast 2'] || 0, 'text-[0.68em] ml-0.5')}
                                 </strong>
                               </span>
                               {metrics.cast2Var !== null && (
-                                <span className={`font-mono tabular-nums text-sm lg:text-base xl:text-lg font-black px-2 py-0.5 rounded ${
+                                <span className={`font-mono tabular-nums text-xs lg:text-sm xl:text-[15px] font-black px-2 py-0.5 rounded leading-none shrink-0 ${
                                   metrics.cast2Var >= 0 ? 'bg-[#A8D419] text-[#00334A]' : 'bg-rose-100 text-rose-700'
                                 }`}>
                                   {metrics.cast2Var >= 0 ? '+' : ''}{metrics.cast2Var.toFixed(1)}%
@@ -2604,28 +2681,28 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
 
                           {/* EREMA */}
                           <div className="bg-[#F6FAFC] border border-[#005A7D]/25 rounded-xl flex flex-col justify-between h-full min-h-0 overflow-hidden">
-                            <div className="px-4 pt-2 flex items-center justify-between gap-2">
-                              <span className="text-sm lg:text-base xl:text-lg font-black text-[#005A7D] uppercase tracking-wide flex items-center gap-1.5">
-                                <RefreshCw className="w-4 h-4 lg:w-5 lg:h-5 text-[#6B9F00]" /> Erema
+                            <div className="px-3 pt-1.5 flex items-center justify-between gap-1.5 shrink-0">
+                              <span className="text-xs lg:text-sm xl:text-[15px] font-black text-[#005A7D] uppercase tracking-wide flex items-center gap-1.5">
+                                <RefreshCw className="w-4 h-4 text-[#6B9F00] shrink-0" /> Erema
                               </span>
-                              <span className="text-xs font-black text-[#4B7000] uppercase tracking-wider">
+                              <span className="text-[10px] xl:text-[11px] font-black text-[#4B7000] uppercase tracking-wider truncate">
                                 Reciclado · {metrics.eremaGoalPercent.toFixed(0)}% meta
                               </span>
                             </div>
-                            <div className="px-4 my-auto flex items-baseline justify-between gap-2">
-                              <p className="text-4xl lg:text-5xl xl:text-[56px] 2xl:text-[66px] font-black text-[#1E6B34] font-mono tabular-nums leading-none tracking-tight">
+                            <div className="px-3 flex-1 min-h-0 flex items-center">
+                              <p className="text-3xl lg:text-[36px] xl:text-[42px] 2xl:text-[58px] font-black text-[#1E6B34] font-mono tabular-nums leading-none tracking-tight whitespace-nowrap">
                                 {renderWeight(metrics.eremaMonthTotal, 'text-[0.42em] font-black text-[#4B7000] ml-1')}
                               </p>
                             </div>
-                            <div className="bg-[#E8F6EC] border-t border-[#005A7D]/15 px-4 py-1.5 flex items-center justify-between gap-2">
-                              <span className="text-xs lg:text-sm xl:text-base font-extrabold text-[#0A3A52]">
-                                Ontem:{' '}
-                                <strong className="font-mono tabular-nums font-black text-[#042838] text-base lg:text-lg xl:text-2xl ml-1">
-                                  {renderWeight(metrics.machineYesterdayMap['Erema'] || 0, 'text-[0.65em] ml-0.5')}
+                            <div className="bg-[#E8F6EC] border-t border-[#005A7D]/15 px-3 py-1 xl:py-1.5 flex items-center justify-between gap-2 shrink-0">
+                              <span className="text-[11px] lg:text-xs xl:text-sm font-extrabold text-[#0A3A52] leading-none flex items-baseline">
+                                Ontem:
+                                <strong className="font-mono tabular-nums font-black text-[#042838] text-sm lg:text-base xl:text-lg 2xl:text-xl ml-1 leading-none">
+                                  {renderWeight(metrics.machineYesterdayMap['Erema'] || 0, 'text-[0.68em] ml-0.5')}
                                 </strong>
                               </span>
                               {metrics.eremaVar !== null && (
-                                <span className={`font-mono tabular-nums text-sm lg:text-base xl:text-lg font-black px-2 py-0.5 rounded ${
+                                <span className={`font-mono tabular-nums text-xs lg:text-sm xl:text-[15px] font-black px-2 py-0.5 rounded leading-none shrink-0 ${
                                   metrics.eremaVar >= 0 ? 'bg-[#A8D419] text-[#00334A]' : 'bg-rose-100 text-rose-700'
                                 }`}>
                                   {metrics.eremaVar >= 0 ? '+' : ''}{metrics.eremaVar.toFixed(1)}%
@@ -2637,18 +2714,18 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                       </div>
 
                       {/* LINHA B: SETOR CORTE DE FITA (LINTECH, GHEZZI, WULTEC) */}
-                      <div className="bg-gradient-to-r from-[#EBF5FA] via-[#F4FAFC] to-[#F3FBE3] border border-[#005A7D]/25 rounded-2xl p-2 flex flex-col justify-between gap-1.5 min-h-0 shadow-xs">
-                        <div className="flex items-center justify-between border-b border-[#005A7D]/15 pb-1 px-1 shrink-0">
-                          <span className="text-xs font-black uppercase tracking-[0.14em] text-[#005A7D] flex items-center gap-2">
-                            <span className="w-2.5 h-2.5 rounded-xs bg-[#A8D419] border border-[#005A7D]/40" />
+                      <div className="bg-gradient-to-r from-[#EBF5FA] via-[#F4FAFC] to-[#F3FBE3] border border-[#005A7D]/25 rounded-2xl p-1.5 xl:p-2 flex flex-col justify-between gap-1 min-h-0 shadow-xs overflow-hidden">
+                        <div className="flex items-center justify-between border-b border-[#005A7D]/15 pb-0.5 px-1 shrink-0">
+                          <span className="text-[11px] xl:text-xs font-black uppercase tracking-[0.14em] text-[#005A7D] flex items-center gap-1.5">
+                            <span className="w-2 h-2 rounded-xs bg-[#A8D419] border border-[#005A7D]/40" />
                             Máquinas · Setor Corte de Fita
                           </span>
-                          <span className="text-xs font-mono font-extrabold text-[#2B596E]">
-                            Total Fita: <strong className="text-[#003E58] text-sm">{renderM2(metrics.ribbonMonthM2, 'text-[0.8em] ml-0.5')}</strong> · Meta: <strong className="text-[#005A7D] text-sm">{renderM2(metrics.ribbonTotalGoal, 'text-[0.8em] ml-0.5')}</strong>
+                          <span className="text-[11px] xl:text-xs font-mono font-extrabold text-[#2B596E]">
+                            Total Fita: <strong className="text-[#003E58] text-xs xl:text-sm">{renderM2(metrics.ribbonMonthM2, 'text-[0.8em] ml-0.5')}</strong> · Meta: <strong className="text-[#005A7D] text-xs xl:text-sm">{renderM2(metrics.ribbonTotalGoal, 'text-[0.8em] ml-0.5')}</strong>
                           </span>
                         </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 flex-1 min-h-0">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 flex-1 min-h-0">
                           {([
                             { key: 'Lintech' as const, label: 'Lintech', numColor: 'text-[#005A7D]', varVal: metrics.lintechVar },
                             { key: 'Ghezzi' as const, label: 'Ghezzi', numColor: 'text-[#006C94]', varVal: metrics.ghezziVar },
@@ -2658,34 +2735,34 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                               key={m.key}
                               className="bg-white border border-[#005A7D]/25 rounded-xl flex flex-col justify-between h-full min-h-0 overflow-hidden"
                             >
-                              <div className="px-4 pt-2 flex items-center justify-between gap-2">
-                                <span className="text-sm lg:text-base xl:text-lg font-black text-[#005A7D] uppercase tracking-wide flex items-center gap-1.5">
-                                  <Factory className="w-4 h-4 lg:w-5 lg:h-5 text-[#7CB518]" /> {m.label}
+                              <div className="px-3 pt-1.5 flex items-center justify-between gap-1.5 shrink-0">
+                                <span className="text-xs lg:text-sm xl:text-[15px] font-black text-[#005A7D] uppercase tracking-wide flex items-center gap-1.5">
+                                  <Factory className="w-4 h-4 text-[#7CB518] shrink-0" /> {m.label}
                                 </span>
-                                <span className="text-xs font-black text-[#4B7000] uppercase tracking-wider">
+                                <span className="text-[10px] xl:text-[11px] font-black text-[#4B7000] uppercase tracking-wider truncate">
                                   {metrics.ribbonMachineRollsMap[m.key] > 0 ? `${metrics.ribbonMachineRollsMap[m.key].toLocaleString('pt-BR')} rolos` : 'Cortadora'} · {metrics.ribbonMachineGoalPercentMap[m.key].toFixed(0)}% meta
                                 </span>
                               </div>
-                              <div className="px-4 my-auto flex items-baseline justify-between gap-2">
-                                <p className={`text-4xl lg:text-5xl xl:text-[56px] 2xl:text-[66px] font-black ${m.numColor} font-mono tabular-nums leading-none tracking-tight`}>
+                              <div className="px-3 flex-1 min-h-0 flex items-center">
+                                <p className={`text-3xl lg:text-[36px] xl:text-[42px] 2xl:text-[58px] font-black ${m.numColor} font-mono tabular-nums leading-none tracking-tight whitespace-nowrap`}>
                                   {renderM2(metrics.ribbonMachineMonthMap[m.key] || 0, 'text-[0.42em] font-black text-[#007399] ml-1')}
                                 </p>
                               </div>
-                              <div className="bg-[#F3FBE3] border-t border-[#A8D419]/60 px-4 py-1.5 flex items-center justify-between gap-2">
-                                <span className="text-xs lg:text-sm xl:text-base font-extrabold text-[#003E58]">
-                                  Ontem:{' '}
-                                  <strong className="font-mono tabular-nums font-black text-[#042838] text-base lg:text-lg xl:text-2xl ml-1">
-                                    {renderM2(metrics.ribbonMachineYesterdayMap[m.key] || 0, 'text-[0.65em] ml-0.5')}
+                              <div className="bg-[#F3FBE3] border-t border-[#A8D419]/60 px-3 py-1 xl:py-1.5 flex items-center justify-between gap-2 shrink-0">
+                                <span className="text-[11px] lg:text-xs xl:text-sm font-extrabold text-[#003E58] leading-none flex items-baseline">
+                                  Ontem:
+                                  <strong className="font-mono tabular-nums font-black text-[#042838] text-sm lg:text-base xl:text-lg 2xl:text-xl ml-1 leading-none">
+                                    {renderM2(metrics.ribbonMachineYesterdayMap[m.key] || 0, 'text-[0.68em] ml-0.5')}
                                   </strong>
                                 </span>
                                 {m.varVal !== null ? (
-                                  <span className={`font-mono tabular-nums text-sm lg:text-base xl:text-lg font-black px-2 py-0.5 rounded ${
+                                  <span className={`font-mono tabular-nums text-xs lg:text-sm xl:text-[15px] font-black px-2 py-0.5 rounded leading-none shrink-0 ${
                                     m.varVal >= 0 ? 'bg-[#A8D419] text-[#00334A]' : 'bg-rose-100 text-rose-700'
                                   }`}>
                                     {m.varVal >= 0 ? '+' : ''}{m.varVal.toFixed(1)}%
                                   </span>
                                 ) : (
-                                  <span className="font-mono text-xs xl:text-sm text-amber-800 font-black">
+                                  <span className="font-mono text-xs xl:text-sm text-amber-800 font-black leading-none shrink-0">
                                     NC: {formatNumDot(metrics.ribbonMachineRejectedMap[m.key] || 0, 0, 0)}m²
                                   </span>
                                 )}
@@ -2697,50 +2774,50 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                     </div>
 
                     {/* FAIXA 3 (COMPACTA HORIZONTAL — ZERO ESPAÇO VAZIO): LÍDERES DE PRODUTIVIDADE DO MÊS */}
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5 shrink-0">
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-2 shrink-0">
                       {/* Líder Extrusão */}
-                      <div className="bg-white border-2 border-[#005A7D] rounded-xl shadow-xs px-4 py-2 flex items-center justify-between gap-3 relative overflow-hidden">
-                        <div className="relative z-10 flex items-center gap-3 min-w-0">
-                          <div className="w-12 h-12 xl:w-14 xl:h-14 bg-gradient-to-br from-[#003E58] to-[#005A7D] rounded-xl flex items-center justify-center text-2xl shrink-0 border-2 border-[#A8D419] shadow-xs">
+                      <div className="bg-white border-2 border-[#005A7D] rounded-xl shadow-xs px-3.5 py-1.5 flex items-center justify-between gap-3 relative overflow-hidden">
+                        <div className="relative z-10 flex items-center gap-2.5 min-w-0">
+                          <div className="w-10 h-10 xl:w-11 xl:h-11 2xl:w-13 2xl:h-13 bg-gradient-to-br from-[#003E58] to-[#005A7D] rounded-xl flex items-center justify-center text-xl xl:text-2xl shrink-0 border-2 border-[#A8D419] shadow-xs">
                             🥇
                           </div>
                           <div className="min-w-0">
-                            <span className="text-[11px] xl:text-xs font-black uppercase tracking-widest text-[#007399] block leading-none">
+                            <span className="text-[10px] xl:text-[11px] font-black uppercase tracking-widest text-[#007399] block leading-none">
                               Líder Extrusão · 1º Lugar · {metrics.bestOperator.machine || 'Extrusão'}
                             </span>
-                            <h4 className="text-lg lg:text-xl xl:text-2xl 2xl:text-[26px] font-black text-[#042838] truncate leading-tight mt-0.5">
+                            <h4 className="text-base lg:text-lg xl:text-xl 2xl:text-2xl font-black text-[#042838] truncate leading-tight mt-0.5">
                               {metrics.bestOperator.name}
                             </h4>
                           </div>
                         </div>
                         <div className="relative z-10 text-right shrink-0 pl-3 border-l border-[#005A7D]/15">
-                          <span className="text-[10px] font-extrabold uppercase text-[#2B596E] block leading-none">Produção Líquida</span>
-                          <div className="text-3xl lg:text-4xl xl:text-[42px] font-mono tabular-nums font-black text-[#005A7D] leading-none mt-0.5">
+                          <span className="text-[9.5px] font-extrabold uppercase text-[#2B596E] block leading-none">Produção Líquida</span>
+                          <div className="text-2xl lg:text-3xl xl:text-[34px] 2xl:text-[42px] font-mono tabular-nums font-black text-[#005A7D] leading-none mt-0.5 whitespace-nowrap">
                             {renderWeight(metrics.bestOperator.adjustedTotalNet ?? metrics.bestOperator.totalNet, 'text-[0.45em] font-black text-[#007399] ml-0.5')}
                           </div>
                         </div>
                       </div>
 
                       {/* Líder Corte de Fita */}
-                      <div className="bg-gradient-to-r from-[#003E58] via-[#005A7D] to-[#007399] border-2 border-[#A8D419] rounded-xl shadow-xs px-4 py-2 flex items-center justify-between gap-3 text-white">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div className="w-12 h-12 xl:w-14 xl:h-14 bg-[#A8D419] text-[#003E58] rounded-xl flex items-center justify-center text-2xl shrink-0 shadow-xs">
+                      <div className="bg-gradient-to-r from-[#003E58] via-[#005A7D] to-[#007399] border-2 border-[#A8D419] rounded-xl shadow-xs px-3.5 py-1.5 flex items-center justify-between gap-3 text-white">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="w-10 h-10 xl:w-11 xl:h-11 2xl:w-13 2xl:h-13 bg-[#A8D419] text-[#003E58] rounded-xl flex items-center justify-center text-xl xl:text-2xl shrink-0 shadow-xs">
                             🏆
                           </div>
                           <div className="min-w-0">
-                            <span className="text-[11px] xl:text-xs font-black uppercase tracking-widest text-[#C5F028] block leading-none">
+                            <span className="text-[10px] xl:text-[11px] font-black uppercase tracking-widest text-[#C5F028] block leading-none">
                               Líder Corte de Fita · 1º Lugar · {metrics.bestRibbonOperator.machine}
                             </span>
-                            <h4 className="text-lg lg:text-xl xl:text-2xl 2xl:text-[26px] font-black text-white truncate leading-tight mt-0.5">
+                            <h4 className="text-base lg:text-lg xl:text-xl 2xl:text-2xl font-black text-white truncate leading-tight mt-0.5">
                               {metrics.bestRibbonOperator.name}
                             </h4>
                           </div>
                         </div>
                         <div className="text-right shrink-0 pl-3 border-l border-white/20">
-                          <span className="text-[10px] font-extrabold uppercase text-[#CBE7F2] block leading-none">
+                          <span className="text-[9.5px] font-extrabold uppercase text-[#CBE7F2] block leading-none">
                             {metrics.bestRibbonOperator.rolls > 0 ? `${metrics.bestRibbonOperator.rolls.toLocaleString('pt-BR')} rolos` : 'Produção Mês'}
                           </span>
-                          <div className="text-3xl lg:text-4xl xl:text-[42px] font-mono tabular-nums font-black text-[#C5F028] leading-none mt-0.5">
+                          <div className="text-2xl lg:text-3xl xl:text-[34px] 2xl:text-[42px] font-mono tabular-nums font-black text-[#C5F028] leading-none mt-0.5 whitespace-nowrap">
                             {renderM2(metrics.bestRibbonOperator.totalM2, 'text-[0.45em] font-black text-white/90 ml-0.5')}
                           </div>
                         </div>
@@ -5008,7 +5085,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
       )}
 
       {/* Footer Institucional Manu Packaging (Faixa Azul Corporativo + Verde Lima + Celebração Ano Novo 2027) */}
-      <footer className="relative bg-gradient-to-r from-[#003E58] via-[#005A7D] to-[#003E58] border-t-[3px] border-[#A8D419] flex flex-col shrink-0 shadow-md overflow-hidden">
+      <footer className="relative z-10 bg-gradient-to-r from-[#003E58] via-[#005A7D] to-[#003E58] border-t-[3px] border-[#A8D419] flex flex-col shrink-0 shadow-md overflow-hidden">
         <FooterNewYearCelebration />
 
         <div className="px-4 md:px-6 py-1 flex items-center justify-between text-[10px] md:text-[11px] font-bold text-[#D6EFF8] gap-4">
@@ -5063,24 +5140,6 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
         </div>
       )}
 
-      {/* Elemento de vídeo invisível 1x1 em loop contínuo para impedir proteção de tela em Smart TVs */}
-      {!hasDocumentKeepAwakeVideo && (
-        <video
-          ref={keepAwakeVideoRef}
-          src="/tv-keepawake.mp4"
-          autoPlay
-          loop
-          muted
-          playsInline
-          preload="auto"
-          disablePictureInPicture
-          aria-hidden="true"
-          tabIndex={-1}
-          width={1}
-          height={1}
-          className="fixed bottom-0 right-0 w-px h-px opacity-[0.01] pointer-events-none z-[1] border-0"
-        />
-      )}
     </div>
   );
 };
