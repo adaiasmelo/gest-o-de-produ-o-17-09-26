@@ -1684,6 +1684,8 @@ export const App: React.FC = () => {
   const [tempStartTime, setTempStartTime] = useState('');
   const [tempEndTime, setTempEndTime] = useState('');
   const [tempDurationHours, setTempDurationHours] = useState('');
+  const [editingJumboItemId, setEditingJumboItemId] = useState<string | null>(null);
+  const jumboFormSectionRef = useRef<HTMLDivElement | null>(null);
   
   const [ribbonHasBonusOccurrence, setRibbonHasBonusOccurrence] = useState(false);
   const [ribbonBonusOccurrenceType, setRibbonBonusOccurrenceType] = useState('meta_maquina_nao_atingida');
@@ -2946,15 +2948,15 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
 
     (window as any).checkSystemUpdate = checkCloudflareUpdate;
 
-    // Checagem inicial rápida na Smart TV (5s) e tranquila no app normal (15s)
-    const initialCheckTimer = setTimeout(checkCloudflareUpdate, isTvRouteNow ? 5000 : 15000);
-    // Na Smart TV verifica novas versões a cada 2 minutos; no app normal a cada 15 minutos
-    const updateInterval = setInterval(checkCloudflareUpdate, isTvRouteNow ? 2 * 60 * 1000 : 15 * 60 * 1000);
+    // Checagem inicial rápida na Smart TV (15s) e tranquila no app normal (20s)
+    const initialCheckTimer = setTimeout(checkCloudflareUpdate, isTvRouteNow ? 15000 : 20000);
+    // Verifica novas versões a cada 15 minutos (evita excesso de requisições em TVs e clientes)
+    const updateInterval = setInterval(checkCloudflareUpdate, 15 * 60 * 1000);
 
-    // Checagem ao retornar à janela com controle de frequência
+    // Checagem ao retornar à janela com controle rígido de frequência (mínimo 10 minutos)
     let lastFocusCheck = Date.now();
     const handleFocusOrVisible = () => {
-      const minFocusGap = isTvRouteNow ? 60 * 1000 : 10 * 60 * 1000;
+      const minFocusGap = 10 * 60 * 1000;
       if (document.visibilityState === 'visible' && Date.now() - lastFocusCheck > minFocusGap) {
         lastFocusCheck = Date.now();
         checkCloudflareUpdate();
@@ -3052,6 +3054,8 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
   }, []);
 
   useEffect(() => {
+    // Na rota externa da TV (/tv), não altera manifest/ícones nem faz POST /api/pwa/sync-logo
+    if (isExternalTvView || isExternalTvRoute()) return;
     // Atualiza Favicon, Apple Touch Icon e Manifesto PWA automaticamente com a logo de Configurações
     const favicon = document.getElementById('favicon-link') as HTMLLinkElement;
     if (favicon) {
@@ -3064,7 +3068,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     import('./utils/pwaLogoSync').then(({ syncPwaLogoIcons }) => {
       syncPwaLogoIcons(systemLogo, { systemName });
     }).catch(() => {});
-  }, [systemLogo, systemName, settingsLoaded]);
+  }, [systemLogo, systemName, settingsLoaded, isExternalTvView]);
 
   // Sincronização contínua bi-direcional automática via servidor e Supabase
   const [isCrossDeviceSyncing, setIsCrossDeviceSyncing] = useState(false);
@@ -3514,8 +3518,9 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     };
 
     const POST_OUTAGE_RECONCILE_KEY = 'sb_reconcile_local_to_supabase_v3';
-    const needsPostOutageResync = typeof window !== 'undefined' && localStorage.getItem(POST_OUTAGE_RECONCILE_KEY) !== '1';
     const isTvExternal = isExternalTvView || isExternalTvRoute();
+    // A TV é somente leitura: nunca força reconciliação completa pós-outage (evita downloads inteiros repetidos no banco)
+    const needsPostOutageResync = !isTvExternal && typeof window !== 'undefined' && localStorage.getItem(POST_OUTAGE_RECONCILE_KEY) !== '1';
 
     const loadProductionAndDeleted = async (forceFull = false): Promise<boolean> => {
       lastAutoSyncMsRef.current = Date.now();
@@ -3981,20 +3986,26 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     const isOperatorOnly = isExternalOperatorRoute();
     const isLightweightExternal = isTvOrCalcOnly || isOperatorOnly;
 
-    // Sincronização leve (delta incremental via updated_at) na Smart TV para manter dados em tempo real
-    // sem desperdiçar banda (egress) no plano gratuito do Supabase
+    // Sincronização leve (delta incremental via updated_at) na Smart TV com trava de frequência (mínimo 5 min)
+    // Impede tempestade de requisições (rate exceeded) quando a TV entra/sai de proteção de tela ou oscila Wi-Fi
+    let tvRefreshInFlight = false;
+    let lastTvRefreshAt = Date.now();
     const runTvAuthoritativeRefresh = async () => {
-      if (isDisposed || !isTvExternal) return;
-      await Promise.allSettled([
-        loadGlobalSettings(true),
-        loadProductionAndDeleted(false),
-        loadRibbonEntries(false),
-        loadShifts(false),
-        loadOperatorPenalties(false),
-        loadCompanyNotices(false),
-        loadEmployees(false),
-        loadCollaborators(false)
-      ]);
+      if (isDisposed || !isTvExternal || tvRefreshInFlight || isSupabaseOfflineActive()) return;
+      if (Date.now() - lastTvRefreshAt < 5 * 60 * 1000) return;
+      tvRefreshInFlight = true;
+      lastTvRefreshAt = Date.now();
+      try {
+        // Apenas dados críticos em modo delta/metadados (Realtime já entrega demais alterações instantaneamente)
+        await Promise.allSettled([
+          loadGlobalSettings(false),
+          loadProductionAndDeleted(false),
+          loadRibbonEntries(false),
+          loadCompanyNotices(false)
+        ]);
+      } finally {
+        tvRefreshInFlight = false;
+      }
     };
 
     const runInitialSync = async () => {
@@ -4016,13 +4027,13 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       const ribbonTask = loadRibbonEntries(false);
 
       const initialLoadTasks: Promise<any>[] = [
-        loadGlobalSettings(isTvExternal),
+        loadGlobalSettings(false),
         prodTask,
         loadEmployees(false),
         loadCollaborators(false),
         loadShifts(false),
         ribbonTask,
-        loadCompanyNotices(isTvExternal),
+        loadCompanyNotices(false),
         loadOperatorPenalties(false)
       ];
 
@@ -4467,11 +4478,11 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       runTvAuthoritativeRefresh();
     };
     if (isTvExternal) {
-      // Realtime já recebe inserções/edições em tempo real; reforço delta leve a cada 10 minutos economiza egress
+      // Realtime já recebe inserções/edições em tempo real; reforço delta ultraleve a cada 30 minutos evita rate limit
       tvSyncInterval = setInterval(() => {
         if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
         runTvAuthoritativeRefresh();
-      }, 10 * 60 * 1000);
+      }, 30 * 60 * 1000);
       document.addEventListener('visibilitychange', handleTvWakeSync);
       window.addEventListener('online', handleTvOnlineSync);
     }
@@ -5681,14 +5692,19 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
   };
 
 
-  // Atualização periódica e ao retornar foco para validar sessões em todos os aparelhos (PC e Mobile/PWA)
+  // Atualização periódica ultraleve (metadados em cache + Realtime) para validar sessões sem estourar rate limit
   useEffect(() => {
     if (!loggedUser || isExternalTvView || isExternalTvRoute() || isExternalCalculatorRoute()) return;
 
     let cancelled = false;
-    const refreshSystemUsersForSessionCheck = async () => {
+    let lastSessionCheckAt = Date.now();
+    const refreshSystemUsersForSessionCheck = async (forceCheck = false) => {
+      if (!forceCheck && Date.now() - lastSessionCheckAt < 60000) return;
+      if (isSupabaseOfflineActive()) return;
+      lastSessionCheckAt = Date.now();
       try {
-        const rows = await fetchSystemUsersFromSupabase(true);
+        // forceRefresh = false: consulta de ~50 bytes (updated_at); só baixa tabela se algum usuário realmente mudou
+        const rows = await fetchSystemUsersFromSupabase(false);
         if (cancelled || !Array.isArray(rows) || rows.length === 0) return;
         const data = rows.map((raw: SystemUser) => {
           const normName = (raw.name || '').trim().toLowerCase();
@@ -5703,10 +5719,13 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       } catch {}
     };
 
-    const interval = setInterval(refreshSystemUsersForSessionCheck, 30000);
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      refreshSystemUsersForSessionCheck(false);
+    }, 5 * 60 * 1000);
     const onFocusOrVisible = () => {
       if (document.visibilityState === 'visible') {
-        refreshSystemUsersForSessionCheck();
+        refreshSystemUsersForSessionCheck(false);
       }
     };
     window.addEventListener('focus', onFocusOrVisible);
@@ -8841,6 +8860,7 @@ Atenciosamente,
     setRibbonGeneralObsMinutes('');
     setRibbonGeneralObsDiscountEnabled(false);
     setRibbonJumboItems([]);
+    setEditingJumboItemId(null);
     setRibbonHasBonusOccurrence(false);
     setRibbonBonusOccurrenceType('meta_maquina_nao_atingida');
     setRibbonBonusOccurrenceDiscount(30);
@@ -9339,6 +9359,7 @@ Atenciosamente,
       return;
     }
     setEditingRibbonId(entry.id);
+    setEditingJumboItemId(null);
     setRibbonDate(entry.date);
     setRibbonOperator(entry.operator);
     setRibbonShift(entry.shift);
@@ -24038,7 +24059,50 @@ Atenciosamente,
                       </div>
                       
                       {/* Sub-form item */}
-                      <div className="bg-white p-5 sm:p-7 border border-indigo-100 rounded-2xl space-y-5 sm:space-y-6 shadow-xs">
+                      <div
+                        ref={jumboFormSectionRef}
+                        className={`bg-white p-5 sm:p-7 rounded-2xl space-y-5 sm:space-y-6 shadow-xs transition-all ${
+                          editingJumboItemId
+                            ? 'border-2 border-blue-500 ring-4 ring-blue-500/10'
+                            : 'border border-indigo-100'
+                        }`}
+                      >
+                        {editingJumboItemId && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 bg-blue-50 border border-blue-200 rounded-xl px-4 py-2.5">
+                            <div className="flex items-center gap-2 text-xs font-black uppercase text-blue-900">
+                              <Edit2 size={14} className="text-blue-600 shrink-0" />
+                              <span>
+                                Editando Jumbo {tempOrderNumber ? `(OP #${tempOrderNumber})` : 'selecionado'} — altere os dados abaixo e salve
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingJumboItemId(null);
+                                setTempJumboType('');
+                                setTempJumboM2('');
+                                setTempProducedM2('');
+                                setTempRejectedM2('');
+                                setTempWasteWeight('');
+                                setTempOrderNumber('');
+                                setTempRollsCount('');
+                                setTempRollWidth('');
+                                setTempRollLength('');
+                                setTempRollsTipo1('');
+                                setTempRollsTipo2('');
+                                setTempM2Tipo1('');
+                                setTempM2Tipo2('');
+                                setTempStartTime('');
+                                setTempEndTime('');
+                                setTempDurationHours('');
+                                setSelectedRibbonPresetId('');
+                              }}
+                              className="text-[11px] font-black uppercase text-slate-600 hover:text-red-600 px-2 py-1 rounded-lg hover:bg-white transition-colors cursor-pointer"
+                            >
+                              Cancelar Edição
+                            </button>
+                          </div>
+                        )}
                         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 sm:gap-5">
                           {/* Tipo do Jumbo */}
                           <div className="space-y-2">
@@ -24292,7 +24356,35 @@ Atenciosamente,
                           </div>
                         </div>
 
-                        <div className="flex justify-end pt-2">
+                        <div className="flex flex-wrap justify-end gap-2.5 pt-2">
+                          {editingJumboItemId && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingJumboItemId(null);
+                                setTempJumboType('');
+                                setTempJumboM2('');
+                                setTempProducedM2('');
+                                setTempRejectedM2('');
+                                setTempWasteWeight('');
+                                setTempOrderNumber('');
+                                setTempRollsCount('');
+                                setTempRollWidth('');
+                                setTempRollLength('');
+                                setTempRollsTipo1('');
+                                setTempRollsTipo2('');
+                                setTempM2Tipo1('');
+                                setTempM2Tipo2('');
+                                setTempStartTime('');
+                                setTempEndTime('');
+                                setTempDurationHours('');
+                                setSelectedRibbonPresetId('');
+                              }}
+                              className="w-full sm:w-auto px-5 py-3.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-black text-sm uppercase rounded-xl flex items-center justify-center gap-2 transition-all cursor-pointer"
+                            >
+                              <X size={16} /> Cancelar
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => {
@@ -24325,8 +24417,8 @@ Atenciosamente,
                                 ? Math.round(nominalGoal * (hoursVal / ribbonShiftCfg.usefulHours))
                                 : undefined;
 
-                              const newItem = {
-                                id: `item_${Date.now()}_${Math.random().toString(36).substring(2, 5)}`,
+                              const itemPayload = {
+                                id: editingJumboItemId || `item_${Date.now()}_${Math.random().toString(36).substring(2, 5)}`,
                                 jumboType: tempJumboType,
                                 jumboM2: m2Val,
                                 producedM2: prodVal,
@@ -24348,7 +24440,12 @@ Atenciosamente,
                                 formatLabel: detectedPreset?.formatLabel || (wVal && lVal ? `${wVal}mm × ${lVal}m` : undefined)
                               };
 
-                              setRibbonJumboItems([...ribbonJumboItems, newItem]);
+                              if (editingJumboItemId) {
+                                setRibbonJumboItems(prev => prev.map(x => (x.id === editingJumboItemId ? itemPayload : x)));
+                                setEditingJumboItemId(null);
+                              } else {
+                                setRibbonJumboItems([...ribbonJumboItems, itemPayload]);
+                              }
                               setTempJumboType('');
                               setTempJumboM2('');
                               setTempProducedM2('');
@@ -24367,9 +24464,19 @@ Atenciosamente,
                               setTempDurationHours('');
                               setSelectedRibbonPresetId('');
                             }}
-                            className="w-full sm:w-auto px-6 py-3.5 bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white font-black text-sm uppercase rounded-xl flex items-center justify-center gap-2 transition-all shadow-md active:scale-98 cursor-pointer"
+                            className={`w-full sm:w-auto px-6 py-3.5 text-white font-black text-sm uppercase rounded-xl flex items-center justify-center gap-2 transition-all shadow-md active:scale-98 cursor-pointer ${
+                              editingJumboItemId
+                                ? 'bg-blue-600 hover:bg-blue-700 active:bg-blue-800'
+                                : 'bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800'
+                            }`}
                           >
-                            + Incluir Jumbo na Ficha
+                            {editingJumboItemId ? (
+                              <>
+                                <Check size={17} /> Salvar Alterações do Jumbo
+                              </>
+                            ) : (
+                              '+ Incluir Jumbo na Ficha'
+                            )}
                           </button>
                         </div>
                       </div>
@@ -24389,7 +24496,7 @@ Atenciosamente,
                                   <th className="py-2.5 px-2 text-center">Atingimento OP</th>
                                   <th className="py-2.5 px-2 text-center text-amber-700">T1 / T2 (m²)</th>
                                   <th className="py-2.5 px-2 text-right">Lixo Peso</th>
-                                  <th className="py-2.5 px-2 text-center">Remover</th>
+                                  <th className="py-2.5 px-2 text-center">Ações</th>
                                 </tr>
                               </thead>
                               <tbody>
@@ -24403,7 +24510,12 @@ Atenciosamente,
                                   const sharePct = calcItem?.sharePercent;
 
                                   return (
-                                    <tr key={item.id} className="border-b border-indigo-50/50 font-bold text-slate-700">
+                                    <tr
+                                      key={item.id}
+                                      className={`border-b border-indigo-50/50 font-bold text-slate-700 transition-colors ${
+                                        editingJumboItemId === item.id ? 'bg-blue-50/90 ring-1 ring-inset ring-blue-300' : ''
+                                      }`}
+                                    >
                                       <td className="py-2.5 px-2 text-indigo-700 uppercase">
                                         <div className="font-black text-indigo-900">#{item.orderNumber || '-'}</div>
                                         <div className="text-[10px] text-slate-500">
@@ -24464,23 +24576,56 @@ Atenciosamente,
                                         )}
                                       </td>
                                       <td className="py-2.5 px-2 text-center">
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            const filtered = ribbonJumboItems.filter(x => x.id !== item.id);
-                                            setRibbonJumboItems(filtered);
-                                            if (filtered.length === 0) {
-                                              setRibbonJumboM2('');
-                                              setRibbonProducedM2('');
-                                              setRibbonRejectedM2('');
-                                              setRibbonWasteWeight('');
-                                              setRibbonJumboType('');
-                                            }
-                                          }}
-                                          className="text-red-500 hover:text-red-700 uppercase font-black text-[10px] cursor-pointer"
-                                        >
-                                          Remover
-                                        </button>
+                                        <div className="flex items-center justify-center gap-2 whitespace-nowrap">
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setEditingJumboItemId(item.id);
+                                              setTempJumboType(item.jumboType || '');
+                                              setTempOrderNumber(item.orderNumber || '');
+                                              setTempWasteWeight(item.wasteWeight !== undefined && item.wasteWeight !== null ? String(item.wasteWeight) : '');
+                                              setTempRollWidth(item.rollWidth !== undefined && item.rollWidth !== null ? String(item.rollWidth) : '');
+                                              setTempRollLength(item.rollLength !== undefined && item.rollLength !== null ? String(item.rollLength) : '');
+                                              setTempRollsCount(item.rollsCount !== undefined && item.rollsCount !== null ? String(item.rollsCount) : '');
+                                              setTempRollsTipo1(item.rollsTipo1 !== undefined && item.rollsTipo1 !== null ? String(item.rollsTipo1) : '');
+                                              setTempRollsTipo2(item.rollsTipo2 !== undefined && item.rollsTipo2 !== null ? String(item.rollsTipo2) : '');
+                                              setTempM2Tipo1(item.m2Tipo1 !== undefined && item.m2Tipo1 !== null ? String(item.m2Tipo1) : '');
+                                              setTempM2Tipo2(item.m2Tipo2 !== undefined && item.m2Tipo2 !== null ? String(item.m2Tipo2) : '');
+                                              setTempProducedM2(item.producedM2 !== undefined && item.producedM2 !== null ? String(item.producedM2) : '');
+                                              setTempRejectedM2(item.rejectedM2 !== undefined && item.rejectedM2 !== null ? String(item.rejectedM2) : '');
+                                              setTempJumboM2(item.jumboM2 !== undefined && item.jumboM2 !== null ? String(item.jumboM2) : '');
+                                              setTempStartTime(item.startTime || '');
+                                              setTempEndTime(item.endTime || '');
+                                              setTempDurationHours(item.durationHours !== undefined && item.durationHours !== null ? String(item.durationHours) : '');
+                                              jumboFormSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                                            }}
+                                            className="px-2 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 uppercase font-black text-[10px] inline-flex items-center gap-1 transition-colors cursor-pointer"
+                                            title="Carregar dados deste jumbo para edição acima"
+                                          >
+                                            <Edit2 size={11} /> Editar
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              if (editingJumboItemId === item.id) {
+                                                setEditingJumboItemId(null);
+                                              }
+                                              const filtered = ribbonJumboItems.filter(x => x.id !== item.id);
+                                              setRibbonJumboItems(filtered);
+                                              if (filtered.length === 0) {
+                                                setRibbonJumboM2('');
+                                                setRibbonProducedM2('');
+                                                setRibbonRejectedM2('');
+                                                setRibbonWasteWeight('');
+                                                setRibbonJumboType('');
+                                              }
+                                            }}
+                                            className="px-2 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 uppercase font-black text-[10px] transition-colors cursor-pointer"
+                                            title="Remover este jumbo da ficha"
+                                          >
+                                            Remover
+                                          </button>
+                                        </div>
                                       </td>
                                     </tr>
                                   );

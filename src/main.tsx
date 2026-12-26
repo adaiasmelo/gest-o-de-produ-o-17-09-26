@@ -225,7 +225,14 @@ if (!import.meta.env.DEV && !isAiStudioPreviewHost()) {
             }
           });
 
-          // 3. Checa periodicamente por nova versão do Service Worker a cada 60 segundos
+          // 3. Checa periodicamente por nova versão do Service Worker a cada 15 minutos (evita excesso de requisições na TV e nos clientes)
+          let lastSwCheckAt = Date.now();
+          const safeSwUpdate = () => {
+            if (Date.now() - lastSwCheckAt < 5 * 60 * 1000) return;
+            lastSwCheckAt = Date.now();
+            r.update().catch(err => console.warn('PWA: Verificação periódica de SW:', err));
+          };
+
           setInterval(() => {
             if (!isSmartTvRoute()) {
               try {
@@ -234,17 +241,17 @@ if (!import.meta.env.DEV && !isAiStudioPreviewHost()) {
                 if (hasOpSession || hasDraft) return;
               } catch (_) {}
             }
-            r.update().catch(err => console.warn('PWA: Verificação periódica de SW:', err));
-          }, 60000);
+            safeSwUpdate();
+          }, 15 * 60 * 1000);
 
-          // 4. Checa ao focar na janela ou voltar de segundo plano apenas se não for operador em apontamento
+          // 4. Checa ao focar na janela ou voltar de segundo plano com intervalo mínimo de 5 minutos
           window.addEventListener('focus', () => {
             if (!isSmartTvRoute()) {
               try {
                 if (localStorage.getItem('manupackaging_operator_portal_user')) return;
               } catch (_) {}
             }
-            r.update().catch(() => {});
+            safeSwUpdate();
           });
 
           document.addEventListener('visibilitychange', () => {
@@ -254,7 +261,7 @@ if (!import.meta.env.DEV && !isAiStudioPreviewHost()) {
                   if (localStorage.getItem('manupackaging_operator_portal_user')) return;
                 } catch (_) {}
               }
-              r.update().catch(() => {});
+              safeSwUpdate();
             }
           });
         }

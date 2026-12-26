@@ -36,7 +36,11 @@ export function isSupabaseOfflineActive(): boolean {
 
 export function markSupabaseUnavailable(reason = 'Supabase temporariamente inacessível (usando cache local)'): void {
   const wasActive = isSupabaseOfflineActive();
-  supabaseOfflineUntil = Date.now() + 30 * 1000; // 30s breve antes de tentar reconectar
+  const lower = String(reason || '').toLowerCase();
+  const isRateLimit = lower.includes('429') || lower.includes('rate') || lower.includes('exceed') || lower.includes('quota');
+  // Em erro de rate limit / quota, aguarda 2 minutos completos antes de tentar novamente para não agravar o bloqueio
+  const backoffMs = isRateLimit ? 120 * 1000 : 30 * 1000;
+  supabaseOfflineUntil = Math.max(supabaseOfflineUntil, Date.now() + backoffMs);
   supabaseUnavailableReason = reason;
   if (!wasActive && typeof window !== 'undefined') {
     window.dispatchEvent(
@@ -712,6 +716,10 @@ const SB_TABLE_CACHE_PREFIX = 'sb_tbl_cache_v1_';
 const SB_SETTINGS_CACHE_PREFIX = 'sb_set_cache_v1_';
 const SB_REASONS_CACHE_PREFIX = 'sb_reasons_cache_v1_';
 const reasonsMemoryCache = new Map<string, { ts: number; items: Array<{ id: string; reason: string; category: string }> }>();
+// Cache em memória (RAM) para dispositivos com localStorage pequeno (ex.: Smart TV LG webOS)
+// Impede que QuotaExceededError force downloads completos repetidos do banco
+const memoryTableCache = new Map<string, CachedTableEnvelope>();
+const memorySettingsCache = new Map<string, { updatedAt: string | null; data: any }>();
 
 interface CachedTableEnvelope {
   cachedAt: number;
@@ -721,12 +729,17 @@ interface CachedTableEnvelope {
 }
 
 function readTableCache(table: string): CachedTableEnvelope | null {
+  const mem = memoryTableCache.get(table);
+  if (mem && Array.isArray(mem.rows)) {
+    return mem;
+  }
   if (typeof window === 'undefined' || !window.localStorage) return null;
   try {
     const raw = localStorage.getItem(`${SB_TABLE_CACHE_PREFIX}${table}`);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (parsed && Array.isArray(parsed.rows)) {
+      memoryTableCache.set(table, parsed as CachedTableEnvelope);
       return parsed as CachedTableEnvelope;
     }
   } catch {}
@@ -734,11 +747,12 @@ function readTableCache(table: string): CachedTableEnvelope | null {
 }
 
 function writeTableCache(table: string, envelope: CachedTableEnvelope): void {
+  memoryTableCache.set(table, envelope);
   if (typeof window === 'undefined' || !window.localStorage) return;
   try {
     localStorage.setItem(`${SB_TABLE_CACHE_PREFIX}${table}`, JSON.stringify(envelope));
   } catch {
-    // Se exceder quota do localStorage, limpa caches antigos de tabelas menos críticas
+    // Mesmo que o localStorage da Smart TV estoure, o cache em RAM permanece intacto!
     try {
       localStorage.removeItem(`${SB_TABLE_CACHE_PREFIX}${table}`);
     } catch {}
@@ -746,6 +760,7 @@ function writeTableCache(table: string, envelope: CachedTableEnvelope): void {
 }
 
 export function invalidateSupabaseTableCache(table: string): void {
+  memoryTableCache.delete(table);
   if (typeof window === 'undefined' || !window.localStorage) return;
   try {
     localStorage.removeItem(`${SB_TABLE_CACHE_PREFIX}${table}`);
@@ -809,6 +824,11 @@ export async function fetchTableSmartCachedFromSupabase(
 
   // Proteção offline: se há gravações pendentes na fila local para esta tabela e temos cache, preserva o cache local
   if (cached && cached.rows.length > 0 && !options?.forceRefresh && hasPendingOutboxForTable(table)) {
+    return cached.rows;
+  }
+
+  // Proteção contra rate limit: durante janela de backoff, serve imediatamente o cache sem disparar novas requisições
+  if (isSupabaseOfflineActive() && cached && cached.rows.length > 0) {
     return cached.rows;
   }
 
@@ -1105,15 +1125,16 @@ export async function fetchSettingsKeyFromSupabase<T = any>(key: string): Promis
       return null;
     }
     markSupabaseAvailable();
-    if (data?.data !== undefined && typeof window !== 'undefined' && window.localStorage) {
-      try {
-        localStorage.setItem(
-          `${SB_SETTINGS_CACHE_PREFIX}${key}`,
-          JSON.stringify({ updatedAt: data.updated_at || null, data: data.data })
-        );
-      } catch {}
-    }
     if (data?.data !== undefined) {
+      memorySettingsCache.set(key, { updatedAt: data.updated_at || null, data: data.data });
+      if (typeof window !== 'undefined' && window.localStorage) {
+        try {
+          localStorage.setItem(
+            `${SB_SETTINGS_CACHE_PREFIX}${key}`,
+            JSON.stringify({ updatedAt: data.updated_at || null, data: data.data })
+          );
+        } catch {}
+      }
       return data.data as T;
     }
     return null;
@@ -1125,16 +1146,25 @@ export async function fetchSettingsKeyFromSupabase<T = any>(key: string): Promis
 }
 
 export async function fetchSettingsKeyCachedFromSupabase<T = any>(key: string, forceRefresh = false): Promise<T | null> {
-  let cached: { updatedAt: string | null; data: T } | null = null;
-  if (typeof window !== 'undefined' && window.localStorage) {
+  let cached: { updatedAt: string | null; data: T } | null =
+    (memorySettingsCache.get(key) as { updatedAt: string | null; data: T } | undefined) || null;
+  if (!cached && typeof window !== 'undefined' && window.localStorage) {
     try {
       const raw = localStorage.getItem(`${SB_SETTINGS_CACHE_PREFIX}${key}`);
-      if (raw) cached = JSON.parse(raw);
+      if (raw) {
+        cached = JSON.parse(raw);
+        if (cached) memorySettingsCache.set(key, cached);
+      }
     } catch {}
   }
 
   // Se há alteração offline pendente nesta chave de settings, mantém versão local até o envio à nuvem
   if (cached && hasPendingOutboxForTable('settings', key)) {
+    return cached.data;
+  }
+
+  // Proteção contra rate limit: serve o cache em RAM/localStorage durante backoff
+  if (cached && isSupabaseOfflineActive()) {
     return cached.data;
   }
 
@@ -1172,11 +1202,13 @@ export async function fetchSettingsKeyCachedFromSupabase<T = any>(key: string, f
 }
 
 export function updateSettingsLocalCache(key: string, data: any, updatedAt?: string): void {
+  const entry = { updatedAt: updatedAt || new Date().toISOString(), data };
+  memorySettingsCache.set(key, entry);
   if (typeof window === 'undefined' || !window.localStorage) return;
   try {
     localStorage.setItem(
       `${SB_SETTINGS_CACHE_PREFIX}${key}`,
-      JSON.stringify({ updatedAt: updatedAt || new Date().toISOString(), data })
+      JSON.stringify(entry)
     );
   } catch {}
 }

@@ -72,7 +72,7 @@ export async function onRequestGet(context: CfContext): Promise<Response> {
       status: 200,
       headers: {
         "Content-Type": "application/manifest+json; charset=utf-8",
-        "Cache-Control": "no-cache, no-store, must-revalidate, max-age=0"
+        "Cache-Control": "public, max-age=1800, s-maxage=86400, stale-while-revalidate=86400"
       }
     }
   );

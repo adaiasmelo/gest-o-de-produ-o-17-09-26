@@ -69,6 +69,10 @@ export interface CachedRibbonEnvelope {
   entries: RibbonCuttingEntry[];
 }
 
+// Cache em RAM garante que Smart TVs (com localStorage reduzido) nunca percam o cursor de sincronização delta
+let memoryProductionEnvelope: CachedProductionEnvelope | null = null;
+let memoryRibbonEnvelope: CachedRibbonEnvelope | null = null;
+
 /**
  * Filtra e valida um apontamento garantindo que pertence ao período ativo (>= 2026)
  */
@@ -138,6 +142,15 @@ export function loadProductionCache(): {
   isLoadedFromCache: boolean;
   isComplete: boolean;
 } {
+  if (memoryProductionEnvelope && memoryProductionEnvelope.entries.length > 0 && memoryProductionEnvelope.isTruncated !== true) {
+    return {
+      entries: memoryProductionEnvelope.entries,
+      lastSyncTime: memoryProductionEnvelope.lastSyncTime,
+      isLoadedFromCache: true,
+      isComplete: true
+    };
+  }
+
   if (typeof window === 'undefined' || !window.localStorage) {
     return { entries: [], lastSyncTime: null, isLoadedFromCache: false, isComplete: false };
   }
@@ -154,9 +167,19 @@ export function loadProductionCache(): {
         const isComplete =
           (parsed.version || 0) >= PROD_CACHE_VERSION &&
           parsed.isTruncated !== true;
+        const resolvedLastSync = isComplete ? (parsed.lastSyncTime || localStorage.getItem(PROD_LAST_SYNC_KEY) || null) : null;
+        if (isComplete) {
+          memoryProductionEnvelope = {
+            version: PROD_CACHE_VERSION,
+            lastSyncTime: resolvedLastSync,
+            savedAt: parsed.savedAt || Date.now(),
+            entries: validEntries,
+            isTruncated: false
+          };
+        }
         return {
           entries: validEntries,
-          lastSyncTime: isComplete ? (parsed.lastSyncTime || localStorage.getItem(PROD_LAST_SYNC_KEY) || null) : null,
+          lastSyncTime: resolvedLastSync,
           isLoadedFromCache: true,
           isComplete
         };
@@ -207,6 +230,9 @@ export function saveProductionCache(entries: ProductionEntry[], lastSyncTime?: s
     entries: validEntries,
     isTruncated: false
   };
+
+  // Sempre preserva cópia completa em memória RAM (evita loop de download completo em Smart TVs)
+  memoryProductionEnvelope = envelope;
 
   try {
     localStorage.setItem(PROD_CACHE_KEY, JSON.stringify(envelope));
@@ -427,6 +453,14 @@ export function loadRibbonCache(): {
   lastSyncTime: string | null;
   isLoadedFromCache: boolean;
 } {
+  if (memoryRibbonEnvelope && memoryRibbonEnvelope.entries.length > 0) {
+    return {
+      entries: memoryRibbonEnvelope.entries,
+      lastSyncTime: memoryRibbonEnvelope.lastSyncTime,
+      isLoadedFromCache: true
+    };
+  }
+
   if (typeof window === 'undefined' || !window.localStorage) {
     return { entries: [], lastSyncTime: null, isLoadedFromCache: false };
   }
@@ -436,9 +470,17 @@ export function loadRibbonCache(): {
     if (raw) {
       const parsed: CachedRibbonEnvelope = JSON.parse(raw);
       if (Array.isArray(parsed.entries) && parsed.entries.length > 0) {
+        const sorted = parsed.entries.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+        const resolvedLastSync = parsed.lastSyncTime || localStorage.getItem(RIBBON_LAST_SYNC_KEY) || null;
+        memoryRibbonEnvelope = {
+          version: 2,
+          lastSyncTime: resolvedLastSync,
+          savedAt: parsed.savedAt || Date.now(),
+          entries: sorted
+        };
         return {
-          entries: parsed.entries.sort((a, b) => (b.date || '').localeCompare(a.date || '')),
-          lastSyncTime: parsed.lastSyncTime || localStorage.getItem(RIBBON_LAST_SYNC_KEY) || null,
+          entries: sorted,
+          lastSyncTime: resolvedLastSync,
           isLoadedFromCache: true
         };
       }
@@ -451,16 +493,18 @@ export function loadRibbonCache(): {
 }
 
 export function saveRibbonCache(entries: RibbonCuttingEntry[], lastSyncTime?: string): void {
+  const syncTime = lastSyncTime || new Date().toISOString();
+  const envelope: CachedRibbonEnvelope = {
+    version: 2,
+    lastSyncTime: syncTime,
+    savedAt: Date.now(),
+    entries
+  };
+  memoryRibbonEnvelope = envelope;
+
   if (typeof window === 'undefined' || !window.localStorage) return;
 
   try {
-    const syncTime = lastSyncTime || new Date().toISOString();
-    const envelope: CachedRibbonEnvelope = {
-      version: 2,
-      lastSyncTime: syncTime,
-      savedAt: Date.now(),
-      entries
-    };
     localStorage.setItem(RIBBON_CACHE_KEY, JSON.stringify(envelope));
     localStorage.setItem(RIBBON_LAST_SYNC_KEY, syncTime);
   } catch (_) {}

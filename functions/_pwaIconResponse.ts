@@ -49,7 +49,7 @@ export async function serveDynamicPwaIcon(
           status: 200,
           headers: {
             "Content-Type": "image/png",
-            "Cache-Control": "no-cache, no-store, must-revalidate, max-age=0"
+            "Cache-Control": "public, max-age=3600, s-maxage=86400, stale-while-revalidate=86400"
           }
         });
       }

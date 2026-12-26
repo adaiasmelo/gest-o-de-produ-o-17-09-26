@@ -43,7 +43,20 @@ const DowntimeParetoSlide = lazyWithRetry(() =>
 );
 const DOWNTIME_SECTORS_STEPS_COUNT = 1;
 const DOWNTIME_PARETO_STEPS_COUNT = 10;
-import { Plus, Megaphone, CheckCircle2, FileText, Camera, Upload, Trash2, Presentation, Sparkles } from 'lucide-react';
+import { Plus, Megaphone, CheckCircle2, FileText, Camera, Upload, Trash2, Presentation, Sparkles, Film } from 'lucide-react';
+import {
+  ProjectionVideoExportModal,
+  VideoExportSlideOption,
+  VideoExportStartConfig,
+} from './ProjectionVideoExportModal';
+import {
+  CapturedVideoSlide,
+  GeneratedProjectionVideo,
+  VideoExportProgress,
+  buildProjectionVideoFromSlides,
+  captureProjectionSlideElement,
+  triggerVideoDownload,
+} from '../utils/exportProjectionVideo';
 import {
   NewYearStarCrestSvg,
   NewYearSparkEmblemSvg,
@@ -269,81 +282,10 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
     };
   }, [isStandaloneTv]);
 
-  const keepAwakeVideoRef = useRef<HTMLVideoElement | null>(null);
-  const [hasDocumentKeepAwakeVideo] = useState<boolean>(() =>
-    typeof document !== 'undefined' && Boolean(document.getElementById('tv-keepawake-video'))
-  );
-
-  // Anti-proteção de tela para Smart TV (LG webOS / Samsung Tizen / Android TV):
-  // Mantém um vídeo H.264+AAC real 640x360 @ 24fps em tela cheia (opacity: 1, não oculto) rodando em loop contínuo
-  // + MediaSession ativa + watchdog anti-travamento + Screen Wake Lock API
+  // Screen Wake Lock API leve (zero requisições de rede) para manter a tela ativa quando o navegador suporta
   useEffect(() => {
     let wakeLockSentinel: any = null;
     let disposed = false;
-    let lastObservedTime = -1;
-    let unmutedSilentAudio = false;
-
-    const getVideoEl = (): HTMLVideoElement | null => {
-      if (typeof document !== 'undefined') {
-        const docVideo = document.getElementById('tv-keepawake-video') as HTMLVideoElement | null;
-        if (docVideo) return docVideo;
-      }
-      return keepAwakeVideoRef.current;
-    };
-
-    const syncMediaSession = () => {
-      try {
-        const nav = navigator as any;
-        if (nav?.mediaSession) {
-          if (typeof MediaMetadata !== 'undefined' && !nav.mediaSession.metadata) {
-            nav.mediaSession.metadata = new MediaMetadata({
-              title: 'Gestão Visual Industrial',
-              artist: 'Manupackaging',
-              album: 'Transmissão Contínua',
-            });
-          }
-          nav.mediaSession.playbackState = 'playing';
-        }
-      } catch {}
-    };
-
-    const ensureVideoPlaying = (allowUnmuteSilent = false) => {
-      if (disposed) return;
-      const video = getVideoEl();
-      if (!video) return;
-      try {
-        video.loop = true;
-        video.playsInline = true;
-        if (!allowUnmuteSilent && !unmutedSilentAudio) {
-          video.muted = true;
-          video.defaultMuted = true;
-        } else if (allowUnmuteSilent && !unmutedSilentAudio) {
-          // A trilha AAC do arquivo é 100% silêncio digital; ativá-la após qualquer interação no controle
-          // engaja o pipeline completo de áudio + vídeo da TV (como no YouTube), com fallback seguro para muted.
-          video.muted = false;
-          video.volume = 0.05;
-          unmutedSilentAudio = true;
-        }
-        if (video.paused || video.ended) {
-          const playPromise = video.play();
-          if (playPromise && typeof playPromise.then === 'function') {
-            playPromise
-              .then(() => {
-                syncMediaSession();
-              })
-              .catch(() => {
-                // Fallback imediato para muted caso a TV exija mudo no autoplay
-                unmutedSilentAudio = false;
-                video.muted = true;
-                video.defaultMuted = true;
-                video.play().then(syncMediaSession).catch(() => {});
-              });
-          }
-        } else {
-          syncMediaSession();
-        }
-      } catch {}
-    };
 
     const requestWakeLock = async () => {
       if (disposed) return;
@@ -355,78 +297,18 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
       } catch {}
     };
 
-    ensureVideoPlaying(false);
     requestWakeLock();
-
-    const videoEl = getVideoEl();
-    const handlePaused = () => {
-      if (!disposed) {
-        setTimeout(() => ensureVideoPlaying(false), 250);
-      }
-    };
-    const handlePlaying = () => {
-      if (!disposed) syncMediaSession();
-    };
-    if (videoEl) {
-      videoEl.addEventListener('pause', handlePaused);
-      videoEl.addEventListener('ended', handlePaused);
-      videoEl.addEventListener('stalled', handlePaused);
-      videoEl.addEventListener('playing', handlePlaying);
-    }
 
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
-        ensureVideoPlaying(false);
-        requestWakeLock();
-      }
-    };
-    const handleWakeTrigger = () => {
-      ensureVideoPlaying(true);
-      if (!wakeLockSentinel) {
         requestWakeLock();
       }
     };
 
     document.addEventListener('visibilitychange', handleVisibility);
-    window.addEventListener('focus', handleVisibility);
-    window.addEventListener('keydown', handleWakeTrigger, { passive: true });
-    window.addEventListener('click', handleWakeTrigger, { passive: true });
-    window.addEventListener('pointerdown', handleWakeTrigger, { passive: true });
-    window.addEventListener('touchstart', handleWakeTrigger, { passive: true });
-
-    const watchdogTimer = window.setInterval(() => {
-      if (disposed) return;
-      const video = getVideoEl();
-      if (!video) return;
-      if (video.paused || video.ended) {
-        ensureVideoPlaying(false);
-      } else if (video.readyState >= 2 && lastObservedTime >= 0 && Math.abs(video.currentTime - lastObservedTime) < 0.05) {
-        // Vídeo travou no mesmo frame: avança levemente e força retomada
-        try {
-          const dur = Number.isFinite(video.duration) && video.duration > 1 ? video.duration : 60;
-          video.currentTime = (video.currentTime + 0.5) % dur;
-        } catch {}
-        ensureVideoPlaying(false);
-      }
-      lastObservedTime = video.currentTime;
-      syncMediaSession();
-    }, 20000);
-
     return () => {
       disposed = true;
-      window.clearInterval(watchdogTimer);
-      if (videoEl) {
-        videoEl.removeEventListener('pause', handlePaused);
-        videoEl.removeEventListener('ended', handlePaused);
-        videoEl.removeEventListener('stalled', handlePaused);
-        videoEl.removeEventListener('playing', handlePlaying);
-      }
       document.removeEventListener('visibilitychange', handleVisibility);
-      window.removeEventListener('focus', handleVisibility);
-      window.removeEventListener('keydown', handleWakeTrigger);
-      window.removeEventListener('click', handleWakeTrigger);
-      window.removeEventListener('pointerdown', handleWakeTrigger);
-      window.removeEventListener('touchstart', handleWakeTrigger);
       if (wakeLockSentinel && typeof wakeLockSentinel.release === 'function') {
         wakeLockSentinel.release().catch(() => {});
       }
@@ -533,9 +415,28 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
   const [currentTime, setCurrentTime] = useState<Date>(new Date());
   const [noticeModalCategory, setNoticeModalCategory] = useState<'rh' | 'safety' | null>(null);
   const [isWeeklySummaryOpen, setIsWeeklySummaryOpen] = useState<boolean>(false);
+  const [isVideoExportModalOpen, setIsVideoExportModalOpen] = useState<boolean>(false);
+  const [isVideoExporting, setIsVideoExporting] = useState<boolean>(false);
+  const [isVideoCapturing, setIsVideoCapturing] = useState<boolean>(false);
+  const [videoExportProgress, setVideoExportProgress] = useState<VideoExportProgress | null>(null);
+  const [generatedTvVideo, setGeneratedTvVideo] = useState<GeneratedProjectionVideo | null>(null);
+  const [videoExportError, setVideoExportError] = useState<string | null>(null);
+  const videoExportCancelRef = useRef<boolean>(false);
+  const projectionCaptureRef = useRef<HTMLDivElement>(null);
   const historyScrollRef = useRef<HTMLDivElement>(null);
   const tabBarRef = useRef<HTMLDivElement>(null);
   const tabButtonRefs = useRef<Record<number, HTMLElement | null>>({});
+
+  // Limpa ObjectURL do vídeo gerado ao desmontar
+  useEffect(() => {
+    return () => {
+      if (generatedTvVideo?.url) {
+        try {
+          URL.revokeObjectURL(generatedTvVideo.url);
+        } catch {}
+      }
+    };
+  }, [generatedTvVideo]);
 
   // Sync external slideDuration updates (definido pelo Administrador para TV, PWA e todos os usuários)
   useEffect(() => {
@@ -704,32 +605,35 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
 
   // Auto-rotate RH notices within Slide 8 if multiple notices exist
   useEffect(() => {
+    if (isVideoCapturing) return;
     if (activeSlideId !== 8 || rhNotices.length <= 1) return;
     const intervalSeconds = Math.max(8, Math.floor(slideDuration / rhNotices.length));
     const timer = setInterval(() => {
       setActiveRhIndex((prev) => (prev + 1) % rhNotices.length);
     }, intervalSeconds * 1000);
     return () => clearInterval(timer);
-  }, [activeSlideId, rhNotices.length, slideDuration]);
+  }, [activeSlideId, rhNotices.length, slideDuration, isVideoCapturing]);
 
   // Auto-rotate Safety notices within Slide 9 if multiple notices exist
   useEffect(() => {
+    if (isVideoCapturing) return;
     if (activeSlideId !== 9 || safetyNotices.length <= 1) return;
     const intervalSeconds = Math.max(8, Math.floor(slideDuration / safetyNotices.length));
     const timer = setInterval(() => {
       setActiveSafetyIndex((prev) => (prev + 1) % safetyNotices.length);
     }, intervalSeconds * 1000);
     return () => clearInterval(timer);
-  }, [activeSlideId, safetyNotices.length, slideDuration]);
+  }, [activeSlideId, safetyNotices.length, slideDuration, isVideoCapturing]);
 
   // Alterna automaticamente entre Extrusão (0) e Conversão (1) dentro do Slide 10 na metade exata do tempo
   useEffect(() => {
+    if (isVideoCapturing) return;
     if (activeSlideId !== 10 || !isAutoPlay || viewMode === 'grid') return;
     const halfPoint = Math.max(1, Math.floor(slideDuration / 2));
     if (timeRemaining === halfPoint) {
       setActiveQualityPage((prev) => (prev === 0 ? 1 : 0));
     }
-  }, [activeSlideId, isAutoPlay, viewMode, slideDuration, timeRemaining]);
+  }, [activeSlideId, isAutoPlay, viewMode, slideDuration, timeRemaining, isVideoCapturing]);
 
   // Keep notice indices within valid bounds
   useEffect(() => {
@@ -1985,29 +1889,311 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
     [slideOrder, archivedSlidesSet]
   );
 
+  const videoExportSlideOptions = useMemo<VideoExportSlideOption[]>(() => {
+    return orderedSlides.map(({ slideId, title }) => {
+      let estimatedFramesCount = 1;
+      let extraCountLabel: string | undefined;
+
+      if (slideId === 8 && rhNotices.length > 1) {
+        estimatedFramesCount = rhNotices.length;
+        extraCountLabel = `Inclui todos os ${rhNotices.length} avisos de RH`;
+      } else if (slideId === 9 && safetyNotices.length > 1) {
+        estimatedFramesCount = safetyNotices.length;
+        extraCountLabel = `Inclui todos os ${safetyNotices.length} avisos de SST`;
+      } else if (slideId === 10) {
+        estimatedFramesCount = 2;
+        extraCountLabel = 'Inclui Extrusão e Conversão (2 telas)';
+      } else if (slideId === 12) {
+        estimatedFramesCount = 2;
+        extraCountLabel = 'Inclui Frequência Geral e Tempo Geral (2 telas)';
+      }
+
+      return {
+        slideId,
+        title,
+        extraCountLabel,
+        estimatedFramesCount,
+      };
+    });
+  }, [orderedSlides, rhNotices.length, safetyNotices.length]);
+
+  const handleCancelVideoExport = () => {
+    videoExportCancelRef.current = true;
+  };
+
+  const handleResetGeneratedVideo = () => {
+    if (generatedTvVideo?.url) {
+      try {
+        URL.revokeObjectURL(generatedTvVideo.url);
+      } catch {}
+    }
+    setGeneratedTvVideo(null);
+    setVideoExportError(null);
+    setVideoExportProgress(null);
+  };
+
+  const handleStartVideoExport = async (config: VideoExportStartConfig) => {
+    if (isVideoExporting) return;
+
+    const prevState = {
+      isAutoPlay,
+      currentSlide,
+      viewMode,
+      activeRhIndex,
+      activeSafetyIndex,
+      activeQualityPage,
+      downtimeSectorsStep,
+      downtimeParetoStep,
+    };
+
+    if (generatedTvVideo?.url) {
+      try {
+        URL.revokeObjectURL(generatedTvVideo.url);
+      } catch {}
+    }
+    setGeneratedTvVideo(null);
+    setVideoExportError(null);
+    videoExportCancelRef.current = false;
+    setIsVideoExporting(true);
+    setIsVideoCapturing(true);
+    setIsAutoPlay(false);
+    setViewMode('slides');
+    setCurrentTime(new Date());
+
+    const waitMs = (ms: number) => new Promise<void>((res) => setTimeout(res, ms));
+    const waitFrames = () =>
+      new Promise<void>((res) => requestAnimationFrame(() => requestAnimationFrame(() => res())));
+
+    // Monta fila ordenada de capturas (incluindo sub-telas de RH, SST, Qualidade e Pareto)
+    interface CaptureJob {
+      key: string;
+      slideId: number;
+      positionIdx: number;
+      title: string;
+      rhIdx?: number;
+      safetyIdx?: number;
+      qualityPage?: 0 | 1;
+      paretoStep?: number;
+      isLazy?: boolean;
+    }
+
+    const jobs: CaptureJob[] = [];
+    for (const slideId of config.selectedSlideIds) {
+      const posIdx = visibleSlideOrder.indexOf(slideId);
+      if (posIdx === -1) continue;
+      const baseTitle = SLIDE_TITLES_BY_ID[slideId] || `Tela ${posIdx + 1}`;
+      const isLazy = slideId === 5 || slideId === 10 || slideId === 11 || slideId === 12;
+
+      if (slideId === 8 && rhNotices.length > 1) {
+        for (let r = 0; r < rhNotices.length; r++) {
+          jobs.push({
+            key: `slide-8-rh-${r}`,
+            slideId,
+            positionIdx: posIdx,
+            title: `${baseTitle} (${r + 1}/${rhNotices.length})`,
+            rhIdx: r,
+          });
+        }
+      } else if (slideId === 9 && safetyNotices.length > 1) {
+        for (let s = 0; s < safetyNotices.length; s++) {
+          jobs.push({
+            key: `slide-9-sst-${s}`,
+            slideId,
+            positionIdx: posIdx,
+            title: `${baseTitle} (${s + 1}/${safetyNotices.length})`,
+            safetyIdx: s,
+          });
+        }
+      } else if (slideId === 10) {
+        jobs.push({
+          key: 'slide-10-extrusao',
+          slideId,
+          positionIdx: posIdx,
+          title: `${baseTitle} · Extrusão`,
+          qualityPage: 0,
+          isLazy: true,
+        });
+        jobs.push({
+          key: 'slide-10-conversao',
+          slideId,
+          positionIdx: posIdx,
+          title: `${baseTitle} · Conversão`,
+          qualityPage: 1,
+          isLazy: true,
+        });
+      } else if (slideId === 12) {
+        jobs.push({
+          key: 'slide-12-freq',
+          slideId,
+          positionIdx: posIdx,
+          title: `${baseTitle} · Frequência`,
+          paretoStep: 0,
+          isLazy: true,
+        });
+        jobs.push({
+          key: 'slide-12-tempo',
+          slideId,
+          positionIdx: posIdx,
+          title: `${baseTitle} · Tempo (min)`,
+          paretoStep: 1,
+          isLazy: true,
+        });
+      } else {
+        jobs.push({
+          key: `slide-${slideId}`,
+          slideId,
+          positionIdx: posIdx,
+          title: baseTitle,
+          isLazy,
+        });
+      }
+    }
+
+    const capturedSlides: CapturedVideoSlide[] = [];
+
+    try {
+      if (jobs.length === 0) {
+        throw new Error('Selecione ao menos uma tela para gerar o vídeo.');
+      }
+
+      // Aguarda layout 16:9 limpo estabilizar
+      await waitFrames();
+      await waitMs(250);
+
+      for (let i = 0; i < jobs.length; i++) {
+        if (videoExportCancelRef.current) {
+          throw new Error('CANCELLED');
+        }
+
+        const job = jobs[i];
+        const capturePct = Math.round(((i + 0.2) / jobs.length) * 45);
+        setVideoExportProgress({
+          phase: 'capturing',
+          percent: Math.max(2, capturePct),
+          message: `Capturando tela ${i + 1} de ${jobs.length}...`,
+          detail: job.title,
+        });
+
+        setCurrentSlide(job.positionIdx);
+        if (job.rhIdx !== undefined) setActiveRhIndex(job.rhIdx);
+        if (job.safetyIdx !== undefined) setActiveSafetyIndex(job.safetyIdx);
+        if (job.qualityPage !== undefined) setActiveQualityPage(job.qualityPage);
+        if (job.paretoStep !== undefined) setDowntimeParetoStep(job.paretoStep);
+        setDowntimeSectorsStep(0);
+
+        await waitFrames();
+
+        // Aguarda componentes React.lazy (Paradas / Qualidade) terminarem de carregar
+        if (job.isLazy) {
+          for (let attempt = 0; attempt < 25; attempt++) {
+            const rootEl = projectionCaptureRef.current;
+            const text = rootEl?.textContent || '';
+            const stillLoading =
+              text.includes('Carregando') && !!rootEl?.querySelector('.animate-spin');
+            if (!stillLoading) break;
+            await waitMs(150);
+          }
+        }
+
+        // Aguarda animações de gráficos (Recharts) e transições concluírem completamente
+        await waitMs(1050);
+        await waitFrames();
+
+        if (videoExportCancelRef.current) {
+          throw new Error('CANCELLED');
+        }
+
+        const captureEl = projectionCaptureRef.current;
+        if (!captureEl) {
+          throw new Error('Área da Gestão Visual indisponível para captura.');
+        }
+
+        const slideCanvas = await captureProjectionSlideElement(captureEl, config.resolution);
+        capturedSlides.push({
+          id: job.key,
+          title: job.title,
+          canvas: slideCanvas,
+        });
+      }
+
+      // Restaura o painel normal antes mesmo de iniciar a codificação H.264
+      setIsVideoCapturing(false);
+      setCurrentSlide(prevState.currentSlide);
+      setViewMode(prevState.viewMode);
+      setActiveRhIndex(prevState.activeRhIndex);
+      setActiveSafetyIndex(prevState.activeSafetyIndex);
+      setActiveQualityPage(prevState.activeQualityPage);
+      setDowntimeSectorsStep(prevState.downtimeSectorsStep);
+      setDowntimeParetoStep(prevState.downtimeParetoStep);
+
+      const video = await buildProjectionVideoFromSlides(capturedSlides, {
+        resolution: config.resolution,
+        secondsPerSlide: config.secondsPerSlide,
+        showProgressBar: config.showProgressBar,
+        filePrefix: 'Gestao_Visual_TV',
+        shouldCancel: () => videoExportCancelRef.current,
+        onProgress: (encProgress) => {
+          const scaledPct =
+            encProgress.phase === 'finalizing'
+              ? 98
+              : Math.min(97, 45 + Math.round((encProgress.percent / 100) * 52));
+          setVideoExportProgress({
+            ...encProgress,
+            percent: scaledPct,
+          });
+        },
+      });
+
+      setGeneratedTvVideo(video);
+      setVideoExportProgress({
+        phase: 'finalizing',
+        percent: 100,
+        message: 'Vídeo gerado com sucesso!',
+        detail: video.filename,
+      });
+
+      // Inicia o download automaticamente para o computador do usuário
+      triggerVideoDownload(video);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg !== 'CANCELLED') {
+        console.error('[VideoExport] Erro ao gerar vídeo da Gestão Visual:', err);
+        setVideoExportError(
+          msg || 'Ocorreu um erro inesperado ao gerar o vídeo. Tente novamente na resolução HD (720p).'
+        );
+      }
+    } finally {
+      setIsVideoCapturing(false);
+      setIsVideoExporting(false);
+      setCurrentSlide(prevState.currentSlide);
+      setViewMode(prevState.viewMode);
+      setActiveRhIndex(prevState.activeRhIndex);
+      setActiveSafetyIndex(prevState.activeSafetyIndex);
+      setActiveQualityPage(prevState.activeQualityPage);
+      setDowntimeSectorsStep(prevState.downtimeSectorsStep);
+      setDowntimeParetoStep(prevState.downtimeParetoStep);
+      setIsAutoPlay(prevState.isAutoPlay);
+    }
+  };
+
   return (
-    <div className="fixed inset-0 z-[200] bg-transparent text-[#062B3D] flex flex-col font-sans overflow-hidden select-none">
-      {/* Vídeo H.264+AAC em tela cheia (opacity: 1, não oculto) no fundo para impedir proteção de tela em Smart TVs */}
-      {!hasDocumentKeepAwakeVideo && (
-        <video
-          ref={keepAwakeVideoRef}
-          src="/tv-keepawake.mp4?v=2"
-          autoPlay
-          loop
-          muted
-          playsInline
-          preload="auto"
-          disablePictureInPicture
-          aria-hidden="true"
-          tabIndex={-1}
-          className="fixed inset-0 w-screen h-screen object-cover opacity-100 pointer-events-none z-0 border-0"
-        />
-      )}
+    <>
+    <div
+      ref={projectionCaptureRef}
+      style={
+        isVideoCapturing
+          ? { width: '1600px', height: '900px', backgroundColor: '#EBF3F7' }
+          : undefined
+      }
+      className={`${
+        isVideoCapturing ? 'fixed top-0 left-0 bg-[#EBF3F7]' : 'fixed inset-0 bg-[#EBF3F7]'
+      } z-[200] text-[#062B3D] flex flex-col font-sans overflow-hidden select-none`}
+    >
       {/* Faixa Superior Institucional: Mistura Azul da Logo + Verde-Lima Claro */}
       <div className="h-1.5 w-full bg-gradient-to-r from-[#005A7D] via-[#0086B3] to-[#A8D419] shrink-0 z-20" />
 
       {/* Top Bar: TV Mode / Tela Expandida (sem barra de opções das telas) OR System Tab Header */}
-      {effectiveTvMode || isFullscreen ? (
+      {effectiveTvMode || isFullscreen || isVideoCapturing ? (
         /* Modo Gestão Visual TV / Tela Expandida Limpo (Para Smart TVs / Telões Industriais) */
         <header className="relative bg-gradient-to-r from-[#003E58] via-[#005A7D] to-[#007399] border-b-[3px] border-[#A8D419] px-3 md:px-6 py-2 md:py-2.5 flex items-center justify-between shrink-0 shadow-md z-10 transition-all gap-2 max-w-full">
           <div className="pointer-events-none absolute inset-0 overflow-hidden">
@@ -2035,6 +2221,10 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[10px] md:text-xs font-black uppercase tracking-widest bg-[#A8D419] text-[#00334A] shrink-0">
                     PROTETOR DE TELA
                   </span>
+                ) : isVideoCapturing ? (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[10px] md:text-xs font-black uppercase tracking-widest bg-[#003247] text-[#C5F028] border border-[#A8D419]/60 shrink-0">
+                    <span className="w-2 h-2 rounded-full bg-[#C5F028]"></span> TV · GESTÃO À VISTA
+                  </span>
                 ) : (
                   <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[10px] md:text-xs font-black uppercase tracking-widest bg-[#003247] text-[#C5F028] border border-[#A8D419]/60 shrink-0">
                     <span className="w-2 h-2 rounded-full bg-[#C5F028]"></span> AO VIVO
@@ -2055,14 +2245,16 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
             <div className="text-right bg-[#003247] px-3 py-1 sm:px-4 sm:py-1.5 rounded-xl border-2 border-[#A8D419]/80 shadow-inner shrink-0">
               <div className="text-xs sm:text-lg md:text-2xl font-mono tabular-nums font-black text-[#C5F028] tracking-wider flex items-center gap-1.5 leading-none">
                 <Clock className="w-3.5 h-3.5 sm:w-5 sm:h-5 text-[#A8D419] shrink-0" />
-                {currentTime.toLocaleTimeString('pt-BR')}
+                {isVideoCapturing
+                  ? currentTime.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+                  : currentTime.toLocaleTimeString('pt-BR')}
               </div>
               <div className="hidden sm:block text-[10px] md:text-[11px] font-bold text-[#CBE7F2] uppercase tracking-widest mt-0.5">
                 {currentTime.toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: 'short' })}
               </div>
             </div>
 
-            {!effectiveStandaloneTv && (
+            {!effectiveStandaloneTv && !isVideoCapturing && (
               <div className="flex items-center gap-1 sm:gap-1.5 bg-[#003247] p-1 sm:p-1.5 rounded-xl border border-white/15">
                 <button
                   onClick={() => setIsAutoPlay(!isAutoPlay)}
@@ -2202,6 +2394,16 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
               >
                 <Tv className="w-4 h-4 shrink-0" />
                 <span className="hidden sm:inline">{tvLinkCopied ? 'Link Copiado!' : 'Link Smart TV'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsVideoExportModalOpen(true)}
+                className="px-2.5 sm:px-3.5 py-2 rounded-lg text-xs font-black uppercase tracking-wider flex items-center gap-1.5 shadow-sm shrink-0 whitespace-nowrap transition-all cursor-pointer select-none border bg-[#A8D419] hover:bg-[#C5F028] text-[#00334A] border-[#C5F028] active:scale-95"
+                title="Gerar Vídeo MP4 da Gestão Visual para colocar no Pen Drive da TV (sem proteção de tela)"
+              >
+                <Film className="w-4 h-4 shrink-0" />
+                <span className="hidden sm:inline">Vídeo TV (MP4)</span>
               </button>
 
               <button
@@ -2433,7 +2635,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
       )}
 
       {/* Rotation Progress Bar (Azul da Logo -> Verde Lima Claro) */}
-      {!isFullscreen && isAutoPlay && viewMode === 'slides' && (
+      {!isFullscreen && !isVideoCapturing && isAutoPlay && viewMode === 'slides' && (
         <div className="w-full bg-[#CEE1EA] h-1.5 relative overflow-hidden shrink-0">
           <div
             className="bg-gradient-to-r from-[#005A7D] via-[#0086B3] to-[#A8D419] h-full transition-all duration-1000 ease-linear"
@@ -2443,9 +2645,9 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
       )}
 
       {/* Main Viewport com Moldura Arquitetônica Azul + Lima (translúcido para manter o vídeo de fundo ativo no compositor da TV) */}
-      <main className={`flex-1 p-1.5 md:p-2.5 lg:p-3 relative z-10 bg-[#EBF3F7]/78 flex flex-col justify-between h-full min-h-0 ${viewMode === 'slides' ? 'overflow-hidden' : 'overflow-y-auto custom-scrollbar'}`}>
+      <main className={`flex-1 p-1.5 md:p-2.5 lg:p-3 relative z-10 ${isVideoCapturing ? 'bg-[#EBF3F7]' : 'bg-[#EBF3F7]/78'} flex flex-col justify-between h-full min-h-0 ${viewMode === 'slides' ? 'overflow-hidden' : 'overflow-y-auto custom-scrollbar'}`}>
         <ProjectionNewYearOverlay />
-        <div className={`w-full flex-1 flex flex-col justify-between min-h-0 rounded-2xl border-2 border-[#005A7D]/20 bg-[#F6FAFC]/88 p-2 md:p-2.5 lg:p-3 shadow-inner relative ${viewMode === 'slides' ? 'overflow-hidden' : ''}`}>
+        <div className={`w-full flex-1 flex flex-col justify-between min-h-0 rounded-2xl border-2 border-[#005A7D]/20 ${isVideoCapturing ? 'bg-[#F6FAFC]' : 'bg-[#F6FAFC]/88'} p-2 md:p-2.5 lg:p-3 shadow-inner relative ${viewMode === 'slides' ? 'overflow-hidden' : ''}`}>
           <div className="pointer-events-none absolute top-0 left-0 w-16 h-1 bg-[#A8D419] rounded-tl-xl" />
           <div className="pointer-events-none absolute top-0 right-0 w-16 h-1 bg-[#005A7D] rounded-tr-xl" />
 
@@ -2453,10 +2655,10 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
             <AnimatePresence mode="wait">
               <motion.div
                 key={activeSlideId}
-                initial={{ opacity: 0, scale: 0.985, y: 6 }}
+                initial={isVideoCapturing ? false : { opacity: 0, scale: 0.985, y: 6 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.985, y: -6 }}
-                transition={{ duration: 0.35 }}
+                exit={isVideoCapturing ? undefined : { opacity: 0, scale: 0.985, y: -6 }}
+                transition={{ duration: isVideoCapturing ? 0 : 0.35 }}
                 className="w-full flex-1 flex flex-col justify-between gap-2.5 h-full min-h-0 overflow-hidden"
               >
                 {/* SLIDE 0: VISÃO GERAL DE PRODUÇÃO & METAS (ALTA LEGIBILIDADE PARA TV — ZERO CORTE EM 720p/1080p) */}
@@ -5113,7 +5315,9 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
 
           <div className="flex items-center gap-3 shrink-0 text-[#CBE7F2]">
             <span className="truncate">
-              {isStandaloneTv
+              {isVideoCapturing
+                ? `Gestão Visual · Vídeo TV (${currentTime.toLocaleDateString('pt-BR')})`
+                : isStandaloneTv
                 ? 'Transmissão Contínua Smart TV · Tempo Real'
                 : isScreensaver
                 ? 'Protetor de Tela · Mexa o mouse ou pressione ESC'
@@ -5124,7 +5328,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
       </footer>
 
       {/* Floating Screensaver Alert */}
-      {!isStandaloneTv && isScreensaver && (
+      {!isStandaloneTv && !isVideoCapturing && isScreensaver && (
         <div className="fixed bottom-16 md:bottom-[70px] left-1/2 -translate-x-1/2 z-[300] bg-[#003E58]/95 text-white backdrop-blur-md px-5 sm:px-7 py-3 rounded-xl shadow-2xl border-2 border-[#A8D419] flex items-center gap-3 sm:gap-4 animate-in fade-in slide-in-from-bottom-6 duration-300 pointer-events-auto">
           <span className="w-2.5 h-2.5 rounded-full bg-[#C5F028] shrink-0"></span>
           <div className="flex flex-col sm:flex-row sm:items-center sm:gap-2 text-left">
@@ -5141,5 +5345,24 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
       )}
 
     </div>
+
+    {/* Modal de Geração de Vídeo MP4 para Pen Drive da Smart TV (fora da área capturada) */}
+    <ProjectionVideoExportModal
+      isOpen={isVideoExportModalOpen}
+      onClose={() => {
+        if (isVideoExporting) return;
+        setIsVideoExportModalOpen(false);
+      }}
+      availableSlides={videoExportSlideOptions}
+      defaultSecondsPerSlide={slideDuration}
+      isExporting={isVideoExporting}
+      progress={videoExportProgress}
+      generatedVideo={generatedTvVideo}
+      errorMessage={videoExportError}
+      onStartExport={handleStartVideoExport}
+      onCancelExport={handleCancelVideoExport}
+      onResetResult={handleResetGeneratedVideo}
+    />
+    </>
   );
 };
