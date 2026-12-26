@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=1920, height=1080, initial-scale=1.0" />
+  <title>Gestão Visual</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #003E58;
+    }
+    iframe {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      border: 0;
+      background: #003E58;
+    }
+  </style>
+</head>
+<body>
+  <iframe
+    id="gestao-frame"
+    src="https://gest-o-de-produ-o-2026.pages.dev/tv"
+    allow="fullscreen; autoplay"
+    allowfullscreen
+  ></iframe>
+
+  <script>
+    // Evita fechar o app sem querer e mantém foco ativo no webOS
+    document.addEventListener('webOSRelaunch', function () {
+      var f = document.getElementById('gestao-frame');
+      if (f) f.focus();
+    });
+
+    // Tenta manter a tela ativa via Wake Lock se disponível no WebView da TV
+    function keepAwake() {
+      try {
+        if (navigator.wakeLock && navigator.wakeLock.request) {
+          navigator.wakeLock.request('screen').catch(function () {});
+        }
+      } catch (e) {}
+    }
+    keepAwake();
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible') keepAwake();
+    });
+  </script>
+</body>
+</html>
