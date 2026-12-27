@@ -44,25 +44,31 @@
         }
         html.tv-stage-active,
         html.tv-stage-active body {
-            width: 100%;
-            height: 100%;
+            width: 100% !important;
+            height: 100% !important;
             max-width: none !important;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            background-color: #003E58;
+            max-height: none !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            display: block !important;
+            position: relative !important;
+            background-color: #003E58 !important;
             overflow: hidden !important;
         }
         html.tv-stage-active #root {
-            width: 1920px !important;
-            height: 1080px !important;
+            position: fixed !important;
+            top: 0 !important;
+            left: 0 !important;
+            width: var(--tv-stage-w, 1920px) !important;
+            height: var(--tv-stage-h, 1080px) !important;
             max-width: none !important;
-            flex-shrink: 0;
-            position: relative !important;
+            max-height: none !important;
+            margin: 0 !important;
+            padding: 0 !important;
             z-index: 1;
             overflow: hidden !important;
             transform: scale(var(--tv-scale, 1));
-            transform-origin: center center;
+            transform-origin: 0 0;
             visibility: hidden;
             opacity: 0;
         }
@@ -92,6 +98,55 @@
         var BASE_H = 1080;
         var root = document.documentElement;
         var revealed = false;
+        var isDebugMode =
+          /(?:[?&])debug=1(?:&|$)/i.test(window.location.search || '') ||
+          /(?:[?&])debug=1(?:&|$)/i.test(window.location.hash || '');
+
+        function updateDebugOverlay(state) {
+          if (!isDebugMode) return;
+          var mount = function () {
+            if (!document.body) return;
+            var el = document.getElementById('tv-stage-debug-hud');
+            if (!el) {
+              el = document.createElement('div');
+              el.id = 'tv-stage-debug-hud';
+              el.setAttribute(
+                'style',
+                'position:fixed;bottom:10px;right:10px;z-index:2147483647;pointer-events:none;' +
+                  'background:rgba(2,16,26,0.92);color:#E6F7FF;border:2px solid #A8D419;border-radius:10px;' +
+                  'padding:10px 12px;font:600 12px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;' +
+                  'box-shadow:0 8px 24px rgba(0,0,0,0.45);max-width:92vw;white-space:pre-line;'
+              );
+              document.body.appendChild(el);
+            }
+            var vv = window.visualViewport;
+            var vvText = vv
+              ? Math.round(vv.width) + 'x' + Math.round(vv.height) + ' (s=' + Number(vv.scale || 1).toFixed(2) + ')'
+              : 'n/a';
+            var rootEl = document.getElementById('root');
+            var rect = rootEl ? rootEl.getBoundingClientRect() : null;
+            var rectText = rect
+              ? Math.round(rect.width) + 'x' + Math.round(rect.height) + ' @(' + Math.round(rect.left) + ',' + Math.round(rect.top) + ')'
+              : 'pending';
+            el.textContent =
+              '[TV DEBUG ?debug=1]\n' +
+              'mode: ' + (state.active ? 'ADAPTIVE' : 'NATIVE') + ' | force2xl: ' + (state.forceDesktop ? 'ON' : 'OFF') + '\n' +
+              'inner: ' + state.vw + 'x' + state.vh + ' (h/w=' + (state.vh / (state.vw || 1)).toFixed(4) + ')\n' +
+              'client: ' + (root.clientWidth || 0) + 'x' + (root.clientHeight || 0) + ' | dpr: ' + (window.devicePixelRatio || 1) + '\n' +
+              'visualViewport: ' + vvText + '\n' +
+              'screen: ' + (window.screen ? window.screen.width + 'x' + window.screen.height + ' (avail ' + window.screen.availWidth + 'x' + window.screen.availHeight + ')' : 'n/a') + '\n' +
+              'scale: ' + state.scale + ' | stage: ' + state.stageW + 'x' + state.stageH + '\n' +
+              'final: ' + state.finalW + 'x' + state.finalH + ' | #root rect: ' + rectText;
+          };
+          if (document.body) {
+            mount();
+            if (typeof window.requestAnimationFrame === 'function') {
+              window.requestAnimationFrame(mount);
+            }
+          } else {
+            document.addEventListener('DOMContentLoaded', mount, { once: true });
+          }
+        }
 
         function applyTvStageScale() {
           try {
@@ -101,30 +156,65 @@
 
             if (isNative) {
               root.style.setProperty('--tv-scale', '1');
+              root.style.removeProperty('--tv-stage-w');
+              root.style.removeProperty('--tv-stage-h');
               root.classList.remove('tv-stage-active', 'tv-stage-force-desktop');
               root.classList.add('tv-stage-native', 'tv-stage-ready');
               revealed = true;
-              window.__TV_STAGE_STATE__ = { active: false, scale: 1, vw: vw, vh: vh };
+              var nativeState = {
+                active: false,
+                forceDesktop: false,
+                scale: 1,
+                vw: vw,
+                vh: vh,
+                stageW: vw,
+                stageH: vh,
+                finalW: vw,
+                finalH: vh
+              };
+              window.__TV_STAGE_STATE__ = nativeState;
+              updateDebugOverlay(nativeState);
               return;
             }
 
             var raw = Math.min(vw / BASE_W, vh / BASE_H);
             var scale = (isFinite(raw) && raw > 0) ? Math.max(0.2, Math.min(4, raw)) : 1;
-            root.style.setProperty('--tv-scale', scale.toFixed(6));
+            var scaleNum = Number(scale.toFixed(6));
+            var stageW = vw / scaleNum;
+            var stageH = vh / scaleNum;
+            var forceDesktop = vw < 1536;
+
+            root.style.setProperty('--tv-scale', scaleNum.toFixed(6));
+            root.style.setProperty('--tv-stage-w', stageW.toFixed(2) + 'px');
+            root.style.setProperty('--tv-stage-h', stageH.toFixed(2) + 'px');
             root.classList.remove('tv-stage-native');
             root.classList.add('tv-stage-active');
-            if (vw < 1536) {
+            if (forceDesktop) {
               root.classList.add('tv-stage-force-desktop');
             } else {
               root.classList.remove('tv-stage-force-desktop');
             }
-            window.__TV_STAGE_STATE__ = { active: true, scale: Number(scale.toFixed(6)), vw: vw, vh: vh };
+
+            var adaptiveState = {
+              active: true,
+              forceDesktop: forceDesktop,
+              scale: scaleNum,
+              vw: vw,
+              vh: vh,
+              stageW: Math.round(stageW),
+              stageH: Math.round(stageH),
+              finalW: Math.round(stageW * scaleNum),
+              finalH: Math.round(stageH * scaleNum)
+            };
+            window.__TV_STAGE_STATE__ = adaptiveState;
+            updateDebugOverlay(adaptiveState);
 
             if (!revealed) {
               var reveal = function () {
                 if (revealed) return;
                 revealed = true;
                 root.classList.add('tv-stage-ready');
+                updateDebugOverlay(window.__TV_STAGE_STATE__ || adaptiveState);
               };
               if (typeof window.requestAnimationFrame === 'function') {
                 window.requestAnimationFrame(reveal);
@@ -140,6 +230,9 @@
         applyTvStageScale();
         window.addEventListener('resize', applyTvStageScale);
         window.addEventListener('orientationchange', applyTvStageScale);
+        window.addEventListener('DOMContentLoaded', applyTvStageScale);
+        window.addEventListener('load', applyTvStageScale);
+        window.addEventListener('pageshow', applyTvStageScale);
         if (window.visualViewport) {
           window.visualViewport.addEventListener('resize', applyTvStageScale);
         }

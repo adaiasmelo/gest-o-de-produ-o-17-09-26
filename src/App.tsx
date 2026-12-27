@@ -16021,7 +16021,7 @@ Atenciosamente,
   if (isExternalTvView) {
     if (!tvCloudSyncReady) {
       return (
-        <div className="fixed inset-0 w-full h-full bg-[#003E58] flex flex-col items-center justify-center gap-5 text-white select-none z-[99999]">
+        <div className="absolute inset-0 w-full h-full bg-[#003E58] flex flex-col items-center justify-center gap-5 text-white select-none z-[99999]">
           <div className="w-16 h-16 rounded-2xl bg-white border-2 border-[#A8D419] shadow-xl flex items-center justify-center overflow-hidden">
             {systemLogo ? (
               <img src={systemLogo} alt={systemName} className="w-full h-full object-cover" />
@@ -16045,7 +16045,7 @@ Atenciosamente,
     }
 
     return (
-      <div className="fixed inset-0 w-full h-full bg-[#003E58] overflow-hidden select-none z-[99999]">
+      <div className="absolute inset-0 w-full h-full bg-[#003E58] overflow-hidden select-none z-[99999]">
         <React.Suspense fallback={null}>
           <ProjectionDashboard
             productionData={productionData}

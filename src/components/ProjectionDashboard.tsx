@@ -243,6 +243,54 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
     const BASE_W = 1920;
     const BASE_H = 1080;
     const root = document.documentElement;
+    const isDebugMode =
+      /(?:[?&])debug=1(?:&|$)/i.test(window.location.search || '') ||
+      /(?:[?&])debug=1(?:&|$)/i.test(window.location.hash || '');
+
+    const updateFallbackDebug = (state: {
+      active: boolean;
+      forceDesktop: boolean;
+      scale: number;
+      vw: number;
+      vh: number;
+      stageW: number;
+      stageH: number;
+      finalW: number;
+      finalH: number;
+    }) => {
+      if (!isDebugMode || !document.body) return;
+      let el = document.getElementById('tv-stage-debug-hud');
+      if (!el) {
+        el = document.createElement('div');
+        el.id = 'tv-stage-debug-hud';
+        el.setAttribute(
+          'style',
+          'position:fixed;bottom:10px;right:10px;z-index:2147483647;pointer-events:none;' +
+            'background:rgba(2,16,26,0.92);color:#E6F7FF;border:2px solid #A8D419;border-radius:10px;' +
+            'padding:10px 12px;font:600 12px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;' +
+            'box-shadow:0 8px 24px rgba(0,0,0,0.45);max-width:92vw;white-space:pre-line;'
+        );
+        document.body.appendChild(el);
+      }
+      const vv = window.visualViewport;
+      const vvText = vv
+        ? `${Math.round(vv.width)}x${Math.round(vv.height)} (s=${Number(vv.scale || 1).toFixed(2)})`
+        : 'n/a';
+      const rootEl = document.getElementById('root');
+      const rect = rootEl ? rootEl.getBoundingClientRect() : null;
+      const rectText = rect
+        ? `${Math.round(rect.width)}x${Math.round(rect.height)} @(${Math.round(rect.left)},${Math.round(rect.top)})`
+        : 'pending';
+      el.textContent =
+        `[TV DEBUG ?debug=1]\n` +
+        `mode: ${state.active ? 'ADAPTIVE' : 'NATIVE'} | force2xl: ${state.forceDesktop ? 'ON' : 'OFF'}\n` +
+        `inner: ${state.vw}x${state.vh} (h/w=${(state.vh / (state.vw || 1)).toFixed(4)})\n` +
+        `client: ${root.clientWidth || 0}x${root.clientHeight || 0} | dpr: ${window.devicePixelRatio || 1}\n` +
+        `visualViewport: ${vvText}\n` +
+        `screen: ${window.screen ? `${window.screen.width}x${window.screen.height} (avail ${window.screen.availWidth}x${window.screen.availHeight})` : 'n/a'}\n` +
+        `scale: ${state.scale} | stage: ${state.stageW}x${state.stageH}\n` +
+        `final: ${state.finalW}x${state.finalH} | #root rect: ${rectText}`;
+    };
 
     const applyFallbackScale = () => {
       const vw = window.innerWidth || root.clientWidth || BASE_W;
@@ -250,19 +298,49 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
       const isNative = vw >= 1300 && vw <= BASE_W && vh >= 580 && vh <= 1200;
       if (isNative) {
         root.style.setProperty('--tv-scale', '1');
+        root.style.removeProperty('--tv-stage-w');
+        root.style.removeProperty('--tv-stage-h');
         root.classList.remove('tv-stage-active', 'tv-stage-force-desktop');
         root.classList.add('tv-stage-native', 'tv-stage-ready');
+        updateFallbackDebug({
+          active: false,
+          forceDesktop: false,
+          scale: 1,
+          vw,
+          vh,
+          stageW: vw,
+          stageH: vh,
+          finalW: vw,
+          finalH: vh,
+        });
       } else {
         const raw = Math.min(vw / BASE_W, vh / BASE_H);
         const scale = Number.isFinite(raw) && raw > 0 ? Math.max(0.2, Math.min(4, raw)) : 1;
-        root.style.setProperty('--tv-scale', scale.toFixed(6));
+        const scaleNum = Number(scale.toFixed(6));
+        const stageW = vw / scaleNum;
+        const stageH = vh / scaleNum;
+        const forceDesktop = vw < 1536;
+        root.style.setProperty('--tv-scale', scaleNum.toFixed(6));
+        root.style.setProperty('--tv-stage-w', `${stageW.toFixed(2)}px`);
+        root.style.setProperty('--tv-stage-h', `${stageH.toFixed(2)}px`);
         root.classList.remove('tv-stage-native');
         root.classList.add('tv-stage-active', 'tv-stage-ready');
-        if (vw < 1536) {
+        if (forceDesktop) {
           root.classList.add('tv-stage-force-desktop');
         } else {
           root.classList.remove('tv-stage-force-desktop');
         }
+        updateFallbackDebug({
+          active: true,
+          forceDesktop,
+          scale: scaleNum,
+          vw,
+          vh,
+          stageW: Math.round(stageW),
+          stageH: Math.round(stageH),
+          finalW: Math.round(stageW * scaleNum),
+          finalH: Math.round(stageH * scaleNum),
+        });
       }
     };
 
@@ -275,7 +353,10 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
       window.removeEventListener('orientationchange', applyFallbackScale);
       window.visualViewport?.removeEventListener('resize', applyFallbackScale);
       root.style.removeProperty('--tv-scale');
+      root.style.removeProperty('--tv-stage-w');
+      root.style.removeProperty('--tv-stage-h');
       root.classList.remove('tv-stage-active', 'tv-stage-native', 'tv-stage-ready', 'tv-stage-force-desktop');
+      document.getElementById('tv-stage-debug-hud')?.remove();
     };
   }, [effectiveStandaloneTv]);
 
@@ -2234,7 +2315,11 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
           : undefined
       }
       className={`${
-        isVideoCapturing ? 'fixed top-0 left-0 bg-[#EBF3F7]' : 'fixed inset-0 bg-[#EBF3F7]'
+        isVideoCapturing
+          ? 'fixed top-0 left-0 bg-[#EBF3F7]'
+          : effectiveStandaloneTv
+          ? 'absolute inset-0 w-full h-full bg-[#EBF3F7]'
+          : 'fixed inset-0 bg-[#EBF3F7]'
       } z-[200] text-[#062B3D] flex flex-col font-sans overflow-hidden select-none`}
     >
       {/* Faixa Superior Institucional: Mistura Azul da Logo + Verde-Lima Claro */}
