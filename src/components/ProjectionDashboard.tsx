@@ -61,6 +61,7 @@ import {
   NewYearStarCrestSvg,
   NewYearSparkEmblemSvg,
   ProjectionHeaderNewYearDecor,
+  ProjectionHeaderNewYearBadge,
   ProjectionNewYearOverlay,
   RhNewYearSlideDecor,
   RhNewYear2027Showcase,
@@ -1062,8 +1063,9 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
     let totalBorra = 0;
     let yesterdayEcoB = 0;
 
-    // Operator totals map
+    // Operator totals maps (strictly separated: Cast 1/Cast 2 vs Erema Reciclagem)
     const operatorMap: Record<string, { totalNet: number; count: number; machine: string; entryPenalties: OperatorPenalty[] }> = {};
+    const eremaOperatorMap: Record<string, { totalNet: number; count: number; machine: string; entryPenalties: OperatorPenalty[] }> = {};
 
     // Machine totals map
     const machineMonthMap: Record<string, number> = {
@@ -1079,9 +1081,10 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
 
     monthProdEntries.forEach((e) => {
       const net = e.netWeight || 0;
-      const isErema = e.machine.toLowerCase().includes('erema');
-      const isCast1 = e.machine.toLowerCase().includes('cast 1');
-      const isCast2 = e.machine.toLowerCase().includes('cast 2');
+      const machineLabel = (e.machine || '').trim();
+      const isErema = machineLabel.toLowerCase().includes('erema');
+      const isCast1 = machineLabel.toLowerCase().includes('cast 1');
+      const isCast2 = machineLabel.toLowerCase().includes('cast 2');
 
       if (isErema) {
         eremaMonthTotal += net;
@@ -1112,11 +1115,13 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
         if (!isErema) todayProdTotal += net;
       }
 
-      // Operators ranking
+      // Operators ranking: Cast 1/Cast 2 e Erema em mapas independentes (sem misturar produção)
       if (e.operator && e.operator.trim()) {
         const opName = e.operator.trim();
-        if (!operatorMap[opName]) {
-          operatorMap[opName] = { totalNet: 0, count: 0, machine: e.machine || 'Extrusão', entryPenalties: [] };
+        const targetMap = isErema ? eremaOperatorMap : operatorMap;
+        const defaultMachine = isErema ? 'Erema' : (machineLabel || 'Extrusão');
+        if (!targetMap[opName]) {
+          targetMap[opName] = { totalNet: 0, count: 0, machine: defaultMachine, entryPenalties: [] };
         }
         const hasUnperformedCleaning = 
           (e as any).bonusOccurrence?.type === 'parada_limpeza_nao_realizada' ||
@@ -1124,11 +1129,11 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
           (e as any).infractionType?.includes('Parada de Limpeza Não Realizada');
 
         const rankingNet = hasUnperformedCleaning ? net * 0.5 : net;
-        operatorMap[opName].totalNet += rankingNet;
-        operatorMap[opName].count += 1;
+        targetMap[opName].totalNet += rankingNet;
+        targetMap[opName].count += 1;
 
         if (hasUnperformedCleaning) {
-          operatorMap[opName].entryPenalties.push({
+          targetMap[opName].entryPenalties.push({
             id: `clean-pen-${e.id || Math.random()}`,
             operator: opName,
             date: e.date,
@@ -1141,7 +1146,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
         }
 
         if (e.hasPenalty && !hasUnperformedCleaning) {
-          operatorMap[opName].entryPenalties.push({
+          targetMap[opName].entryPenalties.push({
             id: e.id || `entry-pen-${Math.random()}`,
             operator: opName,
             date: e.date,
@@ -1155,58 +1160,65 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
       }
     });
 
-    // Top Operators with Penalties Deductions & Disqualifications
-    const operatorRankingList = Object.entries(operatorMap).map(([name, data]) => {
-      const opPenaltiesFromEntries = data.entryPenalties || [];
-      const opPenaltiesFromStore = (operatorPenalties || []).filter((p) => {
-        if (!p || !p.operator) return false;
-        const matchName = p.operator.trim().toLowerCase() === name.trim().toLowerCase();
-        const matchMonth = p.date ? p.date.startsWith(dashboardMonth) : true;
-        return matchName && matchMonth;
-      });
+    // Helper compartilhado: mesma métrica, penalidades, empates e ordenação decrescente para Cast e Erema
+    const buildExtrusionRanking = (
+      sourceMap: Record<string, { totalNet: number; count: number; machine: string; entryPenalties: OperatorPenalty[] }>
+    ) => {
+      return Object.entries(sourceMap)
+        .map(([name, data]) => {
+          const opPenaltiesFromEntries = data.entryPenalties || [];
+          const opPenaltiesFromStore = (operatorPenalties || []).filter((p) => {
+            if (!p || !p.operator) return false;
+            const matchName = p.operator.trim().toLowerCase() === name.trim().toLowerCase();
+            const matchMonth = p.date ? p.date.startsWith(dashboardMonth) : true;
+            return matchName && matchMonth;
+          });
 
-      const opPenalties = [...opPenaltiesFromEntries, ...opPenaltiesFromStore];
+          const opPenalties = [...opPenaltiesFromEntries, ...opPenaltiesFromStore];
 
-      let totalKgDeduction = 0;
-      let totalPercentDeduction = 0;
-      let isDisqualified = false;
+          let totalKgDeduction = 0;
+          let totalPercentDeduction = 0;
+          let isDisqualified = false;
 
-      opPenalties.forEach((p) => {
-        if (p.penaltyType === 'deduction_kg') {
-          totalKgDeduction += Number(p.deductionValue) || 0;
-        } else if (p.penaltyType === 'deduction_percent') {
-          totalPercentDeduction += Number(p.deductionValue) || 0;
-        } else if (p.penaltyType === 'disqualify') {
-          isDisqualified = true;
-        }
-      });
+          opPenalties.forEach((p) => {
+            if (p.penaltyType === 'deduction_kg') {
+              totalKgDeduction += Number(p.deductionValue) || 0;
+            } else if (p.penaltyType === 'deduction_percent') {
+              totalPercentDeduction += Number(p.deductionValue) || 0;
+            } else if (p.penaltyType === 'disqualify') {
+              isDisqualified = true;
+            }
+          });
 
-      const rawTotalNet = data.totalNet;
-      let adjustedTotalNet = Math.max(0, rawTotalNet - totalKgDeduction);
-      if (totalPercentDeduction > 0) {
-        adjustedTotalNet = Math.max(0, adjustedTotalNet * (1 - totalPercentDeduction / 100));
-      }
+          const rawTotalNet = data.totalNet;
+          let adjustedTotalNet = Math.max(0, rawTotalNet - totalKgDeduction);
+          if (totalPercentDeduction > 0) {
+            adjustedTotalNet = Math.max(0, adjustedTotalNet * (1 - totalPercentDeduction / 100));
+          }
 
-      return {
-        name,
-        rawTotalNet,
-        adjustedTotalNet,
-        totalNet: isDisqualified ? 0 : adjustedTotalNet,
-        count: data.count,
-        machine: data.machine,
-        penalties: opPenalties,
-        totalKgDeduction,
-        totalPercentDeduction,
-        isDisqualified,
-        penaltiesCount: opPenalties.length,
-      };
-    });
+          return {
+            name,
+            rawTotalNet,
+            adjustedTotalNet,
+            totalNet: isDisqualified ? 0 : adjustedTotalNet,
+            count: data.count,
+            machine: data.machine,
+            penalties: opPenalties,
+            totalKgDeduction,
+            totalPercentDeduction,
+            isDisqualified,
+            penaltiesCount: opPenalties.length,
+          };
+        })
+        .sort((a, b) => {
+          if (a.isDisqualified && !b.isDisqualified) return 1;
+          if (!a.isDisqualified && b.isDisqualified) return -1;
+          return b.adjustedTotalNet - a.adjustedTotalNet;
+        });
+    };
 
-    const topOperators = operatorRankingList.sort((a, b) => {
-      if (a.isDisqualified && !b.isDisqualified) return 1;
-      if (!a.isDisqualified && b.isDisqualified) return -1;
-      return b.adjustedTotalNet - a.adjustedTotalNet;
-    });
+    const topOperators = buildExtrusionRanking(operatorMap);
+    const topEremaOperators = buildExtrusionRanking(eremaOperatorMap);
 
     const bestOperator = topOperators[0] || {
       name: 'Sem registros',
@@ -1214,6 +1226,19 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
       rawTotalNet: 0,
       adjustedTotalNet: 0,
       machine: '-',
+      penalties: [],
+      totalKgDeduction: 0,
+      totalPercentDeduction: 0,
+      isDisqualified: false,
+      penaltiesCount: 0,
+    };
+
+    const bestEremaOperator = topEremaOperators[0] || {
+      name: 'Sem registros',
+      totalNet: 0,
+      rawTotalNet: 0,
+      adjustedTotalNet: 0,
+      machine: 'Erema',
       penalties: [],
       totalKgDeduction: 0,
       totalPercentDeduction: 0,
@@ -1856,6 +1881,8 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
       yesterdayEcoB,
       bestOperator,
       topOperators,
+      bestEremaOperator,
+      topEremaOperators,
       projectedMonthTotal,
       dailyGoalRequired,
       dailyTargetGoal,
@@ -2363,16 +2390,15 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                     <span className="w-2 h-2 rounded-full bg-[#C5F028]"></span> AO VIVO
                   </span>
                 )}
-                <span className="hidden xl:inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-[0.16em] text-amber-200 shrink-0 pl-1">
-                  <NewYearSparkEmblemSvg className="w-4 h-4 shrink-0" />
-                  <span>Feliz Ano Novo · 2027</span>
-                </span>
               </div>
               <p className="hidden md:block text-[11px] md:text-xs font-bold text-[#CBE7F2] tracking-[0.16em] uppercase truncate mt-0.5">
                 PAINEL INDUSTRIAL AUTOMÁTICO
               </p>
             </div>
           </div>
+
+          {/* Selo Premium Centralizado: Feliz Ano Novo · 2027 */}
+          <ProjectionHeaderNewYearBadge />
 
           <div className="flex items-center gap-2 sm:gap-3.5 shrink-0 relative z-10">
             <div className="text-right bg-[#003247] px-3 py-1 sm:px-4 sm:py-1.5 rounded-xl border-2 border-[#A8D419]/80 shadow-inner shrink-0">
@@ -2441,16 +2467,14 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                   <h1 className="text-sm sm:text-lg md:text-xl font-black text-white tracking-tight uppercase truncate leading-none">
                     {systemName} <span className="text-[#C5F028] font-black">| GESTÃO VISUAL</span>
                   </h1>
-                  <span className="hidden lg:inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-[0.16em] text-amber-200 shrink-0 pl-1">
-                    <NewYearSparkEmblemSvg className="w-3.5 h-3.5 shrink-0" />
-                    <span>Feliz Ano Novo · 2027</span>
-                  </span>
                 </div>
                 <p className="hidden sm:block text-[10px] md:text-[11px] font-bold text-[#CBE7F2] tracking-[0.14em] uppercase truncate mt-0.5">
                   PAINEL INDUSTRIAL AUTOMÁTICO
                 </p>
               </div>
             </div>
+
+            <ProjectionHeaderNewYearBadge />
 
             <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0 relative z-10">
               <div className="text-right bg-[#003247] px-2.5 sm:px-3 py-1 rounded-lg border border-[#A8D419]/70 shrink-0">
@@ -4360,18 +4384,21 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                   </div>
                 )}
 
-                {/* SLIDE 7: RANKING DE OPERADORES (EXTRUSÃO + CORTE DE FITA) */}
+                {/* SLIDE 7: RANKING DE OPERADORES (EXTRUSÃO CAST + EREMA RECICLAGEM + CORTE DE FITA) */}
                 {activeSlideId === 7 && (() => {
                   const operationalMessages = [
-                    'Disciplina no turno, foco na qualidade e atenção contínua aos processos sustentam o desempenho de toda a planta.',
-                    'Constância operacional, redução de desperdícios e trabalho em equipe transformam o esforço diário em grandes resultados.',
-                    'Organização no posto de trabalho, agilidade nos ajustes e compromisso com as metas mantêm a produção em alto nível.',
-                    'Operação segura, controle de processo e foco no resultado garantem eficiência e regularidade do início ao fim do turno.',
+                    'Disciplina no turno, foco na qualidade, cuidado com os equipamentos e atenção contínua aos processos sustentam o desempenho de toda a planta.',
+                    'Constância operacional, redução de desperdícios, trabalho em equipe e comprometimento em cada turno transformam o esforço diário em grandes resultados.',
+                    'Organização no posto de trabalho, agilidade nos ajustes, padrão de qualidade e foco nas metas mantêm toda a produção em alto nível.',
+                    'Operação segura, controle rigoroso de processo, integração entre setores e foco no resultado garantem eficiência e regularidade do início ao fim do turno.',
                   ];
                   const operationalMessage = operationalMessages[new Date().getDate() % operationalMessages.length];
+                  const castTopList = metrics.topOperators.slice(0, 6);
+                  const eremaTopList = metrics.topEremaOperators.slice(0, 6);
+                  const ribbonTopList = metrics.topRibbonOperators.slice(0, 5);
 
                   return (
-                    <div className="w-full flex-1 flex flex-col justify-between gap-2.5 h-full min-h-0 overflow-y-auto lg:overflow-hidden">
+                    <div className="w-full flex-1 flex flex-col justify-between gap-2 h-full min-h-0 overflow-y-auto lg:overflow-hidden">
                       <div className="flex items-center justify-between border-b-2 border-[#005A7D]/20 pb-1.5 shrink-0 flex-wrap gap-2 relative">
                         <div className="flex items-center gap-2.5 min-w-0">
                           <span className="w-1.5 h-6 bg-gradient-to-b from-[#005A7D] to-[#A8D419] rounded-xs shrink-0" />
@@ -4381,186 +4408,273 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                           </h2>
                         </div>
                         <span className="text-xs md:text-sm font-mono font-black text-[#005A7D] uppercase tracking-widest whitespace-nowrap shrink-0">
-                          Extrusão &amp; Corte de Fita · Líderes de Produtividade
+                          Extrusão Cast · Erema · Corte de Fita · Líderes de Produtividade
                         </span>
                         <div className="absolute bottom-[-2px] left-0 w-40 h-[3px] bg-[#A8D419]" />
                       </div>
 
-                      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 flex-1 min-h-0 items-stretch">
-                        {/* LEFT 7 COLS: Extrusão Top 6 (Limpo, sem ocorrências ou alertas disciplinares) */}
-                        <div className="lg:col-span-7 flex flex-col min-h-0 gap-2">
-                          <div className="flex items-center justify-between px-1 shrink-0">
-                            <span className="text-xs font-black text-[#005A7D] uppercase tracking-widest">
-                              Setor Extrusão · Top 6
+                      {/* 3 RANKINGS LADO A LADO COM LARGURAS EQUILIBRADAS */}
+                      <div className="grid grid-cols-1 lg:grid-cols-3 gap-2.5 flex-1 min-h-0 items-stretch">
+                        {/* COLUNA 1: SETOR EXTRUSÃO (CAST 1 & CAST 2) */}
+                        <div className="bg-white border-2 border-[#005A7D]/35 rounded-2xl shadow-sm flex flex-col overflow-hidden min-h-0">
+                          <div className="bg-gradient-to-r from-[#003E58] via-[#005A7D] to-[#007399] border-b-2 border-[#A8D419] px-3.5 py-2 flex items-center justify-between gap-2 shrink-0">
+                            <span className="text-xs xl:text-sm font-black text-white uppercase tracking-wider flex items-center gap-1.5 truncate">
+                              <Trophy className="w-4 h-4 text-[#C5F028] shrink-0" />
+                              <span className="truncate">Setor Extrusão</span>
                             </span>
-                            <span className="text-[11px] font-bold text-[#2B596E] uppercase">
-                              Cast 1 &amp; Cast 2
+                            <span className="text-[10px] xl:text-xs font-black text-[#003E58] bg-[#A8D419] px-2 py-0.5 rounded uppercase shrink-0">
+                              Cast 1 &amp; 2
                             </span>
                           </div>
 
-                          {metrics.topOperators.length === 0 ? (
-                            <div className="flex-1 bg-white border border-[#005A7D]/20 rounded-2xl flex items-center justify-center p-6 text-center">
-                              <span className="text-sm font-bold text-[#2B596E]">
-                                Sem lançamentos de operadores da Extrusão neste mês.
-                              </span>
-                            </div>
-                          ) : (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:auto-rows-fr gap-2.5 flex-1 min-h-0">
-                              {metrics.topOperators.slice(0, 6).map((op, index) => {
+                          <div className="flex-1 min-h-0 p-2.5 xl:p-3 flex flex-col gap-1.5 xl:gap-2 overflow-hidden">
+                            {castTopList.length === 0 ? (
+                              <div className="flex-1 flex items-center justify-center text-center px-4">
+                                <span className="text-sm font-bold text-[#2B596E]">
+                                  Sem lançamentos de operadores Cast 1 / Cast 2 neste mês.
+                                </span>
+                              </div>
+                            ) : (
+                              castTopList.map((op, index) => {
                                 const medal = index === 0 ? '🥇' : index === 1 ? '🥈' : index === 2 ? '🥉' : `#${index + 1}`;
                                 const isTop3 = index < 3;
                                 const displayWeight = op.adjustedTotalNet ?? op.totalNet;
 
                                 return (
                                   <div
-                                    key={`${op.name}-${index}`}
-                                    className={`bg-white rounded-2xl shadow-sm flex flex-col justify-between relative overflow-hidden h-full min-h-[104px] lg:min-h-0 transition-all ${
+                                    key={`cast-${op.name}-${index}`}
+                                    className={`flex-1 min-h-0 rounded-xl px-3 py-1.5 border flex items-center justify-between gap-2.5 ${
                                       index === 0
-                                        ? 'border-2 border-[#A8D419] shadow-md'
+                                        ? 'bg-[#F3FBE3] border-2 border-[#A8D419] shadow-xs'
                                         : isTop3
-                                        ? 'border border-[#005A7D]/35'
-                                        : 'border border-[#005A7D]/20'
+                                        ? 'bg-[#F3F9FC] border-[#005A7D]/30'
+                                        : 'bg-white border-[#005A7D]/15'
                                     }`}
                                   >
-                                    <div className={`relative z-10 px-3.5 py-1.5 flex items-center justify-between border-b-2 shrink-0 ${
-                                      index === 0
-                                        ? 'bg-gradient-to-r from-[#003E58] to-[#005A7D] border-[#A8D419] text-[#C5F028]'
-                                        : isTop3
-                                        ? 'bg-[#005A7D] border-[#A8D419]/80 text-white'
-                                        : 'bg-[#E7F3F8] border-[#005A7D]/20 text-[#003E58]'
-                                    }`}>
-                                      <span className="text-[11px] font-black uppercase tracking-widest">
-                                        {index + 1}º Lugar
+                                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                      <span className={`w-9 h-9 xl:w-11 xl:h-11 rounded-xl flex items-center justify-center text-base xl:text-lg font-black shrink-0 border ${
+                                        index === 0
+                                          ? 'bg-[#003E58] text-[#C5F028] border-[#A8D419]'
+                                          : isTop3
+                                          ? 'bg-[#005A7D] text-white border-[#005A7D]'
+                                          : 'bg-[#E7F3F8] text-[#005A7D] border-[#005A7D]/20'
+                                      }`}>
+                                        {medal}
                                       </span>
-                                      <span className="text-[11px] font-bold uppercase tracking-wider opacity-90">
-                                        {op.machine || 'Extrusão'}
-                                      </span>
-                                    </div>
-
-                                    <div className="relative z-10 flex items-center justify-between gap-3 px-4 py-2.5 flex-1 min-h-0">
-                                      <div className="flex items-center gap-3 min-w-0 flex-1">
-                                        <div className={`text-xl xl:text-2xl font-black w-11 h-11 xl:w-12 xl:h-12 flex items-center justify-center rounded-xl shrink-0 border-2 ${
-                                          index === 0
-                                            ? 'bg-[#A8D419] text-[#003E58] border-[#005A7D] shadow-sm'
-                                            : isTop3
-                                            ? 'bg-[#E7F3F8] text-[#005A7D] border-[#005A7D]/30'
-                                            : 'bg-[#F3F9FC] text-[#007399] border-[#005A7D]/20'
-                                        }`}>
-                                          {medal}
-                                        </div>
-
-                                        <div className="min-w-0 flex-1">
-                                          <h3 className="text-sm sm:text-base xl:text-lg font-black text-[#042838] leading-tight truncate">
-                                            {op.name}
-                                          </h3>
-                                        </div>
+                                      <div className="min-w-0 flex-1">
+                                        <p className="text-xs sm:text-sm xl:text-base font-black text-[#042838] leading-tight truncate">
+                                          {op.name}
+                                        </p>
+                                        <p className="text-[10px] xl:text-xs font-extrabold text-[#007399] uppercase tracking-wider mt-0.5 truncate">
+                                          {index + 1}º Lugar · {op.machine || 'Extrusão'}
+                                        </p>
                                       </div>
-
-                                      <div className="text-right shrink-0">
-                                        <div className="text-lg sm:text-xl xl:text-2xl 2xl:text-[26px] font-mono tabular-nums font-black text-[#005A7D] leading-none">
-                                          {renderWeight(displayWeight)}
-                                        </div>
+                                    </div>
+                                    <div className="text-right shrink-0">
+                                      <div className="text-base sm:text-lg xl:text-xl 2xl:text-2xl font-mono tabular-nums font-black text-[#005A7D] leading-none whitespace-nowrap">
+                                        {renderWeight(displayWeight)}
                                       </div>
                                     </div>
                                   </div>
                                 );
-                              })}
-                            </div>
-                          )}
+                              })
+                            )}
+                          </div>
+
+                          <div className="bg-[#E7F3F8] border-t border-[#005A7D]/15 px-3.5 py-1.5 flex items-center justify-between text-[11px] xl:text-xs font-extrabold text-[#003E58] shrink-0 tabular-nums gap-2">
+                            <span className="truncate">
+                              Meta Cast:{' '}
+                              <strong className="font-mono font-black text-[#005A7D]">
+                                {metrics.goalPercent.toFixed(1).replace('.', ',')}%
+                              </strong>
+                            </span>
+                            <span className="whitespace-nowrap shrink-0">
+                              Total:{' '}
+                              <strong className="font-mono font-black text-[#005A7D]">
+                                {renderWeight(metrics.prodMonthTotal, 'text-[0.8em] ml-0.5')}
+                              </strong>
+                            </span>
+                          </div>
                         </div>
 
-                        {/* RIGHT 5 COLS: Setor Corte de Fita Top Operadores + Motivação Operacional preenchendo todo o espaço */}
-                        <div className="lg:col-span-5 bg-white border-2 border-[#A8D419] rounded-2xl shadow-sm flex flex-col overflow-hidden min-h-0">
-                          <div className="bg-gradient-to-r from-[#003E58] via-[#005A7D] to-[#007399] border-b-2 border-[#A8D419] px-4 py-2 flex items-center justify-between shrink-0">
-                            <span className="text-xs xl:text-sm font-black text-white uppercase tracking-wider flex items-center gap-1.5">
-                              <Trophy className="w-4 h-4 text-[#C5F028]" /> Setor Corte de Fita
+                        {/* COLUNA 2: EREMA (RECICLAGEM — MÁQUINA INDEPENDENTE) */}
+                        <div className="bg-white border-2 border-[#1E6B34]/45 rounded-2xl shadow-sm flex flex-col overflow-hidden min-h-0">
+                          <div className="bg-gradient-to-r from-[#003E58] via-[#0F5D52] to-[#1E6B34] border-b-2 border-[#A8D419] px-3.5 py-2 flex items-center justify-between gap-2 shrink-0">
+                            <span className="text-xs xl:text-sm font-black text-white uppercase tracking-wider flex items-center gap-1.5 truncate">
+                              <Trophy className="w-4 h-4 text-[#C5F028] shrink-0" />
+                              <span className="truncate">Erema</span>
                             </span>
-                            <span className="text-[10px] xl:text-xs font-black text-[#003E58] bg-[#A8D419] px-2.5 py-0.5 rounded uppercase">
-                              Top Operadores
+                            <span className="text-[10px] xl:text-xs font-black text-[#003E58] bg-[#A8D419] px-2 py-0.5 rounded uppercase shrink-0">
+                              Reciclagem
                             </span>
                           </div>
 
-                          <div className="flex-1 min-h-0 flex flex-col overflow-y-auto">
-                            <div className="p-3.5 flex flex-col gap-2.5 shrink-0">
-                              {metrics.topRibbonOperators.length === 0 ? (
-                                <div className="py-6 flex flex-col items-center justify-center text-center px-4">
-                                  <span className="text-sm font-bold text-[#2B596E]">
-                                    Sem lançamentos no setor de Corte de Fita neste mês.
-                                  </span>
-                                </div>
-                              ) : (
-                                metrics.topRibbonOperators.slice(0, 5).map((op, i) => {
-                                  const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `#${i + 1}`;
+                          <div className="flex-1 min-h-0 p-2.5 xl:p-3 flex flex-col gap-1.5 xl:gap-2 overflow-hidden">
+                            {eremaTopList.length === 0 ? (
+                              <div className="flex-1 flex flex-col items-center justify-center text-center px-4 gap-1.5">
+                                <span className="text-sm xl:text-base font-black text-[#1E6B34]">
+                                  Sem lançamentos da Erema neste mês
+                                </span>
+                                <span className="text-xs font-semibold text-[#2B596E]">
+                                  Os líderes da máquina Erema (Reciclagem) aparecem aqui assim que houver produção registrada no período.
+                                </span>
+                              </div>
+                            ) : (
+                              <>
+                                {eremaTopList.map((op, index) => {
+                                  const medal = index === 0 ? '🥇' : index === 1 ? '🥈' : index === 2 ? '🥉' : `#${index + 1}`;
+                                  const isTop3 = index < 3;
+                                  const displayWeight = op.adjustedTotalNet ?? op.totalNet;
+
                                   return (
                                     <div
-                                      key={`${op.name}-${i}`}
-                                      className={`rounded-xl px-4 py-3 border flex items-center justify-between gap-3 ${
-                                        i === 0
-                                          ? 'bg-[#F3FBE3] border-[#A8D419] shadow-xs'
-                                          : 'bg-[#F3F9FC] border-[#005A7D]/15'
+                                      key={`erema-${op.name}-${index}`}
+                                      className={`flex-1 min-h-0 max-h-[116px] rounded-xl px-3 py-1.5 border flex items-center justify-between gap-2.5 ${
+                                        index === 0
+                                          ? 'bg-[#EEFBE7] border-2 border-[#6BBF2A] shadow-xs'
+                                          : isTop3
+                                          ? 'bg-[#F3FAF6] border-[#1E6B34]/30'
+                                          : 'bg-white border-[#1E6B34]/15'
                                       }`}
                                     >
-                                      <div className="flex items-center gap-3 min-w-0 flex-1">
-                                        <span className={`w-11 h-11 xl:w-12 xl:h-12 rounded-xl flex items-center justify-center text-lg xl:text-xl font-black shrink-0 ${
-                                          i === 0
-                                            ? 'bg-[#005A7D] text-[#C5F028]'
-                                            : 'bg-white text-[#005A7D] border border-[#005A7D]/25'
+                                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                        <span className={`w-9 h-9 xl:w-11 xl:h-11 rounded-xl flex items-center justify-center text-base xl:text-lg font-black shrink-0 border ${
+                                          index === 0
+                                            ? 'bg-[#1E6B34] text-[#C5F028] border-[#A8D419]'
+                                            : isTop3
+                                            ? 'bg-[#0F5D52] text-white border-[#0F5D52]'
+                                            : 'bg-[#E8F5EE] text-[#1E6B34] border-[#1E6B34]/20'
                                         }`}>
                                           {medal}
                                         </span>
                                         <div className="min-w-0 flex-1">
-                                          <p className="text-sm lg:text-base xl:text-lg font-black text-[#042838] leading-tight truncate">
+                                          <p className="text-xs sm:text-sm xl:text-base font-black text-[#042838] leading-tight truncate">
                                             {op.name}
                                           </p>
-                                          <p className="text-[11px] xl:text-xs font-extrabold text-[#007399] uppercase tracking-wider mt-0.5 truncate">
-                                            {op.machine}
+                                          <p className="text-[10px] xl:text-xs font-extrabold text-[#1E6B34] uppercase tracking-wider mt-0.5 truncate">
+                                            {index + 1}º Lugar · {op.machine || 'Erema'} · Reciclagem
                                           </p>
                                         </div>
                                       </div>
                                       <div className="text-right shrink-0">
-                                        <span className="text-lg lg:text-xl xl:text-2xl font-mono tabular-nums font-black text-[#003E58] block leading-none">
-                                          {renderM2(op.totalM2, 'text-[0.62em] ml-0.5 text-[#007399]')}
-                                        </span>
-                                        {op.rolls > 0 && (
-                                          <span className="text-[11px] font-bold text-[#2B596E] mt-0.5 block tabular-nums">
-                                            {op.rolls.toLocaleString('pt-BR')} rolos
-                                          </span>
-                                        )}
+                                        <div className="text-base sm:text-lg xl:text-xl 2xl:text-2xl font-mono tabular-nums font-black text-[#1E6B34] leading-none whitespace-nowrap">
+                                          {renderWeight(displayWeight)}
+                                        </div>
                                       </div>
                                     </div>
                                   );
-                                })
-                              )}
-                            </div>
-
-                            {/* Mensagem Motivacional Operacional Geral ocupando todo o espaço restante */}
-                            <div className="flex-1 min-h-[110px] border-t border-[#005A7D]/15 bg-gradient-to-br from-[#F3FBE3] via-[#F7FBFD] to-[#E7F3F8] px-5 py-4 flex flex-col justify-center">
-                              <div className="flex items-center gap-2 text-xs font-black uppercase tracking-widest text-[#005A7D]">
-                                <Target className="w-4 h-4 text-[#5C8F00] shrink-0" />
-                                <span>Foco Operacional</span>
-                              </div>
-                              <p className="text-sm sm:text-base lg:text-lg xl:text-xl font-extrabold text-[#003E58] leading-snug mt-2">
-                                {operationalMessage}
-                              </p>
-                              <div className="w-16 h-1 rounded-full bg-[#A8D419] mt-3" />
-                            </div>
+                                })}
+                              </>
+                            )}
                           </div>
 
-                          <div className="bg-[#E7F3F8] border-t border-[#005A7D]/15 px-4 py-2 flex items-center justify-between text-xs xl:text-sm font-extrabold text-[#003E58] shrink-0 tabular-nums">
-                            <span>
+                          <div className="bg-[#EAF6EE] border-t border-[#1E6B34]/15 px-3.5 py-1.5 flex items-center justify-between text-[11px] xl:text-xs font-extrabold text-[#0F4D2A] shrink-0 tabular-nums gap-2">
+                            <span className="truncate">
+                              Meta Erema:{' '}
+                              <strong className="font-mono font-black text-[#1E6B34]">
+                                {metrics.eremaGoalPercent.toFixed(1).replace('.', ',')}%
+                              </strong>
+                            </span>
+                            <span className="whitespace-nowrap shrink-0">
+                              Total:{' '}
+                              <strong className="font-mono font-black text-[#1E6B34]">
+                                {renderWeight(metrics.eremaMonthTotal, 'text-[0.8em] ml-0.5')}
+                              </strong>
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* COLUNA 3: SETOR CORTE DE FITA (INALTERADO) */}
+                        <div className="bg-white border-2 border-[#A8D419] rounded-2xl shadow-sm flex flex-col overflow-hidden min-h-0">
+                          <div className="bg-gradient-to-r from-[#003E58] via-[#005A7D] to-[#007399] border-b-2 border-[#A8D419] px-3.5 py-2 flex items-center justify-between gap-2 shrink-0">
+                            <span className="text-xs xl:text-sm font-black text-white uppercase tracking-wider flex items-center gap-1.5 truncate">
+                              <Trophy className="w-4 h-4 text-[#C5F028] shrink-0" />
+                              <span className="truncate">Setor Corte de Fita</span>
+                            </span>
+                            <span className="text-[10px] xl:text-xs font-black text-[#003E58] bg-[#A8D419] px-2 py-0.5 rounded uppercase shrink-0">
+                              Ghezzi · Lintech · Wultec
+                            </span>
+                          </div>
+
+                          <div className="flex-1 min-h-0 p-2.5 xl:p-3 flex flex-col gap-1.5 xl:gap-2 overflow-hidden">
+                            {ribbonTopList.length === 0 ? (
+                              <div className="flex-1 flex items-center justify-center text-center px-4">
+                                <span className="text-sm font-bold text-[#2B596E]">
+                                  Sem lançamentos no setor de Corte de Fita neste mês.
+                                </span>
+                              </div>
+                            ) : (
+                              ribbonTopList.map((op, i) => {
+                                const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `#${i + 1}`;
+                                return (
+                                  <div
+                                    key={`ribbon-${op.name}-${i}`}
+                                    className={`flex-1 min-h-0 max-h-[116px] rounded-xl px-3 py-1.5 border flex items-center justify-between gap-2.5 ${
+                                      i === 0
+                                        ? 'bg-[#F3FBE3] border-2 border-[#A8D419] shadow-xs'
+                                        : 'bg-[#F3F9FC] border-[#005A7D]/15'
+                                    }`}
+                                  >
+                                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                      <span className={`w-9 h-9 xl:w-11 xl:h-11 rounded-xl flex items-center justify-center text-base xl:text-lg font-black shrink-0 ${
+                                        i === 0
+                                          ? 'bg-[#005A7D] text-[#C5F028]'
+                                          : 'bg-white text-[#005A7D] border border-[#005A7D]/25'
+                                      }`}>
+                                        {medal}
+                                      </span>
+                                      <div className="min-w-0 flex-1">
+                                        <p className="text-xs sm:text-sm xl:text-base font-black text-[#042838] leading-tight truncate">
+                                          {op.name}
+                                        </p>
+                                        <p className="text-[10px] xl:text-xs font-extrabold text-[#007399] uppercase tracking-wider mt-0.5 truncate">
+                                          {op.machine}
+                                        </p>
+                                      </div>
+                                    </div>
+                                    <div className="text-right shrink-0">
+                                      <span className="text-base sm:text-lg xl:text-xl 2xl:text-2xl font-mono tabular-nums font-black text-[#003E58] block leading-none whitespace-nowrap">
+                                        {renderM2(op.totalM2, 'text-[0.62em] ml-0.5 text-[#007399]')}
+                                      </span>
+                                      {op.rolls > 0 && (
+                                        <span className="text-[10px] xl:text-xs font-bold text-[#2B596E] mt-0.5 block tabular-nums">
+                                          {op.rolls.toLocaleString('pt-BR')} rolos
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })
+                            )}
+                          </div>
+
+                          <div className="bg-[#E7F3F8] border-t border-[#005A7D]/15 px-3.5 py-1.5 flex items-center justify-between text-[11px] xl:text-xs font-extrabold text-[#003E58] shrink-0 tabular-nums gap-2">
+                            <span className="truncate">
                               Meta Setor:{' '}
                               <strong className="font-mono font-black text-[#005A7D]">
                                 {metrics.ribbonGoalPercent.toFixed(1).replace('.', ',')}%
                               </strong>
                             </span>
-                            <span>
-                              Total Fita Mês:{' '}
+                            <span className="whitespace-nowrap shrink-0">
+                              Total:{' '}
                               <strong className="font-mono font-black text-[#005A7D]">
                                 {renderM2(metrics.ribbonMonthM2, 'text-[0.75em] ml-0.5')}
                               </strong>
                             </span>
                           </div>
                         </div>
+                      </div>
+
+                      {/* Faixa de Foco Operacional na base, preenchendo a largura sem empurrar o rodapé */}
+                      <div className="shrink-0 rounded-xl border border-[#005A7D]/15 bg-gradient-to-r from-[#F3FBE3] via-[#F7FBFD] to-[#E7F3F8] px-4 py-2 flex items-center gap-3">
+                        <span className="inline-flex items-center gap-1.5 text-xs xl:text-sm font-black uppercase tracking-widest text-[#005A7D] shrink-0">
+                          <Target className="w-4 h-4 text-[#5C8F00] shrink-0" />
+                          <span>Foco Operacional</span>
+                        </span>
+                        <span className="text-[#005A7D]/30 shrink-0">|</span>
+                        <p className="flex-1 text-sm xl:text-base 2xl:text-lg font-extrabold text-[#003E58] truncate">
+                          {operationalMessage}
+                        </p>
                       </div>
                     </div>
                   );
