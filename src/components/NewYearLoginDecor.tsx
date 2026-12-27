@@ -525,55 +525,57 @@ export const ProjectionHeaderNewYearDecor: React.FC = () => (
 );
 
 /**
- * Selo premium centralizado "Feliz Ano Novo · 2027" para o cabeçalho da Gestão Visual (TV),
- * com brilho metálico, fogos dourados animados e destaque tipográfico para 2027.
+ * Saudação comemorativa livre e centralizada "Feliz Ano Novo · 2027" diretamente
+ * inserida na barra superior da Gestão Visual (sem caixa, slot ou moldura),
+ * com brilho ambiente difuso, fogos dourados flutuantes e tipografia metálica.
  */
 export const ProjectionHeaderNewYearBadge: React.FC = () => (
   <div className="hidden lg:flex flex-1 items-center justify-center min-w-0 px-3 relative z-10 select-none">
-    <div className="relative inline-flex items-center gap-3 xl:gap-4 px-5 xl:px-7 py-1.5 xl:py-2 rounded-xl bg-gradient-to-r from-[#022435]/92 via-[#063A52]/95 to-[#022435]/92 border border-amber-300/65 shadow-[0_0_24px_rgba(251,191,36,0.22),inset_0_1px_0_rgba(254,243,199,0.4)] overflow-hidden max-w-full">
-      {/* Filete dourado superior e lima-dourado inferior */}
-      <div className="pointer-events-none absolute inset-x-4 top-0 h-[1.5px] bg-gradient-to-r from-transparent via-amber-200/90 to-transparent" />
-      <div className="pointer-events-none absolute inset-x-6 bottom-0 h-[1px] bg-gradient-to-r from-transparent via-[#A8D419]/75 to-transparent" />
-
-      {/* Feixe de brilho metálico deslizando suavemente */}
-      <div className="pointer-events-none absolute inset-y-0 w-24 bg-gradient-to-r from-transparent via-amber-200/22 to-transparent animate-logo-shimmer" />
-
-      {/* Fogos dourados animados nas extremidades internas */}
-      <div className="pointer-events-none absolute -left-3 -top-3 opacity-80 animate-newyear-firework">
-        <FireworkStarburstSvg className="w-12 h-12 xl:w-14 xl:h-14" />
-      </div>
+    <div className="relative inline-flex items-center justify-center gap-2 xl:gap-3 max-w-full">
+      {/* Brilho ambiente dourado totalmente difuso sobre a barra azul (sem contorno) */}
       <div
-        className="pointer-events-none absolute -right-3 -bottom-3 opacity-80 animate-newyear-firework"
-        style={{ animationDelay: '-2.8s' }}
-      >
-        <FireworkStarburstSvg className="w-12 h-12 xl:w-14 xl:h-14" />
-      </div>
-
-      {/* Centelhas cintilantes */}
-      <span className="pointer-events-none absolute top-1.5 left-12 w-1 h-1 rounded-full bg-amber-200 shadow-[0_0_6px_#fde68a] animate-christmas-twinkle" />
-      <span
-        className="pointer-events-none absolute bottom-1.5 right-14 w-1 h-1 rounded-full bg-[#C5F028] shadow-[0_0_6px_#c5f028] animate-christmas-twinkle"
-        style={{ animationDelay: '-1.3s' }}
+        className="pointer-events-none absolute -inset-x-12 -inset-y-2.5 opacity-75"
+        style={{
+          background:
+            'radial-gradient(ellipse at 50% 50%, rgba(251, 191, 36, 0.22) 0%, rgba(253, 230, 138, 0.08) 45%, transparent 70%)',
+        }}
       />
 
-      {/* Emblema esquerdo */}
-      <NewYearSparkEmblemSvg className="relative z-10 w-5 h-5 xl:w-6 xl:h-6 shrink-0 drop-shadow-[0_0_8px_rgba(251,191,36,0.75)] animate-christmas-twinkle" />
+      {/* Fogo esquerdo flutuando livremente na barra */}
+      <div className="pointer-events-none relative shrink-0 flex items-center justify-center">
+        <div className="opacity-85 animate-newyear-firework">
+          <FireworkStarburstSvg className="w-9 h-9 xl:w-11 xl:h-11 drop-shadow-[0_0_8px_rgba(251,191,36,0.55)]" />
+        </div>
+        <FourPointStarSvg className="w-2.5 h-2.5 text-amber-200/95 absolute -top-0.5 right-0 animate-christmas-twinkle" />
+        <span className="w-1 h-1 rounded-full bg-amber-200 shadow-[0_0_6px_#fde68a] absolute bottom-0.5 left-0 animate-christmas-twinkle" />
+      </div>
 
-      {/* Texto principal encorpado */}
+      {/* Tipografia livre, encorpada e diretamente integrada à barra superior */}
       <div className="relative z-10 flex items-center gap-2.5 xl:gap-3.5 min-w-0">
-        <span className="text-xs lg:text-sm xl:text-base 2xl:text-lg font-black uppercase tracking-[0.22em] bg-gradient-to-b from-[#FFFDF2] via-[#FDE68A] to-[#D4AF37] bg-clip-text text-transparent whitespace-nowrap drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)]">
+        <span className="text-sm lg:text-base xl:text-lg 2xl:text-[21px] font-black uppercase tracking-[0.22em] bg-gradient-to-b from-[#FFFDF5] via-[#FDE68A] to-[#D9A72A] bg-clip-text text-transparent whitespace-nowrap drop-shadow-[0_2px_4px_rgba(0,20,34,0.75)]">
           Feliz Ano Novo
         </span>
 
-        <span className="w-[1.5px] h-5 xl:h-6 bg-gradient-to-b from-transparent via-amber-300/85 to-transparent shrink-0" />
+        <FourPointStarSvg className="w-3 h-3 xl:w-3.5 xl:h-3.5 text-amber-200 shrink-0 drop-shadow-[0_0_8px_rgba(253,224,71,0.9)] animate-christmas-twinkle" />
 
-        <span className="text-base lg:text-lg xl:text-2xl 2xl:text-[26px] font-black font-mono tabular-nums tracking-[0.12em] bg-gradient-to-b from-[#FFFFFF] via-[#FEF3C7] to-[#F5C542] bg-clip-text text-transparent leading-none drop-shadow-[0_0_10px_rgba(251,191,36,0.65)] whitespace-nowrap">
+        <span className="text-xl lg:text-2xl xl:text-[28px] 2xl:text-[32px] font-black font-mono tabular-nums tracking-[0.1em] bg-gradient-to-b from-[#FFFFFF] via-[#FEF3C7] to-[#F5C542] bg-clip-text text-transparent leading-none drop-shadow-[0_2px_10px_rgba(251,191,36,0.6)] whitespace-nowrap">
           2027
         </span>
       </div>
 
-      {/* Emblema direito */}
-      <NewYearSparkEmblemSvg className="relative z-10 w-5 h-5 xl:w-6 xl:h-6 shrink-0 drop-shadow-[0_0_8px_rgba(251,191,36,0.75)] animate-christmas-twinkle" />
+      {/* Fogo direito em contraponto livre na barra */}
+      <div className="pointer-events-none relative shrink-0 flex items-center justify-center">
+        <div className="opacity-85 animate-newyear-firework" style={{ animationDelay: '-2.8s' }}>
+          <FireworkStarburstSvg className="w-9 h-9 xl:w-11 xl:h-11 drop-shadow-[0_0_8px_rgba(251,191,36,0.55)]" />
+        </div>
+        <div className="absolute -bottom-0.5 left-0 animate-christmas-twinkle" style={{ animationDelay: '-1.3s' }}>
+          <FourPointStarSvg className="w-2.5 h-2.5 text-[#C5F028]/90" />
+        </div>
+        <span
+          className="w-1 h-1 rounded-full bg-amber-100 shadow-[0_0_6px_#fef3c7] absolute top-0.5 right-0 animate-christmas-twinkle"
+          style={{ animationDelay: '-0.7s' }}
+        />
+      </div>
     </div>
   </div>
 );
