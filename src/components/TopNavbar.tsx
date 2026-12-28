@@ -25,7 +25,8 @@ import {
   Award,
   Package,
   ShoppingBag,
-  ClipboardCheck
+  ClipboardCheck,
+  Boxes
 } from 'lucide-react';
 import { UserPermissions } from '../types';
 
@@ -43,6 +44,7 @@ export interface TopNavbarProps {
   onNavigatePersonnel: (subView: string) => void;
   onNavigateMaintenance: (subTab: string) => void;
   onNavigateQuality?: () => void;
+  onNavigateStock?: () => void;
   onNavigateProjection: () => void;
   onOpenRibbonGoals?: () => void;
   onExportRibbonPDF?: () => void;
@@ -69,6 +71,7 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
   onNavigatePersonnel,
   onNavigateMaintenance,
   onNavigateQuality,
+  onNavigateStock,
   onNavigateProjection,
   onOpenRibbonGoals,
   onExportRibbonPDF,
@@ -240,6 +243,7 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
   const hasPersonnelAccess = isAdmin || !!userPerms.personnel?.enabled || !!userPerms.personnel?.board || !!userPerms.personnel?.vacations || !!userPerms.personnel?.lunch || !!userPerms.personnel?.overtime || !!userPerms.personnel?.overtimeEntries || !!userPerms.personnel?.evaluations || !!userPerms.personnel?.bonus;
   const hasMaintenanceAccess = isAdmin || !!userPerms.maintenance?.enabled || !!userPerms.maintenance?.requests || !!userPerms.maintenance?.analytics || !!userPerms.maintenance?.inventory || !!userPerms.maintenance?.counter || !!userPerms.maintenance?.newRequest || !!userPerms.maintenance?.machineStops || !!userPerms.maintenance?.exportPdf || !!userPerms.maintenance?.sendOutlook;
   const hasQualityAccess = isAdmin || !!userPerms.quality?.enabled || !!userPerms.quality?.view || !!userPerms.quality?.newEntry || !!userPerms.quality?.editEntry || !!userPerms.quality?.deleteEntry || !!userPerms.quality?.exportExcel;
+  const hasStockAccess = isAdmin || !!userPerms.stockManagement?.enabled || !!userPerms.stockManagement?.view || !!userPerms.stockManagement?.manageCatalog || !!userPerms.stockManagement?.manageEntries || !!userPerms.stockManagement?.closeDay;
   const hasProjectionAccess = isAdmin || !!userPerms.projection?.enabled;
 
   return (
@@ -424,6 +428,35 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
                   <ClipboardCheck size={15} />
                 </div>
                 <span>Gestão de Qualidade</span>
+              </button>
+            </div>
+          )}
+
+          {/* 5B. GESTÃO DE ESTOQUE */}
+          {hasStockAccess && onNavigateStock && (
+            <div className="shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenDropdown(null);
+                  setAnchorRect(null);
+                  onNavigateStock();
+                }}
+                className={`group flex items-center gap-2 sm:gap-2.5 px-3 py-2 sm:px-3.5 sm:py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all duration-200 cursor-pointer active:scale-95 whitespace-nowrap ${
+                  activeTab === 'stock'
+                    ? 'bg-gradient-to-r from-[#003E58] via-[#005A7D] to-cyan-700 text-white shadow-lg shadow-cyan-700/30 border border-cyan-400/50 scale-[1.02]'
+                    : 'bg-white hover:bg-slate-50 text-slate-700 hover:text-[#005A7D] border border-slate-200/90 hover:border-[#005A7D] hover:shadow-lg hover:shadow-cyan-700/15 hover:-translate-y-0.5'
+                }`}
+                title="Módulo de Gestão de Estoque — Ciclo Contínuo Fechado"
+              >
+                <div className={`p-1 rounded-lg transition-colors ${
+                  activeTab === 'stock'
+                    ? 'bg-white/20 text-[#C5F028]'
+                    : 'bg-cyan-50 text-[#005A7D] group-hover:bg-[#005A7D] group-hover:text-white'
+                }`}>
+                  <Boxes size={15} />
+                </div>
+                <span>Gestão de Estoque</span>
               </button>
             </div>
           )}

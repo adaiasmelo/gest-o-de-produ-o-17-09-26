@@ -17,11 +17,12 @@ import {
   BarChart3,
   Package,
   ShoppingBag,
-  ClipboardCheck
+  ClipboardCheck,
+  Boxes
 } from 'lucide-react';
 
 export interface InteractiveBreadcrumbsProps {
-  activeTab: 'home' | 'extrusion' | 'ribbon' | 'personnel' | 'evaluations' | 'maintenance' | 'quality' | 'projection';
+  activeTab: 'home' | 'extrusion' | 'ribbon' | 'personnel' | 'evaluations' | 'maintenance' | 'quality' | 'stock' | 'projection';
   extrusionSubTab?: string;
   dashboardSubTab?: string;
   ribbonSubTab?: string;
@@ -29,7 +30,7 @@ export interface InteractiveBreadcrumbsProps {
   personnelSubView?: string;
   maintenanceSubTab?: string;
   onNavigateTab: (
-    tab: 'home' | 'extrusion' | 'ribbon' | 'personnel' | 'evaluations' | 'maintenance' | 'quality' | 'projection',
+    tab: 'home' | 'extrusion' | 'ribbon' | 'personnel' | 'evaluations' | 'maintenance' | 'quality' | 'stock' | 'projection',
     subTab?: string,
     subSubTab?: string
   ) => void;
@@ -188,6 +189,12 @@ export const InteractiveBreadcrumbs: React.FC<InteractiveBreadcrumbsProps> = ({
     crumbs.push({
       label: 'Gestão de Qualidade',
       icon: <ClipboardCheck size={13} className="text-teal-600" />,
+      isCurrent: true
+    });
+  } else if (activeTab === 'stock') {
+    crumbs.push({
+      label: 'Gestão de Estoque',
+      icon: <Boxes size={13} className="text-[#005A7D]" />,
       isCurrent: true
     });
   } else if (activeTab === 'projection') {

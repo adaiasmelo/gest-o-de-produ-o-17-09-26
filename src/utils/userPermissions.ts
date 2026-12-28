@@ -6,6 +6,7 @@ import {
   PersonnelPermissions, 
   MaintenancePermissions, 
   QualityPermissions,
+  StockManagementPermissions,
   ProjectionPermissions, 
   SettingsPermissions 
 } from '../types';
@@ -83,6 +84,16 @@ export const DEFAULT_QUALITY_PERMISSIONS: QualityPermissions = {
   exportExcel: true
 };
 
+export const DEFAULT_STOCK_MANAGEMENT_PERMISSIONS: StockManagementPermissions = {
+  enabled: true,
+  view: true,
+  manageCatalog: true,
+  manageEntries: true,
+  closeDay: true,
+  reopenDay: false,
+  manageConfig: false
+};
+
 export const DEFAULT_PROJECTION_PERMISSIONS: ProjectionPermissions = {
   enabled: true,
   manageRhNotices: false,
@@ -114,6 +125,7 @@ export const DEFAULT_FULL_PERMISSIONS: UserPermissions = {
   personnel: { ...DEFAULT_PERSONNEL_PERMISSIONS },
   maintenance: { ...DEFAULT_MAINTENANCE_PERMISSIONS },
   quality: { ...DEFAULT_QUALITY_PERMISSIONS },
+  stockManagement: { ...DEFAULT_STOCK_MANAGEMENT_PERMISSIONS },
   projection: { ...DEFAULT_PROJECTION_PERMISSIONS },
   settings: { ...DEFAULT_SETTINGS_PERMISSIONS }
 };
@@ -195,6 +207,15 @@ export function createPresetPermissions(preset: 'readOnly' | 'operator' | 'super
         editEntry: false,
         deleteEntry: false,
         exportExcel: false
+      },
+      stockManagement: {
+        enabled: false,
+        view: false,
+        manageCatalog: false,
+        manageEntries: false,
+        closeDay: false,
+        reopenDay: false,
+        manageConfig: false
       },
       projection: {
         enabled: false,
@@ -290,6 +311,15 @@ export function createPresetPermissions(preset: 'readOnly' | 'operator' | 'super
         deleteEntry: false,
         exportExcel: true
       },
+      stockManagement: {
+        enabled: true,
+        view: true,
+        manageCatalog: false,
+        manageEntries: false,
+        closeDay: false,
+        reopenDay: false,
+        manageConfig: false
+      },
       projection: {
         enabled: true,
         manageRhNotices: false,
@@ -383,6 +413,15 @@ export function createPresetPermissions(preset: 'readOnly' | 'operator' | 'super
         editEntry: true,
         deleteEntry: false,
         exportExcel: false
+      },
+      stockManagement: {
+        enabled: true,
+        view: true,
+        manageCatalog: false,
+        manageEntries: true,
+        closeDay: true,
+        reopenDay: false,
+        manageConfig: false
       },
       projection: {
         enabled: true,
@@ -478,6 +517,15 @@ export function createPresetPermissions(preset: 'readOnly' | 'operator' | 'super
         deleteEntry: true,
         exportExcel: true
       },
+      stockManagement: {
+        enabled: true,
+        view: true,
+        manageCatalog: true,
+        manageEntries: true,
+        closeDay: true,
+        reopenDay: true,
+        manageConfig: true
+      },
       projection: {
         enabled: true,
         manageRhNotices: false,
@@ -561,6 +609,15 @@ export function createPresetPermissions(preset: 'readOnly' | 'operator' | 'super
       editEntry: true,
       deleteEntry: true,
       exportExcel: true
+    },
+    stockManagement: {
+      enabled: true,
+      view: true,
+      manageCatalog: true,
+      manageEntries: true,
+      closeDay: true,
+      reopenDay: true,
+      manageConfig: true
     },
     projection: {
       enabled: true,
@@ -653,6 +710,15 @@ export function normalizeUserPermissions(perms?: UserPermissions | null, role?: 
         deleteEntry: true,
         exportExcel: true
       },
+      stockManagement: {
+        enabled: true,
+        view: true,
+        manageCatalog: true,
+        manageEntries: true,
+        closeDay: true,
+        reopenDay: true,
+        manageConfig: true
+      },
       projection: {
         enabled: true,
         manageRhNotices: true,
@@ -691,6 +757,7 @@ export function normalizeUserPermissions(perms?: UserPermissions | null, role?: 
     perms.personnel !== undefined || 
     perms.maintenance !== undefined || 
     perms.quality !== undefined ||
+    perms.stockManagement !== undefined ||
     perms.settings !== undefined ||
     perms.homeCards !== undefined
   );
@@ -805,6 +872,29 @@ export function normalizeUserPermissions(perms?: UserPermissions | null, role?: 
   const qualHasAny = qualView || qualNewEntry || qualEditEntry || qualDeleteEntry || qualExportExcel;
   const qualEnabled = qualHasAny || (rawQual?.enabled === true);
 
+  // Gestão de Estoque
+  const rawStock = perms?.stockManagement;
+  const stockView = rawStock
+    ? (rawStock.view !== undefined ? !!rawStock.view : !!rawStock.enabled)
+    : (hasGranular ? false : true);
+  const stockManageCatalog = !isReadOnly && (rawStock
+    ? !!rawStock.manageCatalog
+    : (hasGranular ? false : legacyEdit));
+  const stockManageEntries = !isReadOnly && (rawStock
+    ? !!rawStock.manageEntries
+    : (hasGranular ? false : legacyEdit));
+  const stockCloseDay = !isReadOnly && (rawStock
+    ? !!rawStock.closeDay
+    : (hasGranular ? false : legacyEdit));
+  const stockReopenDay = !isReadOnly && (rawStock
+    ? !!rawStock.reopenDay
+    : (hasGranular ? false : legacySettings));
+  const stockManageConfig = !isReadOnly && (rawStock
+    ? !!rawStock.manageConfig
+    : (hasGranular ? false : legacySettings));
+  const stockHasAny = stockView || stockManageCatalog || stockManageEntries || stockCloseDay || stockReopenDay || stockManageConfig;
+  const stockEnabled = stockHasAny || (rawStock?.enabled === true);
+
   // Projeção (Gestão Visual e permissões estritas de gerenciamento de avisos RH / SST)
   const rawProj = perms?.projection;
   const projManageRh = !isReadOnly && (rawProj?.manageRhNotices === true);
@@ -910,6 +1000,15 @@ export function normalizeUserPermissions(perms?: UserPermissions | null, role?: 
       deleteEntry: qualDeleteEntry,
       exportExcel: qualExportExcel
     },
+    stockManagement: {
+      enabled: stockEnabled,
+      view: stockView,
+      manageCatalog: stockManageCatalog,
+      manageEntries: stockManageEntries,
+      closeDay: stockCloseDay,
+      reopenDay: stockReopenDay,
+      manageConfig: stockManageConfig
+    },
     projection: {
       enabled: projEnabled,
       manageRhNotices: projManageRh,
@@ -928,7 +1027,7 @@ export function normalizeUserPermissions(perms?: UserPermissions | null, role?: 
 }
 
 export interface UserLandingTarget {
-  tab: 'home' | 'extrusion' | 'ribbon' | 'personnel' | 'evaluations' | 'maintenance' | 'quality' | 'projection';
+  tab: 'home' | 'extrusion' | 'ribbon' | 'personnel' | 'evaluations' | 'maintenance' | 'quality' | 'stock' | 'projection';
   extrusionSubTab?: 'dashboard' | 'reports' | 'stock';
   dashboardSubTab?: 'summary' | 'charts' | 'comparison';
   ribbonSubTab?: 'dashboard' | 'reports' | 'productivity';
@@ -954,10 +1053,11 @@ export function isExclusiveCounterUser(permissions?: UserPermissions | null, isA
   const hasAnalytics = !!p.maintenance?.analytics;
   const hasManagerInv = !!p.maintenance?.inventory;
   const hasQuality = !!p.quality?.enabled;
+  const hasStock = !!p.stockManagement?.enabled;
   const hasProjection = !!p.projection?.enabled;
   const hasSettings = !!p.settings?.enabled;
 
-  return !hasDashboard && !hasExtrusion && !hasRibbon && !hasPersonnel && !hasRequests && !hasAnalytics && !hasManagerInv && !hasQuality && !hasProjection && !hasSettings;
+  return !hasDashboard && !hasExtrusion && !hasRibbon && !hasPersonnel && !hasRequests && !hasAnalytics && !hasManagerInv && !hasQuality && !hasStock && !hasProjection && !hasSettings;
 }
 
 /**
@@ -976,6 +1076,7 @@ export function getInitialUserLanding(permissions?: UserPermissions | null, isAd
   const hasRibbon = !!perms.ribbon?.enabled;
   const hasMaintenance = !!perms.maintenance?.enabled;
   const hasQuality = !!perms.quality?.enabled;
+  const hasStock = !!perms.stockManagement?.enabled;
   const hasProjection = !!perms.projection?.enabled;
 
   const canViewHome = !!perms.canViewDashboard;
@@ -1047,6 +1148,11 @@ export function getInitialUserLanding(permissions?: UserPermissions | null, isAd
   // 7. Se o usuário tem acesso à Gestão de Qualidade
   if (hasQuality) {
     return { tab: 'quality' };
+  }
+
+  // 7B. Se o usuário tem acesso à Gestão de Estoque
+  if (hasStock) {
+    return { tab: 'stock' };
   }
 
   // 8. Se o usuário tem acesso à Projeção

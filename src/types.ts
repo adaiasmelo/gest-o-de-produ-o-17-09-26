@@ -401,6 +401,7 @@ export interface UserPermissions {
   personnel?: PersonnelPermissions;
   maintenance?: MaintenancePermissions;
   quality?: QualityPermissions;
+  stockManagement?: StockManagementPermissions;
   projection?: ProjectionPermissions;
   settings?: SettingsPermissions;
 
@@ -841,6 +842,16 @@ export interface QualityPermissions {
   editEntry?: boolean;
   deleteEntry?: boolean;
   exportExcel?: boolean;
+}
+
+export interface StockManagementPermissions {
+  enabled: boolean;
+  view?: boolean;
+  manageCatalog?: boolean;
+  manageEntries?: boolean;
+  closeDay?: boolean;
+  reopenDay?: boolean;
+  manageConfig?: boolean;
 }
 
 export type QualityOccurrenceStatus =

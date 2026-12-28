@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { 
   Factory, BarChart3, Users, Wrench, Tv, Settings, 
-  Check, ChevronDown, ChevronRight, ShieldAlert, Sparkles, X, LayoutDashboard, LayoutGrid, ClipboardCheck
+  Check, ChevronDown, ChevronRight, ShieldAlert, Sparkles, X, LayoutDashboard, LayoutGrid, ClipboardCheck, Boxes
 } from 'lucide-react';
 import { 
   UserPermissions, 
@@ -11,6 +11,7 @@ import {
   PersonnelPermissions, 
   MaintenancePermissions, 
   QualityPermissions,
+  StockManagementPermissions,
   ProjectionPermissions,
   SettingsPermissions 
 } from '../types';
@@ -37,6 +38,7 @@ export const GranularPermissionsEditor: React.FC<GranularPermissionsEditorProps>
     personnel: true,
     maintenance: true,
     quality: true,
+    stockManagement: true,
     projection: true,
     settings: true,
     security: true
@@ -411,6 +413,68 @@ export const GranularPermissionsEditor: React.FC<GranularPermissionsEditorProps>
     updatePerms({ quality: updated });
   };
 
+  // --- Handlers de Seção Gestão de Estoque ---
+  const handleStockMasterToggle = () => {
+    if (disabled) return;
+    const allActive =
+      norm.stockManagement?.view &&
+      norm.stockManagement?.manageCatalog &&
+      norm.stockManagement?.manageEntries &&
+      norm.stockManagement?.closeDay &&
+      norm.stockManagement?.reopenDay &&
+      norm.stockManagement?.manageConfig;
+
+    const newVal = !allActive;
+    const newStock: StockManagementPermissions = {
+      enabled: newVal,
+      view: newVal,
+      manageCatalog: newVal,
+      manageEntries: newVal,
+      closeDay: newVal,
+      reopenDay: newVal,
+      manageConfig: newVal
+    };
+    updatePerms({ stockManagement: newStock });
+  };
+
+  const handleStockSubToggle = (
+    key: 'view' | 'manageCatalog' | 'manageEntries' | 'closeDay' | 'reopenDay' | 'manageConfig'
+  ) => {
+    if (disabled) return;
+    const current = norm.stockManagement || {
+      enabled: false,
+      view: false,
+      manageCatalog: false,
+      manageEntries: false,
+      closeDay: false,
+      reopenDay: false,
+      manageConfig: false
+    };
+    const nextValue = !current[key];
+    const updated: StockManagementPermissions = {
+      enabled: false,
+      view: !!current.view,
+      manageCatalog: !!current.manageCatalog,
+      manageEntries: !!current.manageEntries,
+      closeDay: !!current.closeDay,
+      reopenDay: !!current.reopenDay,
+      manageConfig: !!current.manageConfig,
+      [key]: nextValue
+    };
+    if (key !== 'view' && nextValue) {
+      updated.view = true;
+    }
+    const anyActive =
+      updated.view ||
+      updated.manageCatalog ||
+      updated.manageEntries ||
+      updated.closeDay ||
+      updated.reopenDay ||
+      updated.manageConfig;
+    updated.enabled = !!anyActive;
+    updatePerms({ stockManagement: updated });
+  };
+
   // --- Handlers de Projeção / Gestão Visual ---
   const handleProjectionMasterToggle = () => {
     if (disabled) return;
@@ -564,6 +628,15 @@ export const GranularPermissionsEditor: React.FC<GranularPermissionsEditorProps>
     norm.quality?.editEntry,
     norm.quality?.deleteEntry,
     norm.quality?.exportExcel
+  ].filter(Boolean).length;
+
+  const countStock = [
+    norm.stockManagement?.view,
+    norm.stockManagement?.manageCatalog,
+    norm.stockManagement?.manageEntries,
+    norm.stockManagement?.closeDay,
+    norm.stockManagement?.reopenDay,
+    norm.stockManagement?.manageConfig
   ].filter(Boolean).length;
 
   const countProjection = [
@@ -1186,6 +1259,92 @@ export const GranularPermissionsEditor: React.FC<GranularPermissionsEditorProps>
                 >
                   <div className={`w-4 h-4 mt-0.5 rounded-md border flex items-center justify-center shrink-0 transition-all ${
                     active ? 'bg-teal-600 border-teal-600' : 'bg-white border-slate-300'
+                  }`}>
+                    {active && <Check size={12} className="text-white" />}
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-black uppercase tracking-tight block leading-tight">{item.label}</span>
+                    <span className="text-[8px] opacity-70 block mt-0.5">{item.desc}</span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* 5B. MÓDULO GESTÃO DE ESTOQUE */}
+      <div className={`rounded-2xl border transition-all overflow-hidden ${
+        norm.stockManagement?.enabled ? 'bg-white border-cyan-200 shadow-xs' : 'bg-slate-50/60 border-slate-200'
+      }`}>
+        <div className="flex items-center justify-between p-3 sm:p-3.5 bg-slate-50/80 border-b border-slate-100 gap-2">
+          <div className="flex items-center gap-2.5 cursor-pointer select-none" onClick={() => toggleSection('stockManagement')}>
+            <div className={`w-8 h-8 rounded-xl flex items-center justify-center ${
+              norm.stockManagement?.enabled ? 'bg-[#005A7D] text-[#C5F028] shadow-xs' : 'bg-slate-200 text-slate-500'
+            }`}>
+              <Boxes size={16} />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-black uppercase text-slate-800 tracking-tight">Gestão de Estoque</span>
+                <span className={`text-[9px] font-black px-1.5 py-0.5 rounded-md ${
+                  countStock > 0 ? 'bg-cyan-100 text-[#003E58]' : 'bg-slate-200 text-slate-500'
+                }`}>
+                  {countStock}/6 ativas
+                </span>
+              </div>
+              <p className="text-[8.5px] font-medium text-slate-400">Cadastro de materiais/lotes, entradas, EREMA, contagem física e fechamento diário</p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleStockMasterToggle}
+              className={`px-3 py-1.5 rounded-xl text-[9px] font-black uppercase tracking-wider transition-all cursor-pointer active:scale-95 ${
+                countStock === 6
+                  ? 'bg-[#005A7D] text-white shadow-xs'
+                  : countStock > 0
+                    ? 'bg-cyan-100 text-[#003E58] hover:bg-cyan-200'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              }`}
+            >
+              {countStock === 6 ? 'Desmarcar Tudo' : 'Selecionar Tudo'}
+            </button>
+            <button
+              type="button"
+              onClick={() => toggleSection('stockManagement')}
+              className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg"
+            >
+              {expandedSections.stockManagement ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+            </button>
+          </div>
+        </div>
+
+        {expandedSections.stockManagement && (
+          <div className="p-3 sm:p-4 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+            {[
+              { key: 'view' as const, label: 'Visualizar Gestão de Estoque', desc: 'Acesso à visão geral, consumo integrado, saídas e histórico' },
+              { key: 'manageCatalog' as const, label: 'Gerenciar Cadastro & Lotes', desc: 'Criar, editar, favoritar, inativar materiais e vincular lotes' },
+              { key: 'manageEntries' as const, label: 'Lançar Entradas & Complementos', desc: 'Registrar entradas externas, retornos EREMA e ajustes com motivo' },
+              { key: 'closeDay' as const, label: 'Contagem Física & Fechar Dia', desc: 'Digitar contagem física e gravar fechamento diário imutável' },
+              { key: 'reopenDay' as const, label: 'Reabrir Fechamento Diário', desc: 'Permissão restrita para reabrir dia fechado com motivo auditado' },
+              { key: 'manageConfig' as const, label: 'Configurar Limites & Alertas', desc: 'Alterar tolerâncias de atenção/crítico e regras de conformidade' }
+            ].map(item => {
+              const active = !!norm.stockManagement?.[item.key];
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => handleStockSubToggle(item.key)}
+                  className={`flex items-start gap-2.5 p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                    active
+                      ? 'bg-cyan-50/80 border-cyan-300 text-[#003E58] ring-1 ring-cyan-100 shadow-xs'
+                      : 'bg-white border-slate-200 text-slate-500 hover:bg-slate-50'
+                  }`}
+                >
+                  <div className={`w-4 h-4 mt-0.5 rounded-md border flex items-center justify-center shrink-0 transition-all ${
+                    active ? 'bg-[#005A7D] border-[#005A7D]' : 'bg-white border-slate-300'
                   }`}>
                     {active && <Check size={12} className="text-white" />}
                   </div>

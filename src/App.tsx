@@ -8,7 +8,7 @@ import {
   Home as HomeIcon, WifiOff, Image as ImageIcon, LayoutDashboard, BarChart3, ChevronDown,
   Eye, EyeOff, KeyRound, Lock, Calculator, Sparkles, Layers, Wrench, Award, Maximize2, Minimize2, Calendar, Utensils, Tv, Presentation, Languages, Zap,
   MoreVertical, ChevronLeft, Gauge, Check, Sliders, Shield, RefreshCw, Palmtree, UserX, UserCheck, FolderPlus, Scissors, Video, Play,
-  Camera, Pause, CalendarX, Loader2, ShoppingBag, ClipboardCheck
+  Camera, Pause, CalendarX, Loader2, ShoppingBag, ClipboardCheck, Boxes
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
@@ -74,6 +74,7 @@ const TrainingTemplateModal = lazyWithRetry(() => import('./components/TrainingT
 const ConfirmDialog = lazyWithRetry(() => import('./components/ConfirmDialog'));
 const MaintenanceTab = lazyWithRetry(() => import('./components/MaintenanceTab').then(m => ({ default: m.MaintenanceTab })));
 const QualityManagementTab = lazyWithRetry(() => import('./components/QualityManagementTab').then(m => ({ default: m.QualityManagementTab })));
+const StockManagementTab = lazyWithRetry(() => import('./components/StockManagementTab').then(m => ({ default: m.StockManagementTab })));
 const QualityLaunchModal = lazyWithRetry(() => import('./components/QualityLaunchModal').then(m => ({ default: m.QualityLaunchModal })));
 const VacationPlanning = lazyWithRetry(() => import('./components/VacationPlanning').then(m => ({ default: m.VacationPlanning })));
 const OperationalTraining = lazyWithRetry(() => import('./components/OperationalTraining').then(m => ({ default: m.OperationalTraining })));
@@ -1338,7 +1339,7 @@ export const App: React.FC = () => {
   }, []);
 
   const handleCommandPaletteNavigate = (
-    tab: 'home' | 'extrusion' | 'ribbon' | 'personnel' | 'evaluations' | 'maintenance' | 'quality' | 'projection',
+    tab: 'home' | 'extrusion' | 'ribbon' | 'personnel' | 'evaluations' | 'maintenance' | 'quality' | 'stock' | 'projection',
     subTab?: string,
     subSubTab?: string
   ) => {
@@ -1428,10 +1429,10 @@ export const App: React.FC = () => {
   }, []);
 
   const [settingsLoaded, setSettingsLoaded] = useState(false);
-  const [activeTab, setActiveTab] = useState<'home' | 'extrusion' | 'ribbon' | 'personnel' | 'evaluations' | 'maintenance' | 'quality' | 'projection'>(() => {
+  const [activeTab, setActiveTab] = useState<'home' | 'extrusion' | 'ribbon' | 'personnel' | 'evaluations' | 'maintenance' | 'quality' | 'stock' | 'projection'>(() => {
     try {
       const savedTab = localStorage.getItem('manupack_last_active_tab');
-      if (savedTab && ['home', 'extrusion', 'ribbon', 'personnel', 'evaluations', 'maintenance', 'quality', 'projection'].includes(savedTab)) {
+      if (savedTab && ['home', 'extrusion', 'ribbon', 'personnel', 'evaluations', 'maintenance', 'quality', 'stock', 'projection'].includes(savedTab)) {
         return savedTab as any;
       }
       const saved = localStorage.getItem('manupackaging_user');
@@ -5227,6 +5228,10 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
         screen = 'Gestão de Qualidade';
         subScreen = 'Ocorrências & Qualidade';
         break;
+      case 'stock':
+        screen = 'Gestão de Estoque';
+        subScreen = 'Ciclo Contínuo & Conformidade';
+        break;
       case 'projection':
         screen = 'Gestão Visual';
         subScreen = 'Painel Contínuo';
@@ -7077,6 +7082,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       (activeTab === 'personnel' && userPerms.personnel.enabled) ||
       (activeTab === 'maintenance' && userPerms.maintenance.enabled) ||
       (activeTab === 'quality' && (!!userPerms.quality?.enabled || !!userPerms.quality?.view || !!userPerms.quality?.newEntry || !!userPerms.quality?.editEntry || !!userPerms.quality?.deleteEntry || !!userPerms.quality?.exportExcel)) ||
+      (activeTab === 'stock' && (!!userPerms.stockManagement?.enabled || !!userPerms.stockManagement?.view || !!userPerms.stockManagement?.manageCatalog || !!userPerms.stockManagement?.manageEntries || !!userPerms.stockManagement?.closeDay)) ||
       (activeTab === 'projection' && userPerms.projection.enabled);
 
     if (!isTabAllowed) {
@@ -17808,6 +17814,30 @@ Atenciosamente,
                       </button>
                     )}
 
+                    {/* Gestão de Estoque */}
+                    {(isAdmin || !!userPerms.stockManagement?.enabled || !!userPerms.stockManagement?.view || !!userPerms.stockManagement?.manageCatalog || !!userPerms.stockManagement?.manageEntries || !!userPerms.stockManagement?.closeDay) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('stock');
+                          setIsMainMenuOpen(false);
+                        }}
+                        className={`w-full flex items-center justify-between px-3.5 py-3 rounded-2xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer ${
+                          activeTab === 'stock'
+                            ? 'bg-[#005A7D] text-white shadow-md shadow-cyan-700/25'
+                            : 'text-slate-700 hover:bg-cyan-50 hover:text-[#005A7D]'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3">
+                          <Boxes size={18} className={activeTab === 'stock' ? 'text-[#C5F028]' : 'text-[#005A7D]'} />
+                          <span>Gestão de Estoque</span>
+                        </div>
+                        {activeTab === 'stock' && (
+                          <span className="text-[9px] bg-white/20 px-2 py-0.5 rounded-full uppercase font-bold">Ativo</span>
+                        )}
+                      </button>
+                    )}
+
                     {/* Gestão Visual */}
                     {(isAdmin || userPerms.projection.enabled) && (
                       <button
@@ -18387,6 +18417,9 @@ Atenciosamente,
                 }}
                 onNavigateQuality={() => {
                   setActiveTab('quality');
+                }}
+                onNavigateStock={() => {
+                  setActiveTab('stock');
                 }}
                 onNavigateProjection={() => {
                   setActiveTab('projection');
@@ -29325,6 +29358,20 @@ Atenciosamente,
               isReadOnly={isReadOnlyAccount}
             />
           </React.Suspense>
+        )}
+
+        {activeTab === 'stock' && (
+          <ErrorBoundary inline fallbackTitle="Gestão de Estoque temporariamente indisponível">
+            <React.Suspense fallback={null}>
+              <StockManagementTab
+                productionData={productionData}
+                currentUserName={loggedUser?.name || 'Usuário'}
+                isAdmin={isAdmin}
+                isReadOnlyAccount={isReadOnlyAccount}
+                stockPermissions={userPerms.stockManagement}
+              />
+            </React.Suspense>
+          </ErrorBoundary>
         )}
 
         {(activeTab === 'projection' || isScreensaverActive || isTvProjectionActive) && (
