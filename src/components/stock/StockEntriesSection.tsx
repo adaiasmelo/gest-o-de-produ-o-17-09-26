@@ -18,7 +18,15 @@ import {
   StockEntryType,
 } from '../../types/stockManagement';
 import { MaterialLotSelector } from './MaterialLotSelector';
-import { formatDateBR, formatKg, getLocalIsoDate } from '../../utils/stockManagementCalculations';
+import {
+  formatDateBR,
+  formatKg,
+  formatStockQty,
+  getLocalIsoDate,
+  isKgUnit,
+  normalizeUnit,
+  STOCK_GLOBAL_CUTOFF_DATE,
+} from '../../utils/stockManagementCalculations';
 import { StockInfoTooltip } from './StockInfoTooltip';
 
 interface StockEntriesSectionProps {
@@ -66,14 +74,15 @@ export const StockEntriesSection: React.FC<StockEntriesSectionProps> = ({
   onSaveEntry,
   onDeleteEntry,
 }) => {
-  const [dateFrom, setDateFrom] = useState(getLocalIsoDate(-30));
-  const [dateTo, setDateTo] = useState(getLocalIsoDate(0));
+  const initialToday = getLocalIsoDate(0) < STOCK_GLOBAL_CUTOFF_DATE ? STOCK_GLOBAL_CUTOFF_DATE : getLocalIsoDate(0);
+  const [dateFrom, setDateFrom] = useState(STOCK_GLOBAL_CUTOFF_DATE);
+  const [dateTo, setDateTo] = useState(initialToday);
   const [materialFilter, setMaterialFilter] = useState('ALL');
   const [typeFilter, setTypeFilter] = useState<'ALL' | StockEntryType>('ALL');
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState<StockMovementEntry | null>(null);
-  const [formDate, setFormDate] = useState(getLocalIsoDate(0));
+  const [formDate, setFormDate] = useState(initialToday);
   const [formType, setFormType] = useState<StockEntryType>('entrada_externa');
   const [formMaterialId, setFormMaterialId] = useState('');
   const [formLotId, setFormLotId] = useState('');
@@ -92,6 +101,7 @@ export const StockEntriesSection: React.FC<StockEntriesSectionProps> = ({
   const filteredEntries = useMemo(() => {
     return [...entries]
       .filter((e) => {
+        if (e.date < STOCK_GLOBAL_CUTOFF_DATE) return false;
         if (dateFrom && e.date < dateFrom) return false;
         if (dateTo && e.date > dateTo) return false;
         if (materialFilter !== 'ALL' && e.materialId !== materialFilter) return false;
@@ -106,17 +116,26 @@ export const StockEntriesSection: React.FC<StockEntriesSectionProps> = ({
     let ret = 0;
     let adj = 0;
     filteredEntries.forEach((e) => {
+      const liveMat = materials.find((m) => m.id === e.materialId);
+      const unit = liveMat?.unit || e.unitSnapshot || 'kg';
+      if (!isKgUnit(unit)) return;
       if (e.type === 'entrada_externa') ext += e.quantityKg;
       else if (e.type === 'retorno_erema') ret += e.quantityKg;
       else if (e.type === 'ajuste_autorizado') adj += e.quantityKg;
     });
     return { ext, ret, adj };
-  }, [filteredEntries]);
+  }, [filteredEntries, materials]);
+
+  const selectedFormMaterial = useMemo(
+    () => materials.find((m) => m.id === formMaterialId) || null,
+    [materials, formMaterialId]
+  );
+  const selectedFormUnit = normalizeUnit(selectedFormMaterial?.unit);
 
   const openNewModal = (presetType: StockEntryType = 'entrada_externa') => {
     const firstActive = materials.find((m) => m.active);
     setEditingEntry(null);
-    setFormDate(getLocalIsoDate(0));
+    setFormDate(initialToday);
     setFormType(presetType);
     setFormMaterialId(firstActive?.id || '');
     setFormLotId('');
@@ -357,6 +376,7 @@ export const StockEntriesSection: React.FC<StockEntriesSectionProps> = ({
             <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">Data inicial</label>
             <input
               type="date"
+              min={STOCK_GLOBAL_CUTOFF_DATE}
               value={dateFrom}
               onChange={(e) => setDateFrom(e.target.value)}
               className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-800 outline-none focus:border-[#005A7D]"
@@ -414,7 +434,7 @@ export const StockEntriesSection: React.FC<StockEntriesSectionProps> = ({
                 <th className="py-3 px-4">Tipo</th>
                 <th className="py-3 px-4">Material (Vínculo Histórico)</th>
                 <th className="py-3 px-3">Lote</th>
-                <th className="py-3 px-4 text-right">Qtd. (kg)</th>
+                <th className="py-3 px-4 text-right">Qtd.</th>
                 <th className="py-3 px-4">Origem / Fornecedor / NF</th>
                 <th className="py-3 px-4">Responsável / Motivo</th>
                 <th className="py-3 px-4 text-right">Ações</th>
@@ -461,7 +481,7 @@ export const StockEntriesSection: React.FC<StockEntriesSectionProps> = ({
                       <td className="py-3 px-4 text-right font-mono tabular-nums font-black whitespace-nowrap">
                         <span className={entry.quantityKg < 0 ? 'text-rose-600' : 'text-emerald-700'}>
                           {entry.quantityKg > 0 ? '+' : ''}
-                          {formatKg(entry.quantityKg)}
+                          {formatStockQty(entry.quantityKg, liveMat?.unit || entry.unitSnapshot)}
                         </span>
                       </td>
                       <td className="py-3 px-4">
@@ -562,6 +582,7 @@ export const StockEntriesSection: React.FC<StockEntriesSectionProps> = ({
                   <input
                     type="date"
                     required
+                    min={STOCK_GLOBAL_CUTOFF_DATE}
                     value={formDate}
                     onChange={(e) => setFormDate(e.target.value)}
                     className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-xs font-mono font-bold text-slate-900 outline-none focus:border-[#005A7D]"
@@ -596,7 +617,7 @@ export const StockEntriesSection: React.FC<StockEntriesSectionProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
-                    Quantidade (kg) *
+                    Quantidade ({selectedFormUnit}) *
                   </label>
                   <input
                     type="number"
@@ -713,7 +734,7 @@ export const StockEntriesSection: React.FC<StockEntriesSectionProps> = ({
                 <p className="text-xs text-slate-600 mt-1">
                   Esta ação removerá apenas este lançamento da aba Gestão de Estoque (
                   <strong>{confirmDelete.materialNameSnapshot}</strong> ·{' '}
-                  <strong>{formatKg(confirmDelete.quantityKg)}</strong> em{' '}
+                  <strong>{formatStockQty(confirmDelete.quantityKg, confirmDelete.unitSnapshot)}</strong> em{' '}
                   <strong>{formatDateBR(confirmDelete.date)}</strong>) e ficará registrada na auditoria.
                 </p>
               </div>

@@ -412,38 +412,188 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
     };
   }, [isStandaloneTv]);
 
-  // Screen Wake Lock API leve (zero requisições de rede) para manter a tela ativa quando o navegador suporta
+  // Proteção contra protetor de tela / suspensão em /tv e projeção:
+  // 1) Screen Wake Lock API com reacquisição em release/visibilitychange/focus/pageshow/webOSRelaunch
+  // 2) Fallback de vídeo local (/tv-keepawake.mp4) SOMENTE quando /tv está aberto diretamente
+  //    no navegador da Smart TV (top-level, fora do iframe da casca webOS IPK) para nunca disputar
+  //    o decodificador de hardware único do webOS com a casca gestao-tv-ipk.
   useEffect(() => {
     let wakeLockSentinel: any = null;
     let disposed = false;
+    let reacquireTimer: number | null = null;
+    let tvFallbackVideo: HTMLVideoElement | null = null;
+    let tvWatchdogId: number | null = null;
+    let lastFallbackTime = -1;
+
+    const isDocVisible = () =>
+      typeof document === 'undefined' ||
+      !document.visibilityState ||
+      document.visibilityState === 'visible';
 
     const requestWakeLock = async () => {
-      if (disposed) return;
+      if (disposed || !isDocVisible()) return;
       try {
         const nav = navigator as any;
-        if (nav?.wakeLock?.request && document.visibilityState === 'visible') {
-          wakeLockSentinel = await nav.wakeLock.request('screen');
+        if (!nav?.wakeLock?.request) return;
+        if (wakeLockSentinel && !wakeLockSentinel.released) return;
+        const sentinel = await nav.wakeLock.request('screen');
+        if (disposed) {
+          if (sentinel && typeof sentinel.release === 'function') {
+            sentinel.release().catch(() => {});
+          }
+          return;
+        }
+        wakeLockSentinel = sentinel;
+        if (sentinel && typeof sentinel.addEventListener === 'function') {
+          sentinel.addEventListener('release', () => {
+            if (wakeLockSentinel === sentinel) {
+              wakeLockSentinel = null;
+            }
+            if (!disposed && isDocVisible()) {
+              if (reacquireTimer !== null) window.clearTimeout(reacquireTimer);
+              reacquireTimer = window.setTimeout(() => {
+                requestWakeLock();
+              }, 1500);
+            }
+          });
         }
       } catch {}
     };
 
-    requestWakeLock();
+    const isTopLevelWindow = (() => {
+      try {
+        return window.self === window.top;
+      } catch {
+        return false;
+      }
+    })();
 
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        requestWakeLock();
+    const isSmartTvBrowser =
+      typeof navigator !== 'undefined' &&
+      /(web0s|webos|netcast|tizen|smart-?tv|lg browser)/i.test(navigator.userAgent || '');
+
+    const playFallbackVideo = (preferUnmuted: boolean) => {
+      if (!tvFallbackVideo || disposed || !isDocVisible()) return;
+      try {
+        tvFallbackVideo.loop = true;
+        if (preferUnmuted) {
+          tvFallbackVideo.muted = false;
+          tvFallbackVideo.volume = 0.01;
+        } else {
+          tvFallbackVideo.muted = true;
+        }
+        const p = tvFallbackVideo.play();
+        if (p && typeof p.catch === 'function') {
+          p.catch(() => {
+            if (preferUnmuted && tvFallbackVideo && !disposed) {
+              tvFallbackVideo.muted = true;
+              tvFallbackVideo.play().catch(() => {});
+            }
+          });
+        }
+      } catch {}
+    };
+
+    if (effectiveStandaloneTv && isTopLevelWindow && isSmartTvBrowser && typeof document !== 'undefined') {
+      try {
+        const v = document.createElement('video');
+        v.id = 'tv-browser-keepawake';
+        v.src = '/tv-keepawake.mp4';
+        v.autoplay = true;
+        v.loop = true;
+        v.muted = true;
+        v.playsInline = true;
+        v.preload = 'auto';
+        v.setAttribute('aria-hidden', 'true');
+        v.setAttribute('playsinline', '');
+        v.setAttribute('disablepictureinpicture', '');
+        v.style.cssText =
+          'position:fixed;top:0;left:0;width:100%;height:100%;object-fit:fill;z-index:0;pointer-events:none;background:#003E58;';
+        v.addEventListener('timeupdate', () => {
+          try {
+            if (v.duration && isFinite(v.duration) && v.duration > 5 && v.currentTime >= v.duration - 1.0) {
+              v.currentTime = 0.05;
+            }
+          } catch {}
+        });
+        const onRecover = () => playFallbackVideo(false);
+        v.addEventListener('pause', onRecover);
+        v.addEventListener('ended', () => {
+          try { v.currentTime = 0.05; } catch {}
+          onRecover();
+        });
+        v.addEventListener('stalled', onRecover);
+        v.addEventListener('error', () => {
+          try {
+            v.load();
+            playFallbackVideo(false);
+          } catch {}
+        });
+        document.body.insertBefore(v, document.body.firstChild);
+        tvFallbackVideo = v;
+        playFallbackVideo(false);
+
+        tvWatchdogId = window.setInterval(() => {
+          if (!tvFallbackVideo || disposed || !isDocVisible()) return;
+          const cur = Number(tvFallbackVideo.currentTime || 0);
+          const progressed = lastFallbackTime >= 0 && Math.abs(cur - lastFallbackTime) >= 0.05;
+          lastFallbackTime = cur;
+          if (tvFallbackVideo.paused || tvFallbackVideo.ended || tvFallbackVideo.readyState < 2 || !progressed) {
+            playFallbackVideo(!tvFallbackVideo.muted);
+          }
+        }, 20000);
+      } catch {}
+    }
+
+    const activateKeepAwake = (preferUnmuted = false) => {
+      if (disposed || !isDocVisible()) return;
+      requestWakeLock();
+      if (tvFallbackVideo) {
+        playFallbackVideo(preferUnmuted);
       }
     };
 
+    activateKeepAwake(false);
+
+    const handleVisibility = () => {
+      if (isDocVisible()) {
+        activateKeepAwake(false);
+      }
+    };
+    const handleFocusOrShow = () => activateKeepAwake(false);
+    const handleRelaunch = () => activateKeepAwake(true);
+    const handleInteraction = () => activateKeepAwake(true);
+
     document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', handleFocusOrShow);
+    window.addEventListener('pageshow', handleFocusOrShow);
+    document.addEventListener('webOSRelaunch', handleRelaunch);
+    window.addEventListener('keydown', handleInteraction, { passive: true });
+    window.addEventListener('pointerdown', handleInteraction, { passive: true });
+
     return () => {
       disposed = true;
+      if (reacquireTimer !== null) window.clearTimeout(reacquireTimer);
+      if (tvWatchdogId !== null) window.clearInterval(tvWatchdogId);
       document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', handleFocusOrShow);
+      window.removeEventListener('pageshow', handleFocusOrShow);
+      document.removeEventListener('webOSRelaunch', handleRelaunch);
+      window.removeEventListener('keydown', handleInteraction);
+      window.removeEventListener('pointerdown', handleInteraction);
       if (wakeLockSentinel && typeof wakeLockSentinel.release === 'function') {
         wakeLockSentinel.release().catch(() => {});
       }
+      if (tvFallbackVideo) {
+        try {
+          tvFallbackVideo.pause();
+          tvFallbackVideo.removeAttribute('src');
+          tvFallbackVideo.load();
+          tvFallbackVideo.remove();
+        } catch {}
+      }
     };
-  }, []);
+  }, [effectiveStandaloneTv]);
 
   // Protetor de tela: fechar/acordar ao detectar qualquer ação do usuário no computador
   useEffect(() => {

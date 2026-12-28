@@ -145,7 +145,7 @@ export interface StockDailyClosingMaterialLine {
   lotId?: string;
   lotNumber?: string;
   initialKg: number;
-  initialSource: 'fechamento_anterior' | 'zero_inicial';
+  initialSource: 'fechamento_anterior' | 'zero_inicial' | 'saldo_inicial_oficial';
   externalEntriesKg: number;
   eremaReturnKg: number;
   authorizedAdjustmentsKg: number;

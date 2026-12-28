@@ -22,7 +22,7 @@ import {
   StockMaterialRole,
 } from '../../types/stockManagement';
 import { ExtruderInsumoKey } from '../../types';
-import { formatDateBR, formatKg, getLocalIsoDate } from '../../utils/stockManagementCalculations';
+import { formatDateBR, formatStockQty, getLocalIsoDate } from '../../utils/stockManagementCalculations';
 import { StockInfoTooltip } from './StockInfoTooltip';
 
 interface StockCatalogSectionProps {
@@ -608,7 +608,7 @@ export const StockCatalogSection: React.FC<StockCatalogSectionProps> = ({
                       </td>
                       <td className="py-2.5 px-2.5 text-center font-mono text-slate-600">{mat.unit || 'kg'}</td>
                       <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
-                        {formatKg(mat.minStock)}
+                        {formatStockQty(mat.minStock, mat.unit)}
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono tabular-nums font-bold whitespace-nowrap">
                         <span
@@ -620,7 +620,7 @@ export const StockCatalogSection: React.FC<StockCatalogSectionProps> = ({
                                 : 'text-slate-900'
                           }
                         >
-                          {formatKg(currentKg)}
+                          {formatStockQty(currentKg, mat.unit)}
                         </span>
                       </td>
                       <td className="py-2.5 px-3">
@@ -814,7 +814,7 @@ export const StockCatalogSection: React.FC<StockCatalogSectionProps> = ({
                 </div>
                 <div>
                   <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
-                    Estoque Mínimo (kg)
+                    Estoque Mínimo ({formUnit || 'kg'})
                   </label>
                   <input
                     type="number"
@@ -1104,7 +1104,7 @@ export const StockCatalogSection: React.FC<StockCatalogSectionProps> = ({
                               {lot.expiryDate ? formatDateBR(lot.expiryDate) : '—'}
                             </td>
                             <td className="py-2.5 px-3 text-right font-mono tabular-nums font-bold text-slate-800">
-                              {formatKg(lot.quantityKg)}
+                              {formatStockQty(lot.quantityKg, lotsMaterial.unit)}
                             </td>
                             <td className="py-2.5 px-3 text-center">
                               <span

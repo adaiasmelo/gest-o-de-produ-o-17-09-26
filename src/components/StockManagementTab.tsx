@@ -52,6 +52,9 @@ import {
   formatDateBR,
   formatKg,
   formatPct,
+  formatStockQty,
+  getLocalIsoDate,
+  STOCK_GLOBAL_CUTOFF_DATE,
 } from '../utils/stockManagementCalculations';
 import { StockCatalogSection } from './stock/StockCatalogSection';
 import { StockReplenishmentSection } from './stock/StockReplenishmentSection';
@@ -268,7 +271,7 @@ export const StockManagementTab: React.FC<StockManagementTabProps> = ({
         isNew ? 'entrada_criada' : 'entrada_editada',
         entry.id,
         entry.materialNameSnapshot,
-        `${formatDateBR(entry.date)} · ${entry.type} · ${formatKg(entry.quantityKg)}${
+        `${formatDateBR(entry.date)} · ${entry.type} · ${formatStockQty(entry.quantityKg, entry.unitSnapshot)}${
           entry.reason ? ` · Motivo: ${entry.reason}` : ''
         }`
       );
@@ -285,7 +288,7 @@ export const StockManagementTab: React.FC<StockManagementTabProps> = ({
         'entrada_excluida',
         entry.id,
         entry.materialNameSnapshot,
-        `${formatDateBR(entry.date)} · ${entry.type} · ${formatKg(entry.quantityKg)}`
+        `${formatDateBR(entry.date)} · ${entry.type} · ${formatStockQty(entry.quantityKg, entry.unitSnapshot)}`
       );
       return { ...prev, entries: nextEntries, auditLogs: nextLogs };
     });
@@ -643,25 +646,35 @@ export const StockManagementTab: React.FC<StockManagementTabProps> = ({
             <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
               <div className="flex items-center justify-between">
                 <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 block">
-                  Estoque Atual Total
+                  Estoque Atual Total (kg)
                 </span>
                 <StockInfoTooltip
-                  title="Estoque Atual Total"
-                  description="Soma consolidada do saldo estimado de todas as matérias-primas e insumos ativos cadastrados na fábrica (em kg)."
-                  calculation="Último fechamento físico auditado + Entradas posteriores − Consumos posteriores + Retornos EREMA."
-                  source="Último fechamento diário auditado acrescido de movimentações e apontamentos integrados."
-                  interpretation="Representa a massa física total controlada no pátio e silos. Acompanhe para evitar ruptura de produção ou capital imobilizado excessivo."
+                  title="Estoque Atual Total (kg)"
+                  description="Soma consolidada em kg de todas as matérias-primas e materiais controlados em massa (itens em unidade, como Tubete, são exibidos separadamente e não entram na soma em kg)."
+                  calculation="Saldo inicial oficial (28/12) / Último fechamento físico + Entradas posteriores − Consumo da produção (a partir de 29/12, usando produção do dia anterior) + Retornos EREMA."
+                  source="Último fechamento oficial auditado acrescido de movimentações e apontamentos integrados."
+                  interpretation="Representa a massa física total controlada em kg. Itens por unidade (ex.: Tubete em un) aparecem indicados à parte."
                   align="left"
                 />
               </div>
               <div className="text-xl font-mono tabular-nums font-black text-[#003E58] mt-1">
                 {formatKg(overview.totalCurrentStockKg)}
               </div>
-              <span className="text-[10px] text-slate-500">
+              <span className="text-[10px] text-slate-500 block">
                 {overview.latestClosing
-                  ? `Base ${formatDateBR(overview.latestClosing.date)} + mov.`
+                  ? overview.latestClosing.date === STOCK_GLOBAL_CUTOFF_DATE && getLocalIsoDate(0) <= STOCK_GLOBAL_CUTOFF_DATE
+                    ? `Saldo inicial oficial ${formatDateBR(overview.latestClosing.date)}`
+                    : `Base ${formatDateBR(overview.latestClosing.date)} + mov.`
                   : 'Aguardando contagem inicial'}
               </span>
+              {overview.nonKgActiveItems.length > 0 && (
+                <span className="text-[10px] font-mono font-bold text-[#005A7D] block mt-0.5">
+                  +{' '}
+                  {overview.nonKgActiveItems
+                    .map((i) => `${formatStockQty(i.qty, i.unit)} (${i.name.split(' ')[0]})`)
+                    .join(' · ')}
+                </span>
+              )}
             </div>
 
             <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
@@ -765,7 +778,11 @@ export const StockManagementTab: React.FC<StockManagementTabProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      setClosingTargetDate(overview.yesterdayIso);
+                      const fallbackDate =
+                        getLocalIsoDate(0) < STOCK_GLOBAL_CUTOFF_DATE
+                          ? STOCK_GLOBAL_CUTOFF_DATE
+                          : getLocalIsoDate(0);
+                      setClosingTargetDate(fallbackDate);
                       setActiveSub('closing');
                     }}
                     className="text-[11px] font-bold text-[#005A7D] hover:underline cursor-pointer"
@@ -1062,8 +1079,8 @@ export const StockManagementTab: React.FC<StockManagementTabProps> = ({
                           </span>
                           <StockInfoTooltip
                             title={kpi.material.name}
-                            description={`Saldo estimado do item ${kpi.material.code || ''} (${kpi.material.category}). Estoque de segurança mínimo: ${formatKg(kpi.material.minStockKg)}.`}
-                            calculation="Último fechamento físico auditado + Entradas registradas − Consumos de ordens e complementos."
+                            description={`Saldo estimado do item ${kpi.material.code || ''} (${kpi.material.category}). Estoque de segurança mínimo: ${formatStockQty(kpi.material.minStock, kpi.material.unit)}.`}
+                            calculation="Saldo inicial / último fechamento físico auditado + Entradas registradas − Consumos de ordens (D-1 a partir de 29/12) e complementos."
                             source={kpi.sourceLabel}
                             interpretation={
                               kpi.negative
@@ -1083,7 +1100,7 @@ export const StockManagementTab: React.FC<StockManagementTabProps> = ({
                             kpi.negative ? 'text-rose-700' : 'text-slate-900'
                           }`}
                         >
-                          {formatKg(kpi.currentKg)}
+                          {formatStockQty(kpi.currentKg, kpi.material.unit)}
                         </span>
                         <span className="text-[10px] text-slate-500 truncate">{kpi.material.category}</span>
                       </div>
@@ -1123,8 +1140,11 @@ export const StockManagementTab: React.FC<StockManagementTabProps> = ({
         <StockReplenishmentSection
           materials={dataset.materials}
           entries={dataset.entries}
+          closings={dataset.closings}
           productionData={productionData}
           consumptionComplements={dataset.consumptionComplements}
+          outputComplements={dataset.outputComplements}
+          eremaRecords={dataset.eremaRecords}
           canEdit={canEdit}
           currentUserName={currentUserName}
           onSaveReplenishment={(entry, syncLotToCatalog) =>

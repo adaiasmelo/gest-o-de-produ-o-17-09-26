@@ -36,7 +36,10 @@ import {
   formatDateBR,
   formatKg,
   formatPct,
+  formatStockQty,
   getLocalIsoDate,
+  isKgUnit,
+  STOCK_GLOBAL_CUTOFF_DATE,
 } from '../../utils/stockManagementCalculations';
 import { StockInfoTooltip } from './StockInfoTooltip';
 
@@ -55,9 +58,10 @@ export const StockHistoryAndComplianceSection: React.FC<StockHistoryAndComplianc
   onSaveConfig,
   onOpenClosingDate,
 }) => {
-  // Filtros do Histórico Diário
-  const [dateFrom, setDateFrom] = useState(getLocalIsoDate(-30));
-  const [dateTo, setDateTo] = useState(getLocalIsoDate(0));
+  // Filtros do Histórico Diário (a partir da data inicial oficial 28/12/2026)
+  const initialToday = getLocalIsoDate(0) < STOCK_GLOBAL_CUTOFF_DATE ? STOCK_GLOBAL_CUTOFF_DATE : getLocalIsoDate(0);
+  const [dateFrom, setDateFrom] = useState(STOCK_GLOBAL_CUTOFF_DATE);
+  const [dateTo, setDateTo] = useState(initialToday);
   const [materialQuery, setMaterialQuery] = useState('');
   const [verdictFilter, setVerdictFilter] = useState<'ALL' | 'BATEU' | 'ATENCAO' | 'NAO_BATEU'>('ALL');
   const [selectedClosing, setSelectedClosing] = useState<StockDailyClosing | null>(null);
@@ -77,6 +81,7 @@ export const StockHistoryAndComplianceSection: React.FC<StockHistoryAndComplianc
     const mq = materialQuery.trim().toLowerCase();
     return [...(dataset.closings || [])]
       .filter((c) => {
+        if (c.date < STOCK_GLOBAL_CUTOFF_DATE) return false;
         if (dateFrom && c.date < dateFrom) return false;
         if (dateTo && c.date > dateTo) return false;
         if (verdictFilter !== 'ALL' && c.massBalance.verdict !== verdictFilter) return false;
@@ -100,7 +105,7 @@ export const StockHistoryAndComplianceSection: React.FC<StockHistoryAndComplianc
           ? c.lines.filter((l) =>
               `${l.materialCode} ${l.materialName} ${l.materialCategory}`.toLowerCase().includes(mq)
             )
-          : c.lines;
+          : c.lines.filter((l) => isKgUnit(l.unit));
 
         const theoretical = Number(
           matchedLines.reduce((s, l) => s + (Number(l.theoreticalFinalKg) || 0), 0).toFixed(2)
@@ -150,7 +155,9 @@ export const StockHistoryAndComplianceSection: React.FC<StockHistoryAndComplianc
       'Fechado Em',
     ];
     const rows = filteredClosings.map((c) => {
-      const theoTotal = c.lines.reduce((s, l) => s + l.theoreticalFinalKg, 0);
+      const theoTotal = c.lines
+        .filter((l) => isKgUnit(l.unit))
+        .reduce((s, l) => s + l.theoreticalFinalKg, 0);
       return [
         c.date,
         c.status.toUpperCase(),
@@ -570,6 +577,7 @@ export const StockHistoryAndComplianceSection: React.FC<StockHistoryAndComplianc
             <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">Data inicial</label>
             <input
               type="date"
+              min={STOCK_GLOBAL_CUTOFF_DATE}
               value={dateFrom}
               onChange={(e) => setDateFrom(e.target.value)}
               className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs outline-none focus:border-[#005A7D]"
@@ -710,7 +718,9 @@ export const StockHistoryAndComplianceSection: React.FC<StockHistoryAndComplianc
                 </tr>
               ) : (
                 filteredClosings.map((c) => {
-                  const theoTotal = c.lines.reduce((s, l) => s + l.theoreticalFinalKg, 0);
+                  const theoTotal = c.lines
+                    .filter((l) => isKgUnit(l.unit))
+                    .reduce((s, l) => s + l.theoreticalFinalKg, 0);
                   return (
                     <tr
                       key={c.id}
@@ -918,37 +928,44 @@ export const StockHistoryAndComplianceSection: React.FC<StockHistoryAndComplianc
                     {selectedClosing.lines.map((l) => (
                       <tr key={l.materialId}>
                         <td className="py-2 px-3">
-                          <div className="font-bold text-slate-900">{l.materialName}</div>
+                          <div className="font-bold text-slate-900 flex items-center gap-1.5 flex-wrap">
+                            <span>{l.materialName}</span>
+                            {!isKgUnit(l.unit) && (
+                              <span className="px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-700 text-[9px] font-black uppercase">
+                                {l.unit} · fora do total kg
+                              </span>
+                            )}
+                          </div>
                           <div className="text-[10px] font-mono text-slate-500">
                             {l.materialCode || 'Sem código'} · {l.materialCategory}
                             {l.lotNumber ? ` · Lote ${l.lotNumber}` : ''}
                           </div>
                         </td>
-                        <td className="py-2 px-2.5 text-right font-mono">{formatKg(l.initialKg)}</td>
+                        <td className="py-2 px-2.5 text-right font-mono">{formatStockQty(l.initialKg, l.unit)}</td>
                         <td className="py-2 px-2.5 text-right font-mono text-emerald-700">
-                          {l.externalEntriesKg > 0 ? `+${formatKg(l.externalEntriesKg)}` : '—'}
+                          {l.externalEntriesKg > 0 ? `+${formatStockQty(l.externalEntriesKg, l.unit)}` : '—'}
                         </td>
                         <td className="py-2 px-2.5 text-right font-mono text-cyan-800">
                           {l.systemRole === 'ecob_pendente'
                             ? l.machineFlowInKg > 0
-                              ? `+${formatKg(l.machineFlowInKg)}`
+                              ? `+${formatStockQty(l.machineFlowInKg, l.unit)}`
                               : '—'
                             : l.eremaReturnKg > 0
-                              ? `+${formatKg(l.eremaReturnKg)}`
+                              ? `+${formatStockQty(l.eremaReturnKg, l.unit)}`
                               : '—'}
                         </td>
                         <td className="py-2 px-2.5 text-right font-mono">
-                          {l.machineFlowOutKg > 0 ? `-${formatKg(l.machineFlowOutKg)}` : '—'}
+                          {l.machineFlowOutKg > 0 ? `-${formatStockQty(l.machineFlowOutKg, l.unit)}` : '—'}
                         </td>
                         <td className="py-2 px-2.5 text-right font-mono font-bold text-[#003E58]">
-                          {formatKg(l.theoreticalFinalKg)}
+                          {formatStockQty(l.theoreticalFinalKg, l.unit)}
                         </td>
                         <td className="py-2 px-2.5 text-right font-mono font-bold text-slate-900">
-                          {formatKg(l.physicalCountKg)}
+                          {formatStockQty(l.physicalCountKg, l.unit)}
                         </td>
                         <td className="py-2 px-3 text-right font-mono font-bold">
                           {l.differenceKg !== null
-                            ? `${l.differenceKg > 0 ? '+' : ''}${formatKg(l.differenceKg)}`
+                            ? `${l.differenceKg > 0 ? '+' : ''}${formatStockQty(l.differenceKg, l.unit)}`
                             : '—'}
                         </td>
                       </tr>

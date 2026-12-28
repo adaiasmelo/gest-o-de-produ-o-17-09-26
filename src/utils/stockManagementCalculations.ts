@@ -17,7 +17,8 @@ import {
 } from '../types/stockManagement';
 import { parseRecipePercent, hasExtruderRecipeData } from '../components/ExtruderRecipeSection';
 
-export const STOCK_GLOBAL_CUTOFF_DATE = '2026-12-26';
+/** Data inicial oficial do controle de estoque (contagem física 28/12/2026 = saldo inicial) */
+export const STOCK_GLOBAL_CUTOFF_DATE = '2026-12-28';
 
 export function getLocalIsoDate(offsetDays = 0): string {
   const d = new Date();
@@ -28,12 +29,57 @@ export function getLocalIsoDate(offsetDays = 0): string {
   return `${y}-${m}-${day}`;
 }
 
+/** Soma/subtrai dias de uma data ISO YYYY-MM-DD de forma segura em UTC (sem efeito de fuso/horário de verão). */
+export function shiftIsoDate(isoDate: string, deltaDays: number): string {
+  const parts = (isoDate || '').slice(0, 10).split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return isoDate;
+  const d = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + deltaDays));
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function normalizeUnit(unit?: string | null): string {
+  const u = (unit || 'kg').trim().toLowerCase();
+  if (!u || u === 'kg' || u === 'kgs' || u === 'quilo' || u === 'quilos') return 'kg';
+  if (u === 'un' || u === 'und' || u === 'unid' || u === 'unid.' || u === 'unidade' || u === 'unidades') {
+    return 'un';
+  }
+  return u;
+}
+
+export function isKgUnit(unit?: string | null): boolean {
+  return normalizeUnit(unit) === 'kg';
+}
+
 export function formatKg(val: number | null | undefined, decimals = 1): string {
   if (val === null || val === undefined || !Number.isFinite(val)) return '—';
   return `${val.toLocaleString('pt-BR', {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
   })} kg`;
+}
+
+export function formatStockQty(
+  val: number | null | undefined,
+  unit?: string | null,
+  decimals?: number
+): string {
+  if (val === null || val === undefined || !Number.isFinite(val)) return '—';
+  const norm = normalizeUnit(unit);
+  if (norm === 'un') {
+    const dec = decimals !== undefined ? decimals : Math.abs(val - Math.round(val)) < 0.001 ? 0 : 1;
+    return `${val.toLocaleString('pt-BR', {
+      minimumFractionDigits: dec,
+      maximumFractionDigits: dec,
+    })} un`;
+  }
+  const dec = decimals !== undefined ? decimals : 1;
+  return `${val.toLocaleString('pt-BR', {
+    minimumFractionDigits: dec,
+    maximumFractionDigits: dec,
+  })} ${norm}`;
 }
 
 export function formatPct(val: number | null | undefined): string {
@@ -62,7 +108,6 @@ export function findMaterialByRecipeKey(
   const normalizedKey = recipeKey === 'octeno' ? 'dosadores' : recipeKey;
   const direct = materials.find((m) => m.recipeKey === normalizedKey);
   if (direct) return direct;
-  // Fallback por papel/nome sem quebrar caso usuário tenha recriado o material
   if (normalizedKey === 'ecob_pendente') {
     return materials.find((m) => m.systemRole === 'ecob_pendente');
   }
@@ -91,14 +136,7 @@ export function findRecycledEremaMaterial(materials: StockMaterial[]): StockMate
 /**
  * Extrai linhas integradas de consumo de máquinas (Cast 1 / Cast 2 / outras extrusoras)
  * diretamente dos apontamentos de produção (SOMENTE LEITURA) + complementos manuais da aba de estoque.
- *
- * Regras:
- * - Se o apontamento tiver `recycledUsed > 0`, usa esse valor como consumo REAL de EcoB reciclado EREMA.
- * - Se o apontamento tiver `extruderRecipes` com % preenchidas, calcula consumo TEÓRICO POR RECEITA:
- *   kgTotalApontado = netWeight + ecoA + ecoBP + ecoBM (total de massa processada pela máquina).
- * - Se houver múltiplas receitas no mesmo turno, calcula a média normalizada das receitas preenchidas.
- * - Complementos manuais da aba de estoque são somados separadamente com motivo obrigatório,
- *   NUNCA alterando o apontamento original.
+ * Respeita estritamente o corte cronológico oficial (>= 28/12/2026).
  */
 export function buildIntegratedConsumption(
   productionData: ProductionEntry[],
@@ -116,10 +154,13 @@ export function buildIntegratedConsumption(
   const normFrom = dateFrom ? dateFrom.slice(0, 10) : '';
   const normTo = dateTo ? dateTo.slice(0, 10) : '';
 
+  if (normTo && normTo < STOCK_GLOBAL_CUTOFF_DATE) {
+    return { lines, entriesWithoutRecipe };
+  }
+
   const inRange = (date: string) => {
     if (!date) return false;
     const d = date.slice(0, 10);
-    // CORTE CRONOLÓGICO: estoque ignora totalmente apontamentos anteriores a 26/12/2026
     const minAllowed = normFrom
       ? normFrom < STOCK_GLOBAL_CUTOFF_DATE
         ? STOCK_GLOBAL_CUTOFF_DATE
@@ -147,7 +188,6 @@ export function buildIntegratedConsumption(
       ? entry.extruderRecipes.filter((r) => hasExtruderRecipeData(r))
       : [];
 
-    // 1. Consumo REAL de reciclado EREMA quando apontado diretamente no campo recycledUsed
     const recycledMat = findRecycledEremaMaterial(materials);
     if (realRecycledKg > 0 && recycledMat) {
       lines.push({
@@ -167,7 +207,6 @@ export function buildIntegratedConsumption(
       });
     }
 
-    // 2. Consumo TEÓRICO POR RECEITA das extrusoras
     if (filledRecipes.length > 0 && totalProducedBasisKg > 0) {
       const aggByKey: Record<string, { pctSum: number; lot?: string }> = {};
       let validRecipesCount = 0;
@@ -205,7 +244,6 @@ export function buildIntegratedConsumption(
           lot: v.lot,
         }));
 
-        // Se já existe consumo REAL de reciclado, evita duplicar reciclado na receita e distribui o saldo entre as demais resinas
         const remainingBasisKg =
           realRecycledKg > 0 ? Math.max(0, totalProducedBasisKg - realRecycledKg) : totalProducedBasisKg;
         const nonRecPctTotal =
@@ -218,7 +256,7 @@ export function buildIntegratedConsumption(
           .join(' + ');
 
         avgEntries.forEach(({ key, pct, lot }) => {
-          if (realRecycledKg > 0 && key === 'reciclado') return; // já computado como REAL
+          if (realRecycledKg > 0 && key === 'reciclado') return;
           const mat = findMaterialByRecipeKey(materials, key);
           if (!mat) return;
           const effectivePct =
@@ -256,7 +294,6 @@ export function buildIntegratedConsumption(
     }
   }
 
-  // 3. Complementos/correções manuais lançados na aba de Estoque (nunca alteram apontamento original)
   for (const comp of consumptionComplements || []) {
     if (!comp || !inRange(comp.date)) continue;
     const mat = materials.find((m) => m.id === comp.materialId);
@@ -284,7 +321,7 @@ export function buildIntegratedConsumption(
 
 /**
  * Extrai saídas/classificação do produzido (Acabado cliente, EcoA Curitiba, EcoB EREMA)
- * dos apontamentos existentes + complementos manuais da aba de estoque.
+ * dos apontamentos existentes + complementos manuais da aba de estoque (>= 28/12/2026).
  */
 export function buildIntegratedOutputs(
   productionData: ProductionEntry[],
@@ -293,15 +330,23 @@ export function buildIntegratedOutputs(
   dateTo?: string
 ): IntegratedOutputLine[] {
   const lines: IntegratedOutputLine[] = [];
+  const normFrom = dateFrom ? dateFrom.slice(0, 10) : '';
+  const normTo = dateTo ? dateTo.slice(0, 10) : '';
+
+  if (normTo && normTo < STOCK_GLOBAL_CUTOFF_DATE) {
+    return lines;
+  }
+
   const inRange = (date: string) => {
     if (!date) return false;
-    const minAllowed = dateFrom
-      ? dateFrom < STOCK_GLOBAL_CUTOFF_DATE
+    const d = date.slice(0, 10);
+    const minAllowed = normFrom
+      ? normFrom < STOCK_GLOBAL_CUTOFF_DATE
         ? STOCK_GLOBAL_CUTOFF_DATE
-        : dateFrom
+        : normFrom
       : STOCK_GLOBAL_CUTOFF_DATE;
-    if (date < minAllowed) return false;
-    if (dateTo && date > dateTo) return false;
+    if (d < minAllowed) return false;
+    if (normTo && d > normTo) return false;
     return true;
   };
 
@@ -358,7 +403,6 @@ export interface DailyEremaSummary {
   manualProducedKg: number;
   totalProducedEremaKg: number;
   ecoBFedRecordedKg: number;
-  /** Se o usuário não lançou EcoB alimentado explicitamente mas houve produção EREMA, assume alimentado = produzido até ser informado */
   effectiveEcoBFedKg: number;
   hasExplicitFedRecord: boolean;
   lossKg: number;
@@ -370,9 +414,10 @@ export function getDailyEremaSummary(
   productionData: ProductionEntry[],
   eremaRecords: StockEremaProcessRecord[]
 ): DailyEremaSummary {
-  if (date < STOCK_GLOBAL_CUTOFF_DATE) {
+  const d = (date || '').slice(0, 10);
+  if (!d || d < STOCK_GLOBAL_CUTOFF_DATE) {
     return {
-      date,
+      date: d,
       producedFromProductionEntriesKg: 0,
       manualProducedKg: 0,
       totalProducedEremaKg: 0,
@@ -386,13 +431,13 @@ export function getDailyEremaSummary(
 
   let producedFromProductionEntriesKg = 0;
   for (const entry of productionData || []) {
-    if (!entry || entry.date !== date) continue;
+    if (!entry || (entry.date || '').slice(0, 10) !== d) continue;
     if (entry.isNoWorkDay || entry.isStandaloneDowntime || entry.isMaintenanceEntry) continue;
     if (!isEremaMachine(entry.machine)) continue;
     producedFromProductionEntriesKg += Math.max(0, Number(entry.netWeight) || 0);
   }
 
-  const dayRecords = (eremaRecords || []).filter((r) => r.date === date);
+  const dayRecords = (eremaRecords || []).filter((r) => (r.date || '').slice(0, 10) === d);
   const ecoBFedRecordedKg = dayRecords.reduce((s, r) => s + Math.max(0, Number(r.ecoBFedKg) || 0), 0);
   const manualProducedKg = dayRecords.reduce((s, r) => s + Math.max(0, Number(r.manualProducedKg) || 0), 0);
   const totalProducedEremaKg = producedFromProductionEntriesKg + manualProducedKg;
@@ -404,12 +449,83 @@ export function getDailyEremaSummary(
     effectiveEcoBFedKg > 0 ? Number(((totalProducedEremaKg / effectiveEcoBFedKg) * 100).toFixed(2)) : null;
 
   return {
-    date,
+    date: d,
     producedFromProductionEntriesKg,
     manualProducedKg,
     totalProducedEremaKg,
     ecoBFedRecordedKg,
     effectiveEcoBFedKg,
+    hasExplicitFedRecord,
+    lossKg,
+    yieldPct,
+  };
+}
+
+/**
+ * Consolida a operação EREMA em um intervalo de datas [dateFrom, dateTo] inclusive (>= 28/12/2026),
+ * suportando tanto fechamentos diários (D-1) quanto períodos acumulados quando houver dias sem contagem.
+ */
+export function getRangeEremaSummary(
+  dateFrom: string,
+  dateTo: string,
+  productionData: ProductionEntry[],
+  eremaRecords: StockEremaProcessRecord[]
+): DailyEremaSummary {
+  const minD = dateFrom < STOCK_GLOBAL_CUTOFF_DATE ? STOCK_GLOBAL_CUTOFF_DATE : dateFrom;
+  if (!dateTo || dateTo < minD) {
+    return {
+      date: dateTo || minD,
+      producedFromProductionEntriesKg: 0,
+      manualProducedKg: 0,
+      totalProducedEremaKg: 0,
+      ecoBFedRecordedKg: 0,
+      effectiveEcoBFedKg: 0,
+      hasExplicitFedRecord: false,
+      lossKg: 0,
+      yieldPct: null,
+    };
+  }
+
+  const uniqueDates = new Set<string>();
+  (productionData || []).forEach((p) => {
+    const d = (p.date || '').slice(0, 10);
+    if (d && d >= minD && d <= dateTo && isEremaMachine(p.machine)) {
+      uniqueDates.add(d);
+    }
+  });
+  (eremaRecords || []).forEach((r) => {
+    const d = (r.date || '').slice(0, 10);
+    if (d && d >= minD && d <= dateTo) uniqueDates.add(d);
+  });
+
+  let producedFromProductionEntriesKg = 0;
+  let manualProducedKg = 0;
+  let totalProducedEremaKg = 0;
+  let ecoBFedRecordedKg = 0;
+  let effectiveEcoBFedKg = 0;
+  let hasExplicitFedRecord = false;
+
+  uniqueDates.forEach((d) => {
+    const s = getDailyEremaSummary(d, productionData, eremaRecords);
+    producedFromProductionEntriesKg += s.producedFromProductionEntriesKg;
+    manualProducedKg += s.manualProducedKg;
+    totalProducedEremaKg += s.totalProducedEremaKg;
+    ecoBFedRecordedKg += s.ecoBFedRecordedKg;
+    effectiveEcoBFedKg += s.effectiveEcoBFedKg;
+    if (s.hasExplicitFedRecord) hasExplicitFedRecord = true;
+  });
+
+  const lossKg = Number((effectiveEcoBFedKg - totalProducedEremaKg).toFixed(2));
+  const yieldPct =
+    effectiveEcoBFedKg > 0 ? Number(((totalProducedEremaKg / effectiveEcoBFedKg) * 100).toFixed(2)) : null;
+
+  return {
+    date: dateTo,
+    producedFromProductionEntriesKg: Number(producedFromProductionEntriesKg.toFixed(2)),
+    manualProducedKg: Number(manualProducedKg.toFixed(2)),
+    totalProducedEremaKg: Number(totalProducedEremaKg.toFixed(2)),
+    ecoBFedRecordedKg: Number(ecoBFedRecordedKg.toFixed(2)),
+    effectiveEcoBFedKg: Number(effectiveEcoBFedKg.toFixed(2)),
     hasExplicitFedRecord,
     lossKg,
     yieldPct,
@@ -459,7 +575,7 @@ export function evaluateDivergenceStatus(
 }
 
 /**
- * Busca o fechamento fechado imediatamente anterior à data `targetDate`.
+ * Busca o fechamento fechado imediatamente anterior à data `targetDate` (>= 28/12/2026).
  */
 export function findPreviousClosedDay(
   closings: StockDailyClosing[],
@@ -471,8 +587,14 @@ export function findPreviousClosedDay(
 }
 
 /**
- * Calcula a prévia (ou fechamento completo) de conferência de um dia específico `date`,
- * respeitando estritamente as fórmulas sem dupla contagem.
+ * Calcula a prévia (ou fechamento completo) de conferência de um dia específico `date`:
+ * - Antes de 28/12/2026: ignorado/zerado (sem divergência).
+ * - Em 28/12/2026: data inicial oficial do controle (contagem física = saldo inicial, sem desconto de produção no dia).
+ * - A partir de 29/12/2026:
+ *   - Desconto de consumo / produção / EREMA usa a produção do dia anterior (D-1).
+ *   - Se houver dias sem contagem/fechamento, acumula toda a produção desde a data do último fechamento
+ *     até o dia anterior à contagem atual (`[prevClosing.date, date - 1]`).
+ * - Itens em unidade (ex.: Tubete 'un') são conferidos individualmente na tabela, mas NÃO são somados nos totais em kg.
  */
 export function computeDailyClosingPreview(params: {
   date: string;
@@ -484,6 +606,8 @@ export function computeDailyClosingPreview(params: {
   lines: StockDailyClosingMaterialLine[];
   massBalance: StockMassBalanceSummary;
   previousClosingDate: string | null;
+  productionPeriodFrom: string | null;
+  productionPeriodTo: string | null;
   eremaSummary: DailyEremaSummary;
   outputsTotal: { acabadoKg: number; ecoAKg: number; ecoBKg: number; borraKg: number };
   consumptionTotalKg: number;
@@ -491,7 +615,7 @@ export function computeDailyClosingPreview(params: {
   const { date, dataset, productionData, physicalCountsByMaterialId, selectedLotsByMaterialId } = params;
   const { materials, entries, consumptionComplements, outputComplements, eremaRecords, closings, config } = dataset;
 
-  // Se a data de conferência for anterior ao corte 26/12/2026, retorna saldo zerado (histórico zerado)
+  // 1. Datas anteriores ao início oficial (28/12/2026): histórico zerado/ignorado
   if (date < STOCK_GLOBAL_CUTOFF_DATE) {
     return {
       lines: materials.map((m) => ({
@@ -532,6 +656,8 @@ export function computeDailyClosingPreview(params: {
         verdict: 'BATEU',
       },
       previousClosingDate: null,
+      productionPeriodFrom: null,
+      productionPeriodTo: null,
       eremaSummary: {
         date,
         producedFromProductionEntriesKg: 0,
@@ -548,35 +674,148 @@ export function computeDailyClosingPreview(params: {
     };
   }
 
+  // 2. Data inicial oficial (28/12/2026): contagem física lançada = saldo inicial (sem desconto de produção e sem divergência)
+  if (date === STOCK_GLOBAL_CUTOFF_DATE) {
+    const lines: StockDailyClosingMaterialLine[] = [];
+    let totalInitialKg = 0;
+    let totalPhysicalKg = 0;
+
+    for (const mat of materials) {
+      if (!mat.active && physicalCountsByMaterialId[mat.id] === undefined) continue;
+      const rawPhys = physicalCountsByMaterialId[mat.id];
+      const physicalCountKg =
+        rawPhys !== undefined && rawPhys !== null && Number.isFinite(rawPhys)
+          ? Number(rawPhys.toFixed(2))
+          : null;
+      const baseQty = physicalCountKg !== null ? physicalCountKg : 0;
+      const lotSel = selectedLotsByMaterialId?.[mat.id];
+
+      lines.push({
+        materialId: mat.id,
+        materialCode: mat.code,
+        materialName: mat.name,
+        materialCategory: mat.category,
+        unit: mat.unit || 'kg',
+        systemRole: mat.systemRole,
+        lotId: lotSel?.lotId,
+        lotNumber: lotSel?.lotNumber,
+        initialKg: baseQty,
+        initialSource: 'saldo_inicial_oficial',
+        externalEntriesKg: 0,
+        eremaReturnKg: 0,
+        authorizedAdjustmentsKg: 0,
+        machineFlowInKg: 0,
+        machineFlowOutKg: 0,
+        theoreticalFinalKg: baseQty,
+        physicalCountKg,
+        differenceKg: physicalCountKg !== null ? 0 : null,
+        differencePct: physicalCountKg !== null ? 0 : null,
+        status: physicalCountKg !== null ? 'ok' : 'atencao',
+        alertMessage: physicalCountKg !== null ? undefined : 'Contagem física pendente',
+      });
+
+      if (isKgUnit(mat.unit)) {
+        totalInitialKg += baseQty;
+        totalPhysicalKg += baseQty;
+      }
+    }
+
+    const roundedKg = Number(totalInitialKg.toFixed(2));
+    return {
+      lines,
+      massBalance: {
+        externalEntriesKg: 0,
+        initialTotalStockKg: roundedKg,
+        authorizedAdjustmentsKg: 0,
+        leftSideTotalKg: roundedKg,
+        acabadoKg: 0,
+        ecoAKg: 0,
+        ecoBGeneratedKg: 0,
+        ecoBFedEremaKg: 0,
+        eremaProducedKg: 0,
+        eremaLossKg: 0,
+        physicalFinalTotalStockKg: Number(totalPhysicalKg.toFixed(2)),
+        rightSideTotalKg: Number(totalPhysicalKg.toFixed(2)),
+        unexplainedDiffKg: 0,
+        unexplainedDiffPct: 0,
+        verdict: 'BATEU',
+      },
+      previousClosingDate: null,
+      productionPeriodFrom: null,
+      productionPeriodTo: null,
+      eremaSummary: {
+        date,
+        producedFromProductionEntriesKg: 0,
+        manualProducedKg: 0,
+        totalProducedEremaKg: 0,
+        ecoBFedRecordedKg: 0,
+        effectiveEcoBFedKg: 0,
+        hasExplicitFedRecord: false,
+        lossKg: 0,
+        yieldPct: null,
+      },
+      outputsTotal: { acabadoKg: 0, ecoAKg: 0, ecoBKg: 0, borraKg: 0 },
+      consumptionTotalKg: 0,
+    };
+  }
+
+  // 3. A partir de 29/12/2026:
+  //    - Janela de produção/consumo/EREMA = [prevClosing.date (ou 28/12), date - 1]
+  //    - Em dias consecutivos (ex.: 29/12 com fechamento em 28/12) -> exatamente produção de 28/12 (D-1)
+  //    - Havendo dias sem contagem (ex.: 31/12 com último fechamento em 28/12) -> acumula 28/12, 29/12 e 30/12
   const prevClosing = findPreviousClosedDay(closings, date);
+  const prodFrom = prevClosing ? prevClosing.date : STOCK_GLOBAL_CUTOFF_DATE;
+  const prodTo = shiftIsoDate(date, -1);
+  const hasValidProdWindow = prodTo >= prodFrom && prodTo >= STOCK_GLOBAL_CUTOFF_DATE;
 
-  // Saídas integradas do dia
-  const dayOutputs = buildIntegratedOutputs(productionData, outputComplements, date, date);
-  const acabadoKg = dayOutputs.reduce((s, o) => s + o.acabadoKg, 0);
-  const ecoAKg = dayOutputs.reduce((s, o) => s + o.ecoAKg, 0);
-  const ecoBGeneratedKg = dayOutputs.reduce((s, o) => s + o.ecoBKg, 0);
-  const borraKg = dayOutputs.reduce((s, o) => s + o.borraKg, 0);
+  // Saídas integradas do período [prodFrom, prodTo]
+  const periodOutputs = hasValidProdWindow
+    ? buildIntegratedOutputs(productionData, outputComplements, prodFrom, prodTo)
+    : [];
+  const acabadoKg = periodOutputs.reduce((s, o) => s + o.acabadoKg, 0);
+  const ecoAKg = periodOutputs.reduce((s, o) => s + o.ecoAKg, 0);
+  const ecoBGeneratedKg = periodOutputs.reduce((s, o) => s + o.ecoBKg, 0);
+  const borraKg = periodOutputs.reduce((s, o) => s + o.borraKg, 0);
 
-  // EREMA do dia
-  const eremaSummary = getDailyEremaSummary(date, productionData, eremaRecords);
+  // EREMA consolidada do período [prodFrom, prodTo]
+  const eremaSummary = hasValidProdWindow
+    ? getRangeEremaSummary(prodFrom, prodTo, productionData, eremaRecords)
+    : {
+        date: prodTo,
+        producedFromProductionEntriesKg: 0,
+        manualProducedKg: 0,
+        totalProducedEremaKg: 0,
+        ecoBFedRecordedKg: 0,
+        effectiveEcoBFedKg: 0,
+        hasExplicitFedRecord: false,
+        lossKg: 0,
+        yieldPct: null,
+      };
 
-  // Consumo integrado das máquinas no dia
-  const { lines: dayConsumptionLines } = buildIntegratedConsumption(
-    productionData,
-    materials,
-    consumptionComplements,
-    date,
-    date
-  );
+  // Consumo integrado das máquinas no período [prodFrom, prodTo]
+  const { lines: periodConsumptionLines } = hasValidProdWindow
+    ? buildIntegratedConsumption(productionData, materials, consumptionComplements, prodFrom, prodTo)
+    : { lines: [] as IntegratedConsumptionLine[] };
+
   const consumptionByMatId: Record<string, number> = {};
   let consumptionTotalKg = 0;
-  dayConsumptionLines.forEach((l) => {
+  periodConsumptionLines.forEach((l) => {
     consumptionByMatId[l.materialId] = (consumptionByMatId[l.materialId] || 0) + l.quantityKg;
     consumptionTotalKg += l.quantityKg;
   });
 
-  // Movimentações manuais (entradas externas, retorno EREMA manual, ajustes autorizados) do dia
-  const dayEntries = (entries || []).filter((e) => e.date === date);
+  // Movimentações manuais (abastecimentos / entradas externas / retorno manual / ajustes) no intervalo até `date`
+  // Se o fechamento anterior for o saldo inicial oficial de 28/12 (que tem 0 entradas), inclui entradas de >= 28/12 até `date`.
+  // Para fechamentos seguintes (> 28/12), inclui entradas estritamente posteriores ao fechamento anterior (> prevClosing.date && <= date).
+  const periodEntries = (entries || []).filter((e) => {
+    const d = (e.date || '').slice(0, 10);
+    if (!d || d < STOCK_GLOBAL_CUTOFF_DATE || d > date) return false;
+    if (prevClosing && prevClosing.date > STOCK_GLOBAL_CUTOFF_DATE) {
+      return d > prevClosing.date;
+    }
+    return true;
+  });
+
   const recycledMat = findRecycledEremaMaterial(materials);
 
   const lines: StockDailyClosingMaterialLine[] = [];
@@ -585,13 +824,12 @@ export function computeDailyClosingPreview(params: {
   let totalAuthorizedAdjustmentsKg = 0;
   let totalPhysicalFinalKg = 0;
 
-  // Considera materiais ativos + materiais inativos que tenham saldo anterior ou movimento no dia
   const relevantMaterials = materials.filter((mat) => {
     if (mat.active) return true;
     const prevLine = prevClosing?.lines.find((l) => l.materialId === mat.id);
     const hasPrev = (prevLine?.physicalCountKg ?? 0) > 0;
     const hasMove =
-      dayEntries.some((e) => e.materialId === mat.id) ||
+      periodEntries.some((e) => e.materialId === mat.id) ||
       (consumptionByMatId[mat.id] || 0) !== 0 ||
       physicalCountsByMaterialId[mat.id] !== undefined;
     return hasPrev || hasMove;
@@ -600,72 +838,15 @@ export function computeDailyClosingPreview(params: {
   for (const mat of relevantMaterials) {
     const prevLine = prevClosing?.lines.find((l) => l.materialId === mat.id);
     let initialKg = 0;
-    let initialSource: 'fechamento_anterior' | 'zero_inicial' = 'zero_inicial';
+    let initialSource: 'fechamento_anterior' | 'zero_inicial' | 'saldo_inicial_oficial' = 'zero_inicial';
 
     if (prevLine && prevLine.physicalCountKg !== null) {
       initialKg = Number(prevLine.physicalCountKg);
-      initialSource = 'fechamento_anterior';
-    } else if (date > STOCK_GLOBAL_CUTOFF_DATE) {
-      // Se não há fechamento prévio formal, carrega o saldo teórico acumulado desde 26/12/2026 até o dia anterior
-      const pastEntries = (entries || []).filter(
-        (e) => e.materialId === mat.id && e.date >= STOCK_GLOBAL_CUTOFF_DATE && e.date < date
-      );
-      const pastExt = pastEntries
-        .filter((e) => e.type === 'entrada_externa')
-        .reduce((s, e) => s + (Number(e.quantityKg) || 0), 0);
-      const pastAdj = pastEntries
-        .filter((e) => e.type === 'ajuste_autorizado')
-        .reduce((s, e) => s + (Number(e.quantityKg) || 0), 0);
-      const pastRetManual = pastEntries
-        .filter((e) => e.type === 'retorno_erema')
-        .reduce((s, e) => s + (Number(e.quantityKg) || 0), 0);
-
-      if (mat.systemRole === 'ecob_pendente') {
-        const pastOutputs = buildIntegratedOutputs(
-          productionData,
-          outputComplements,
-          STOCK_GLOBAL_CUTOFF_DATE,
-          date
-        ).filter((o) => o.date < date);
-        const pastEcoBGen = pastOutputs.reduce((s, o) => s + o.ecoBKg, 0);
-        let pastEremaFed = 0;
-        const pastDates = new Set<string>();
-        (productionData || []).forEach((p) => {
-          if (p.date && p.date >= STOCK_GLOBAL_CUTOFF_DATE && p.date < date && isEremaMachine(p.machine)) {
-            pastDates.add(p.date);
-          }
-        });
-        pastDates.forEach((d) => {
-          pastEremaFed += getDailyEremaSummary(d, productionData, eremaRecords).effectiveEcoBFedKg;
-        });
-        initialKg = Number((pastExt + pastAdj + pastEcoBGen - pastEremaFed).toFixed(2));
-      } else {
-        let pastAutoRet = 0;
-        if (recycledMat && mat.id === recycledMat.id) {
-          const pastDates = new Set<string>();
-          (productionData || []).forEach((p) => {
-            if (p.date && p.date >= STOCK_GLOBAL_CUTOFF_DATE && p.date < date && isEremaMachine(p.machine)) {
-              pastDates.add(p.date);
-            }
-          });
-          pastDates.forEach((d) => {
-            pastAutoRet += getDailyEremaSummary(d, productionData, eremaRecords).totalProducedEremaKg;
-          });
-        }
-        const pastConsLines = buildIntegratedConsumption(
-          productionData,
-          materials,
-          consumptionComplements,
-          STOCK_GLOBAL_CUTOFF_DATE,
-          date
-        ).lines.filter((l) => l.materialId === mat.id && l.date < date);
-        const pastCons = pastConsLines.reduce((s, l) => s + l.quantityKg, 0);
-
-        initialKg = Number((pastExt + pastRetManual + pastAutoRet + pastAdj - pastCons).toFixed(2));
-      }
+      initialSource =
+        prevClosing?.date === STOCK_GLOBAL_CUTOFF_DATE ? 'saldo_inicial_oficial' : 'fechamento_anterior';
     }
 
-    const matEntries = dayEntries.filter((e) => e.materialId === mat.id);
+    const matEntries = periodEntries.filter((e) => e.materialId === mat.id);
     const externalEntriesKg = matEntries
       .filter((e) => e.type === 'entrada_externa')
       .reduce((s, e) => s + (Number(e.quantityKg) || 0), 0);
@@ -676,7 +857,6 @@ export function computeDailyClosingPreview(params: {
       .filter((e) => e.type === 'ajuste_autorizado')
       .reduce((s, e) => s + (Number(e.quantityKg) || 0), 0);
 
-    // Retorno automático da EREMA entra no material EcoB reciclado EREMA (utilizável)
     const autoEremaReturnKg =
       recycledMat && mat.id === recycledMat.id ? eremaSummary.totalProducedEremaKg : 0;
     const eremaReturnKg = Number((autoEremaReturnKg + manualEremaReturnKg).toFixed(2));
@@ -686,8 +866,6 @@ export function computeDailyClosingPreview(params: {
     let theoreticalFinalKg = 0;
 
     if (mat.systemRole === 'ecob_pendente') {
-      // Fórmula oficial EcoB pendente:
-      // EcoB pendente teórico = EcoB pendente inicial + EcoB gerado nas máquinas - EcoB alimentado na EREMA (+ ajustes/entradas externas se houver)
       machineFlowInKg = Number(ecoBGeneratedKg.toFixed(2));
       machineFlowOutKg = Number(eremaSummary.effectiveEcoBFedKg.toFixed(2));
       theoreticalFinalKg = Number(
@@ -700,9 +878,6 @@ export function computeDailyClosingPreview(params: {
         ).toFixed(2)
       );
     } else {
-      // Fórmula oficial Materiais / Resinas / Reciclado EREMA:
-      // Estoque teórico final = inicial + entradas externas + retorno EREMA + ajustes autorizados - consumo das máquinas
-      // (Acabado / EcoA / EcoB NÃO são subtraídos de novo do estoque de resina!)
       machineFlowOutKg = Number((consumptionByMatId[mat.id] || 0).toFixed(2));
       theoreticalFinalKg = Number(
         (
@@ -763,18 +938,15 @@ export function computeDailyClosingPreview(params: {
       alertMessage,
     });
 
-    totalExternalEntriesKg += externalEntriesKg;
-    totalInitialStockKg += initialKg;
-    totalAuthorizedAdjustmentsKg += authorizedAdjustmentsKg;
-    totalPhysicalFinalKg += physicalCountKg !== null ? physicalCountKg : theoreticalFinalKg;
+    // Somente itens em kg entram no balanço de massa em kg (Tubetes em 'un' NÃO são somados como kg)
+    if (isKgUnit(mat.unit)) {
+      totalExternalEntriesKg += externalEntriesKg;
+      totalInitialStockKg += initialKg;
+      totalAuthorizedAdjustmentsKg += authorizedAdjustmentsKg;
+      totalPhysicalFinalKg += physicalCountKg !== null ? physicalCountKg : theoreticalFinalKg;
+    }
   }
 
-  // =========================================================================
-  // CONFERÊNCIA DE MASSA DO DIA (CÁLCULO ÚNICO DE CONFORMIDADE)
-  // Lado Esquerdo = Entradas externas + Estoque total inicial (resinas + reciclado + EcoB pendente) [+ ajustes autorizados]
-  // Lado Direito  = Acabado + EcoA + Perda EREMA + Estoque total físico final
-  // Diferença     = Lado Direito − Lado Esquerdo (divergência não explicada do dia)
-  // =========================================================================
   const leftSideTotalKg = Number(
     (totalExternalEntriesKg + totalInitialStockKg + totalAuthorizedAdjustmentsKg).toFixed(2)
   );
@@ -819,6 +991,8 @@ export function computeDailyClosingPreview(params: {
     lines,
     massBalance,
     previousClosingDate: prevClosing?.date || null,
+    productionPeriodFrom: hasValidProdWindow ? prodFrom : null,
+    productionPeriodTo: hasValidProdWindow ? prodTo : null,
     eremaSummary,
     outputsTotal: {
       acabadoKg: Number(acabadoKg.toFixed(2)),
@@ -839,8 +1013,21 @@ export interface MaterialCurrentStockKPI {
   activeLotsCount: number;
 }
 
+export interface NonKgStockItemSummary {
+  materialId: string;
+  code: string;
+  name: string;
+  qty: number;
+  unit: string;
+}
+
 /**
  * Calcula KPIs atuais da Visão Geral + lista de alertas configuráveis.
+ * Respeita integralmente a data inicial oficial 28/12/2026:
+ * - Ignora fechamentos/alertas/divergências anteriores a 28/12/2026 (incl. 27/12 pendente e NAO_BATEU anterior).
+ * - Em 28/12/2026, mantém exatamente os saldos iniciais oficiais (sem descontar produção do próprio dia).
+ * - A partir de 29/12/2026, desconta a produção a partir do último fechamento até o dia anterior (D-1).
+ * - Total em kg exclui itens em unidade (ex.: Tubete 'un').
  */
 export function computeOverviewSummary(
   dataset: StockManagementDataset,
@@ -848,6 +1035,7 @@ export function computeOverviewSummary(
 ): {
   materialKpis: MaterialCurrentStockKPI[];
   totalCurrentStockKg: number;
+  nonKgActiveItems: NonKgStockItemSummary[];
   totalExternalEntriesKg: number;
   totalConsumptionKg: number;
   totalAcabadoKg: number;
@@ -866,84 +1054,96 @@ export function computeOverviewSummary(
   const todayIso = getLocalIsoDate(0);
 
   const closedList = [...(closings || [])]
-    .filter((c) => c.status === 'fechado')
+    .filter((c) => c.status === 'fechado' && (c.date || '').slice(0, 10) >= STOCK_GLOBAL_CUTOFF_DATE)
     .sort((a, b) => b.date.localeCompare(a.date));
   const latestClosing = closedList[0] || null;
 
-  // Janela aberta após o último fechamento a partir da data de corte 26/12/2026
-  const afterDate = latestClosing ? latestClosing.date : '';
-  const isAfterClosing = (d: string) => {
-    if (d < STOCK_GLOBAL_CUTOFF_DATE) return false;
-    return !afterDate ? d <= todayIso : d > afterDate && d <= todayIso;
-  };
+  // Janela de fluxos acumulados exibidos nos cards do período:
+  // A partir de 29/12, considera produção até o dia anterior (D-1), nunca anterior a 28/12.
+  const hasFlowWindow = todayIso > STOCK_GLOBAL_CUTOFF_DATE && yesterdayIso >= STOCK_GLOBAL_CUTOFF_DATE;
+  const flowFrom = STOCK_GLOBAL_CUTOFF_DATE;
+  const flowTo = yesterdayIso;
 
-  // Período de exibição dos KPIs de fluxo: a partir do corte oficial 26/12/2026 até hoje (nada de acumulado antes do corte)
-  const monthFrom = STOCK_GLOBAL_CUTOFF_DATE;
+  const periodOutputs = hasFlowWindow
+    ? buildIntegratedOutputs(productionData, outputComplements, flowFrom, flowTo)
+    : [];
+  const totalAcabadoKg = periodOutputs.reduce((s, o) => s + o.acabadoKg, 0);
+  const totalEcoAKg = periodOutputs.reduce((s, o) => s + o.ecoAKg, 0);
+  const totalEcoBGeneratedKg = periodOutputs.reduce((s, o) => s + o.ecoBKg, 0);
 
-  const monthOutputs = buildIntegratedOutputs(productionData, outputComplements, monthFrom, todayIso);
-  const totalAcabadoKg = monthOutputs.reduce((s, o) => s + o.acabadoKg, 0);
-  const totalEcoAKg = monthOutputs.reduce((s, o) => s + o.ecoAKg, 0);
-  const totalEcoBGeneratedKg = monthOutputs.reduce((s, o) => s + o.ecoBKg, 0);
+  const { lines: periodConsumption } = hasFlowWindow
+    ? buildIntegratedConsumption(productionData, materials, consumptionComplements, flowFrom, flowTo)
+    : { lines: [] as IntegratedConsumptionLine[] };
+  const totalConsumptionKg = periodConsumption.reduce((s, l) => s + l.quantityKg, 0);
 
-  const { lines: monthConsumption } = buildIntegratedConsumption(
-    productionData,
-    materials,
-    consumptionComplements,
-    monthFrom,
-    todayIso
-  );
-  const totalConsumptionKg = monthConsumption.reduce((s, l) => s + l.quantityKg, 0);
+  const matUnitById = new Map<string, string>();
+  materials.forEach((m) => matUnitById.set(m.id, m.unit || 'kg'));
 
   const totalExternalEntriesKg = (entries || [])
-    .filter((e) => e.type === 'entrada_externa' && e.date >= monthFrom && e.date <= todayIso)
+    .filter((e) => {
+      const d = (e.date || '').slice(0, 10);
+      if (e.type !== 'entrada_externa' || d < STOCK_GLOBAL_CUTOFF_DATE || d > todayIso) return false;
+      const u = matUnitById.get(e.materialId) || e.unitSnapshot || 'kg';
+      return isKgUnit(u);
+    })
     .reduce((s, e) => s + (Number(e.quantityKg) || 0), 0);
 
-  // EREMA no mês atual
-  const uniqueDatesMonth = new Set<string>();
-  (productionData || []).forEach((p) => {
-    if (p.date && p.date >= monthFrom && p.date <= todayIso && isEremaMachine(p.machine)) {
-      uniqueDatesMonth.add(p.date);
-    }
-  });
-  (eremaRecords || []).forEach((r) => {
-    if (r.date && r.date >= monthFrom && r.date <= todayIso) uniqueDatesMonth.add(r.date);
-  });
-  let totalEremaProducedKg = 0;
-  let totalEremaLossKg = 0;
-  uniqueDatesMonth.forEach((d) => {
-    const s = getDailyEremaSummary(d, productionData, eremaRecords);
-    totalEremaProducedKg += s.totalProducedEremaKg;
-    totalEremaLossKg += s.lossKg;
-  });
+  const periodErema = hasFlowWindow
+    ? getRangeEremaSummary(flowFrom, flowTo, productionData, eremaRecords)
+    : {
+        date: flowTo,
+        producedFromProductionEntriesKg: 0,
+        manualProducedKg: 0,
+        totalProducedEremaKg: 0,
+        ecoBFedRecordedKg: 0,
+        effectiveEcoBFedKg: 0,
+        hasExplicitFedRecord: false,
+        lossKg: 0,
+        yieldPct: null,
+      };
+  const totalEremaProducedKg = periodErema.totalProducedEremaKg;
+  const totalEremaLossKg = periodErema.lossKg;
 
-  // Cálculo do estoque atual estimado por material (último fechamento físico + movimentações posteriores)
-  const openConsumption = buildIntegratedConsumption(
-    productionData,
-    materials,
-    consumptionComplements,
-    afterDate ? undefined : undefined,
-    todayIso
-  ).lines.filter((l) => isAfterClosing(l.date));
+  // Janela aberta pós-último fechamento (regra D-1: produção desde último fechamento até ontem)
+  const openProdFrom = latestClosing ? latestClosing.date : STOCK_GLOBAL_CUTOFF_DATE;
+  const openProdTo = yesterdayIso;
+  const hasOpenProdWindow =
+    todayIso > STOCK_GLOBAL_CUTOFF_DATE &&
+    openProdTo >= openProdFrom &&
+    openProdTo >= STOCK_GLOBAL_CUTOFF_DATE;
 
-  const openOutputs = buildIntegratedOutputs(productionData, outputComplements, undefined, todayIso).filter((o) =>
-    isAfterClosing(o.date)
-  );
+  const openConsumption = hasOpenProdWindow
+    ? buildIntegratedConsumption(productionData, materials, consumptionComplements, openProdFrom, openProdTo).lines
+    : [];
+
+  const openOutputs = hasOpenProdWindow
+    ? buildIntegratedOutputs(productionData, outputComplements, openProdFrom, openProdTo)
+    : [];
   const openEcoBGen = openOutputs.reduce((s, o) => s + o.ecoBKg, 0);
 
-  const openDatesErema = new Set<string>();
-  (productionData || []).forEach((p) => {
-    if (p.date && isAfterClosing(p.date) && isEremaMachine(p.machine)) openDatesErema.add(p.date);
-  });
-  (eremaRecords || []).forEach((r) => {
-    if (r.date && isAfterClosing(r.date)) openDatesErema.add(r.date);
-  });
-  let openEremaProduced = 0;
-  let openEremaFed = 0;
-  openDatesErema.forEach((d) => {
-    const s = getDailyEremaSummary(d, productionData, eremaRecords);
-    openEremaProduced += s.totalProducedEremaKg;
-    openEremaFed += s.effectiveEcoBFedKg;
-  });
+  const openErema = hasOpenProdWindow
+    ? getRangeEremaSummary(openProdFrom, openProdTo, productionData, eremaRecords)
+    : {
+        date: openProdTo,
+        producedFromProductionEntriesKg: 0,
+        manualProducedKg: 0,
+        totalProducedEremaKg: 0,
+        ecoBFedRecordedKg: 0,
+        effectiveEcoBFedKg: 0,
+        hasExplicitFedRecord: false,
+        lossKg: 0,
+        yieldPct: null,
+      };
+  const openEremaProduced = openErema.totalProducedEremaKg;
+  const openEremaFed = openErema.effectiveEcoBFedKg;
+
+  const isOpenEntryDate = (d: string) => {
+    const clean = (d || '').slice(0, 10);
+    if (!clean || clean < STOCK_GLOBAL_CUTOFF_DATE || clean > todayIso) return false;
+    if (!latestClosing) return true;
+    if (latestClosing.date === STOCK_GLOBAL_CUTOFF_DATE) return clean >= STOCK_GLOBAL_CUTOFF_DATE;
+    return clean > latestClosing.date;
+  };
 
   const recycledMat = findRecycledEremaMaterial(materials);
   const alerts: StockAlertItem[] = [];
@@ -952,9 +1152,11 @@ export function computeOverviewSummary(
     .filter((m) => m.active)
     .map((mat) => {
       const baseLine = latestClosing?.lines.find((l) => l.materialId === mat.id);
-      const baseKg = baseLine && baseLine.physicalCountKg !== null ? baseLine.physicalCountKg : 0;
+      const baseQty = baseLine && baseLine.physicalCountKg !== null ? baseLine.physicalCountKg : 0;
 
-      const matEntriesAfter = (entries || []).filter((e) => e.materialId === mat.id && isAfterClosing(e.date));
+      const matEntriesAfter = (entries || []).filter(
+        (e) => e.materialId === mat.id && isOpenEntryDate(e.date)
+      );
       const extAfter = matEntriesAfter
         .filter((e) => e.type === 'entrada_externa')
         .reduce((s, e) => s + (Number(e.quantityKg) || 0), 0);
@@ -967,40 +1169,31 @@ export function computeOverviewSummary(
 
       let currentKg = 0;
       let sourceLabel = latestClosing
-        ? `Base ${formatDateBR(latestClosing.date)} + mov.`
+        ? latestClosing.date === STOCK_GLOBAL_CUTOFF_DATE && !hasOpenProdWindow && extAfter === 0 && adjAfter === 0
+          ? `Saldo inicial ${formatDateBR(latestClosing.date)}`
+          : `Base ${formatDateBR(latestClosing.date)} + mov.`
         : 'Aguardando contagem inicial';
 
       if (mat.systemRole === 'ecob_pendente') {
-        currentKg = baseKg + extAfter + adjAfter + openEcoBGen - openEremaFed;
+        currentKg = baseQty + extAfter + adjAfter + openEcoBGen - openEremaFed;
         if (!latestClosing) sourceLabel = 'Ciclo EREMA / EcoB';
       } else {
         const autoRet = recycledMat && mat.id === recycledMat.id ? openEremaProduced : 0;
 
-        if (!latestClosing && extAfter === 0 && retManualAfter === 0 && adjAfter === 0 && autoRet === 0) {
+        if (
+          !latestClosing &&
+          extAfter === 0 &&
+          retManualAfter === 0 &&
+          adjAfter === 0 &&
+          autoRet === 0
+        ) {
           currentKg = 0;
-          sourceLabel = 'Sem abastecimento (0 kg)';
+          sourceLabel = `Sem lançamento (0 ${normalizeUnit(mat.unit)})`;
         } else {
-          let consAfter = 0;
-          if (latestClosing) {
-            consAfter = openConsumption
-              .filter((c) => c.materialId === mat.id)
-              .reduce((s, c) => s + c.quantityKg, 0);
-          } else {
-            const earliestEntryDate =
-              matEntriesAfter.length > 0
-                ? matEntriesAfter.reduce((min, e) => (e.date < min ? e.date : min), matEntriesAfter[0].date)
-                : '2026-12-26';
-            consAfter = openConsumption
-              .filter((c) => c.materialId === mat.id && c.date >= earliestEntryDate)
-              .reduce((s, c) => s + c.quantityKg, 0);
-            sourceLabel =
-              extAfter > 0
-                ? `Abastec. ${formatDateBR(earliestEntryDate)} - consumo`
-                : autoRet > 0
-                  ? 'Produzido EREMA'
-                  : 'Base 0 kg';
-          }
-          currentKg = baseKg + extAfter + retManualAfter + autoRet + adjAfter - consAfter;
+          const consAfter = openConsumption
+            .filter((c) => c.materialId === mat.id)
+            .reduce((s, c) => s + c.quantityKg, 0);
+          currentKg = baseQty + extAfter + retManualAfter + autoRet + adjAfter - consAfter;
         }
       }
 
@@ -1015,7 +1208,7 @@ export function computeOverviewSummary(
           severity: 'critico',
           category: 'estoque_negativo',
           title: `Estoque negativo: ${mat.name}`,
-          description: `Saldo atual estimado em ${formatKg(currentKg)}. Verifique entradas, receitas ou realize contagem física.`,
+          description: `Saldo atual estimado em ${formatStockQty(currentKg, mat.unit)}. Verifique entradas, receitas ou realize contagem física.`,
           materialId: mat.id,
         });
       } else if (belowMin) {
@@ -1024,7 +1217,7 @@ export function computeOverviewSummary(
           severity: 'atencao',
           category: 'estoque_minimo',
           title: `Abaixo do mínimo: ${mat.name}`,
-          description: `Saldo atual ${formatKg(currentKg)} está abaixo do estoque mínimo (${formatKg(mat.minStock)}).`,
+          description: `Saldo atual ${formatStockQty(currentKg, mat.unit)} está abaixo do estoque mínimo (${formatStockQty(mat.minStock, mat.unit)}).`,
           materialId: mat.id,
         });
       }
@@ -1039,36 +1232,55 @@ export function computeOverviewSummary(
       };
     });
 
-  const totalCurrentStockKg = Number(materialKpis.reduce((s, k) => s + k.currentKg, 0).toFixed(2));
+  // Total em kg exclui itens em unidades (ex.: Tubete 'un')
+  const totalCurrentStockKg = Number(
+    materialKpis
+      .filter((k) => isKgUnit(k.material.unit))
+      .reduce((s, k) => s + k.currentKg, 0)
+      .toFixed(2)
+  );
+
+  const nonKgActiveItems: NonKgStockItemSummary[] = materialKpis
+    .filter((k) => !isKgUnit(k.material.unit) && Math.abs(k.currentKg) > 0.001)
+    .map((k) => ({
+      materialId: k.material.id,
+      code: k.material.code,
+      name: k.material.name,
+      qty: k.currentKg,
+      unit: normalizeUnit(k.material.unit),
+    }));
+
   const currentEcoBPendingKg =
     materialKpis.find((k) => k.material.systemRole === 'ecob_pendente')?.currentKg ?? 0;
 
-  // Alerta de dia anterior não fechado / contagem não realizada
-  const yesterdayClosing = (closings || []).find((c) => c.date === yesterdayIso);
-  if (!yesterdayClosing) {
-    if (config.alertUnclosedDay || config.alertUncountedDay) {
+  // Alerta de dia anterior não fechado: SOMENTE para datas >= 28/12/2026 (nunca alertar 27/12 ou anteriores!)
+  if (yesterdayIso >= STOCK_GLOBAL_CUTOFF_DATE) {
+    const yesterdayClosing = (closings || []).find((c) => c.date === yesterdayIso);
+    if (!yesterdayClosing) {
+      if (config.alertUnclosedDay || config.alertUncountedDay) {
+        alerts.push({
+          id: `unclosed-${yesterdayIso}`,
+          severity: 'atencao',
+          category: 'fechamento_pendente',
+          title: `Fechamento de ${formatDateBR(yesterdayIso)} pendente`,
+          description: `A contagem física e conferência de ${formatDateBR(yesterdayIso)} ainda não foi fechada.`,
+          date: yesterdayIso,
+        });
+      }
+    } else if (yesterdayClosing.status === 'reaberto' && config.alertUnclosedDay) {
       alerts.push({
-        id: `unclosed-${yesterdayIso}`,
+        id: `reopened-${yesterdayIso}`,
         severity: 'atencao',
         category: 'fechamento_pendente',
-        title: `Fechamento de ${formatDateBR(yesterdayIso)} pendente`,
-        description: `A contagem física e conferência do dia anterior (${formatDateBR(yesterdayIso)}) ainda não foi fechada.`,
+        title: `Fechamento de ${formatDateBR(yesterdayIso)} reaberto`,
+        description: 'Este fechamento foi reaberto e aguarda nova conferência e gravação definitiva.',
         date: yesterdayIso,
       });
     }
-  } else if (yesterdayClosing.status === 'reaberto' && config.alertUnclosedDay) {
-    alerts.push({
-      id: `reopened-${yesterdayIso}`,
-      severity: 'atencao',
-      category: 'fechamento_pendente',
-      title: `Fechamento de ${formatDateBR(yesterdayIso)} reaberto`,
-      description: 'Este fechamento foi reaberto e aguarda nova conferência e gravação definitiva.',
-      date: yesterdayIso,
-    });
   }
 
-  // Alerta de divergência no último fechamento
-  if (latestClosing) {
+  // Alerta de divergência no último fechamento oficial (>= 28/12/2026)
+  if (latestClosing && latestClosing.date >= STOCK_GLOBAL_CUTOFF_DATE) {
     if (latestClosing.massBalance.verdict === 'NAO_BATEU') {
       alerts.push({
         id: `div-crit-${latestClosing.date}`,
@@ -1100,6 +1312,7 @@ export function computeOverviewSummary(
   return {
     materialKpis,
     totalCurrentStockKg,
+    nonKgActiveItems,
     totalExternalEntriesKg: Number(totalExternalEntriesKg.toFixed(2)),
     totalConsumptionKg: Number(totalConsumptionKg.toFixed(2)),
     totalAcabadoKg: Number(totalAcabadoKg.toFixed(2)),

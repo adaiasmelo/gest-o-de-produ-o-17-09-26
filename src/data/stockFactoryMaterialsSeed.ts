@@ -352,6 +352,15 @@ export function classifyFactoryMaterial(
   return { category, systemRole: 'outro', recipeKey: null, isFavorite };
 }
 
+export function inferDefaultMaterialUnit(code: string, description: string): 'kg' | 'un' {
+  const c = (code || '').trim().toUpperCase();
+  const d = (description || '').toUpperCase();
+  if (c.startsWith('40.20.20.10.') || d.includes('TUBETE')) {
+    return 'un';
+  }
+  return 'kg';
+}
+
 export function buildFactorySeedMaterials(): StockMaterial[] {
   const now = new Date().toISOString();
   const seen = new Set<string>();
@@ -363,12 +372,13 @@ export function buildFactorySeedMaterials(): StockMaterial[] {
     seen.add(key);
 
     const meta = classifyFactoryMaterial(row.code, row.description, row.category);
+    const unit = inferDefaultMaterialUnit(row.code, row.description);
     result.push({
       id: buildCanonicalMaterialId(row.code),
       code: row.code,
       name: row.description,
       category: meta.category,
-      unit: 'kg',
+      unit,
       minStock: 0,
       active: true,
       notes: '',
@@ -472,11 +482,18 @@ export function mergeFactorySeedMaterialsIdempotent(existing: StockMaterial[]): 
     }
 
     const mergedLots = mergeLotsUnique(Array.isArray(prev.lots) ? prev.lots : [], inheritedLots);
+    const syncedUnit =
+      seedItem.unit === 'un'
+        ? 'un'
+        : prev.unit && prev.unit.trim()
+          ? prev.unit
+          : seedItem.unit;
     const needsSync =
       prev.id !== seedItem.id ||
       prev.code !== seedItem.code ||
       prev.name !== seedItem.name ||
       prev.category !== seedItem.category ||
+      prev.unit !== syncedUnit ||
       prev.systemRole !== seedItem.systemRole ||
       (prev.recipeKey ?? null) !== (seedItem.recipeKey ?? null) ||
       mergedLots.length !== (prev.lots || []).length;
@@ -491,6 +508,7 @@ export function mergeFactorySeedMaterialsIdempotent(existing: StockMaterial[]): 
       code: seedItem.code,
       name: seedItem.name,
       category: seedItem.category,
+      unit: syncedUnit,
       systemRole: seedItem.systemRole,
       recipeKey: seedItem.recipeKey,
       isFavorite: prev.isFavorite !== undefined ? prev.isFavorite : seedItem.isFavorite,
@@ -589,7 +607,8 @@ export function migrateStockRecordsToDecemberCatalog(params: {
       e.materialId !== target.id ||
       e.materialCodeSnapshot !== target.code ||
       e.materialNameSnapshot !== target.name ||
-      e.materialCategorySnapshot !== target.category;
+      e.materialCategorySnapshot !== target.category ||
+      e.unitSnapshot !== (target.unit || 'kg');
     if (!needsUpdate) return e;
     changed = true;
     return {
@@ -598,6 +617,7 @@ export function migrateStockRecordsToDecemberCatalog(params: {
       materialCodeSnapshot: target.code,
       materialNameSnapshot: target.name,
       materialCategorySnapshot: target.category,
+      unitSnapshot: target.unit || 'kg',
     };
   });
 
@@ -608,7 +628,8 @@ export function migrateStockRecordsToDecemberCatalog(params: {
       c.materialId !== target.id ||
       c.materialCodeSnapshot !== target.code ||
       c.materialNameSnapshot !== target.name ||
-      c.materialCategorySnapshot !== target.category;
+      c.materialCategorySnapshot !== target.category ||
+      c.unitSnapshot !== (target.unit || 'kg');
     if (!needsUpdate) return c;
     changed = true;
     return {
@@ -617,6 +638,7 @@ export function migrateStockRecordsToDecemberCatalog(params: {
       materialCodeSnapshot: target.code,
       materialNameSnapshot: target.name,
       materialCategorySnapshot: target.category,
+      unitSnapshot: target.unit || 'kg',
     };
   });
 
@@ -646,6 +668,7 @@ export function migrateStockRecordsToDecemberCatalog(params: {
             materialCode: target.code,
             materialName: target.name,
             materialCategory: target.category,
+            unit: target.unit || line.unit || 'kg',
             systemRole: target.systemRole,
           }
         : line;
@@ -655,7 +678,8 @@ export function migrateStockRecordsToDecemberCatalog(params: {
         (line.materialId !== target.id ||
           line.materialCode !== target.code ||
           line.materialName !== target.name ||
-          line.materialCategory !== target.category)
+          line.materialCategory !== target.category ||
+          line.unit !== (target.unit || 'kg'))
       ) {
         closingChanged = true;
       }

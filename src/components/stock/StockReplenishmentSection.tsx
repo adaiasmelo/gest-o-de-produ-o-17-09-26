@@ -5,29 +5,32 @@ import {
   Trash2,
   Save,
   X,
-  Filter,
   Search,
-  Layers,
   CheckCircle2,
   AlertTriangle,
-  ArrowRight,
   Calendar,
-  Sparkles,
-  RotateCcw,
 } from 'lucide-react';
 import { ProductionEntry } from '../../types';
 import {
   StockMaterial,
   StockMovementEntry,
   StockConsumptionComplement,
+  StockDailyClosing,
+  StockOutputComplement,
+  StockEremaProcessRecord,
 } from '../../types/stockManagement';
 import { MaterialLotSelector } from './MaterialLotSelector';
 import {
   formatDateBR,
   formatKg,
+  formatStockQty,
   getLocalIsoDate,
+  shiftIsoDate,
+  isKgUnit,
+  normalizeUnit,
   buildIntegratedConsumption,
-  isEremaMachine,
+  buildIntegratedOutputs,
+  getRangeEremaSummary,
   STOCK_GLOBAL_CUTOFF_DATE,
 } from '../../utils/stockManagementCalculations';
 import { StockInfoTooltip } from './StockInfoTooltip';
@@ -35,8 +38,11 @@ import { StockInfoTooltip } from './StockInfoTooltip';
 interface StockReplenishmentSectionProps {
   materials: StockMaterial[];
   entries: StockMovementEntry[];
+  closings?: StockDailyClosing[];
   productionData: ProductionEntry[];
   consumptionComplements: StockConsumptionComplement[];
+  outputComplements?: StockOutputComplement[];
+  eremaRecords?: StockEremaProcessRecord[];
   canEdit: boolean;
   currentUserName: string;
   onSaveReplenishment: (entry: StockMovementEntry, syncLotToCatalog: boolean) => void;
@@ -46,20 +52,27 @@ interface StockReplenishmentSectionProps {
 export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps> = ({
   materials,
   entries,
+  closings = [],
   productionData,
   consumptionComplements,
+  outputComplements = [],
+  eremaRecords = [],
   canEdit,
   currentUserName,
   onSaveReplenishment,
   onDeleteReplenishment,
 }) => {
-  // Data de referência para consulta de saldo (o saldo aplica-se exclusivamente para a frente, nunca para trás)
-  const [balanceDate, setBalanceDate] = useState<string>(getLocalIsoDate(0));
+  const defaultBalanceDate = (() => {
+    const today = getLocalIsoDate(0);
+    return today < STOCK_GLOBAL_CUTOFF_DATE ? STOCK_GLOBAL_CUTOFF_DATE : today;
+  })();
+
+  const [balanceDate, setBalanceDate] = useState<string>(defaultBalanceDate);
   const [searchMaterial, setSearchMaterial] = useState('');
 
   // Formulário de novo abastecimento
   const [isFormOpen, setIsFormOpen] = useState(false);
-  const [formDate, setFormDate] = useState<string>(getLocalIsoDate(0));
+  const [formDate, setFormDate] = useState<string>(defaultBalanceDate);
   const [formMaterialId, setFormMaterialId] = useState<string>('');
   const [formLotNumber, setFormLotNumber] = useState<string>('');
   const [formQuantity, setFormQuantity] = useState<string>('');
@@ -72,64 +85,81 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
 
   // Histórico e filtros
   const [historySearch, setHistorySearch] = useState('');
-  const [historyDateFrom, setHistoryDateFrom] = useState('');
+  const [historyDateFrom, setHistoryDateFrom] = useState(STOCK_GLOBAL_CUTOFF_DATE);
   const [historyDateTo, setHistoryDateTo] = useState('');
   const [deleteConfirmEntry, setDeleteConfirmEntry] = useState<StockMovementEntry | null>(null);
 
   const targetDay = (balanceDate || '').slice(0, 10);
+  const prodCutoffDay = shiftIsoDate(targetDay, -1);
+  const hasProdDeductionWindow =
+    targetDay > STOCK_GLOBAL_CUTOFF_DATE && prodCutoffDay >= STOCK_GLOBAL_CUTOFF_DATE;
 
-  // Filtra apenas abastecimentos (entradas externas) ocorridas a partir do corte cronológico
+  // Snapshot oficial de saldo inicial (28/12/2026)
+  const baselineClosing = useMemo(() => {
+    return (
+      closings.find(
+        (c) => c.date === STOCK_GLOBAL_CUTOFF_DATE && c.status === 'fechado'
+      ) || null
+    );
+  }, [closings]);
+
+  // Filtra apenas abastecimentos (entradas externas) ocorridas a partir do corte oficial (28/12/2026)
   const replenishmentEntries = useMemo(() => {
     return (entries || []).filter(
       (e) => e.type === 'entrada_externa' && (e.date || '').slice(0, 10) >= STOCK_GLOBAL_CUTOFF_DATE
     );
   }, [entries]);
 
-  // Consumo integrado das máquinas estritamente a partir da data de corte 26/12/2026 até a data consultada
+  // Consumo integrado das máquinas usando regra D-1: a partir de 29/12, desconta produção de [28/12 .. targetDay - 1]
   const { lines: integratedConsumptionLines } = useMemo(() => {
+    if (!hasProdDeductionWindow) {
+      return { lines: [] as ReturnType<typeof buildIntegratedConsumption>['lines'] };
+    }
     return buildIntegratedConsumption(
       productionData,
       materials,
       consumptionComplements,
       STOCK_GLOBAL_CUTOFF_DATE,
-      targetDay
+      prodCutoffDay
     );
-  }, [productionData, materials, consumptionComplements, targetDay]);
+  }, [hasProdDeductionWindow, productionData, materials, consumptionComplements, prodCutoffDay]);
 
-  // EREMA produzido estritamente com data >= 26/12/2026 e <= balanceDate
-  const eremaProducedByDate = useMemo(() => {
-    let sum = 0;
-    (productionData || []).forEach((p) => {
-      const pDay = (p.date || '').slice(0, 10);
-      if (
-        pDay &&
-        pDay >= STOCK_GLOBAL_CUTOFF_DATE &&
-        pDay <= targetDay &&
-        isEremaMachine(p.machine)
-      ) {
-        if (!p.isNoWorkDay && !p.isStandaloneDowntime && !p.isMaintenanceEntry) {
-          sum += Math.max(0, Number(p.netWeight) || 0);
-        }
-      }
-    });
-    return sum;
-  }, [productionData, targetDay]);
+  // EcoB gerado no período [28/12 .. targetDay - 1] (somente a partir de 29/12)
+  const ecoBGeneratedInWindow = useMemo(() => {
+    if (!hasProdDeductionWindow) return 0;
+    return buildIntegratedOutputs(
+      productionData,
+      outputComplements,
+      STOCK_GLOBAL_CUTOFF_DATE,
+      prodCutoffDay
+    ).reduce((s, o) => s + o.ecoBKg, 0);
+  }, [hasProdDeductionWindow, productionData, outputComplements, prodCutoffDay]);
+
+  // EREMA consolidada no período [28/12 .. targetDay - 1] (somente a partir de 29/12)
+  const eremaWindowSummary = useMemo(() => {
+    if (!hasProdDeductionWindow) {
+      return { totalProducedEremaKg: 0, effectiveEcoBFedKg: 0 };
+    }
+    return getRangeEremaSummary(STOCK_GLOBAL_CUTOFF_DATE, prodCutoffDay, productionData, eremaRecords);
+  }, [hasProdDeductionWindow, prodCutoffDay, productionData, eremaRecords]);
 
   // Mapeamento de saldos resultantes por material até a data selecionada
   const materialBalanceSummaries = useMemo(() => {
-    // Se a data consultada for anterior ao corte 26/12/2026, retorna saldo zerado (histórico zerado)
     if (targetDay < STOCK_GLOBAL_CUTOFF_DATE) {
       return [];
     }
 
-    // Materiais que possuem abastecimento OU são Reciclado EREMA
     return materials
       .map((mat) => {
-        // 1. Abastecimentos com data <= balanceDate (nunca retroage)
+        const baseLine = baselineClosing?.lines.find((l) => l.materialId === mat.id);
+        const initialBaseQty =
+          baseLine && baseLine.physicalCountKg !== null ? Number(baseLine.physicalCountKg) : 0;
+
+        // Abastecimentos externos com data >= 28/12 e <= targetDay (nunca retroage)
         const matEntries = replenishmentEntries.filter(
           (e) => e.materialId === mat.id && (e.date || '').slice(0, 10) <= targetDay
         );
-        const totalReplenishedKg = matEntries.reduce(
+        const totalReplenishedQty = matEntries.reduce(
           (s, e) => s + (Number(e.quantityKg) || 0),
           0
         );
@@ -138,87 +168,102 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
           mat.systemRole === 'reciclado_erema' ||
           (mat.code || '').trim() === '20.40.10.41.0003' ||
           mat.name.toUpperCase().includes('RECICLADO MANAUS');
+        const isEcoBPending = mat.systemRole === 'ecob_pendente';
 
-        if (totalReplenishedKg === 0 && !isRecycledErema) {
+        const eremaProducedKg = isRecycledErema ? eremaWindowSummary.totalProducedEremaKg : 0;
+        const ecoBGenKg = isEcoBPending ? ecoBGeneratedInWindow : 0;
+        const ecoBFedKg = isEcoBPending ? eremaWindowSummary.effectiveEcoBFedKg : 0;
+
+        const hasAnyActivity =
+          initialBaseQty !== 0 ||
+          totalReplenishedQty !== 0 ||
+          eremaProducedKg !== 0 ||
+          ecoBGenKg !== 0 ||
+          ecoBFedKg !== 0;
+
+        if (!hasAnyActivity) {
           return {
             material: mat,
             hasMovement: false,
-            totalReplenishedKg: 0,
+            initialBaseQty: 0,
+            totalReplenishedQty: 0,
             eremaProducedKg: 0,
-            consumedKg: 0,
-            resultingBalanceKg: 0,
-            earliestDate: null,
-            latestDate: null,
+            ecoBGenKg: 0,
+            consumedQty: 0,
+            resultingBalanceQty: 0,
+            earliestDate: null as string | null,
             entriesCount: 0,
-            isRecycledErema: false,
+            isRecycledErema,
+            isEcoBPending,
           };
         }
 
-        // 2. Consumo descontado a partir da primeira data de abastecimento daquele material até balanceDate
-        let consumedKg = 0;
-        let earliestDate: string | null = null;
-        let latestDate: string | null = null;
-
-        if (matEntries.length > 0) {
-          earliestDate = matEntries.reduce(
-            (min, e) => ((e.date || '').slice(0, 10) < min ? (e.date || '').slice(0, 10) : min),
-            (matEntries[0].date || '').slice(0, 10)
-          );
-          latestDate = matEntries.reduce(
-            (max, e) => ((e.date || '').slice(0, 10) > max ? (e.date || '').slice(0, 10) : max),
-            (matEntries[0].date || '').slice(0, 10)
-          );
-          // Soma apenas o consumo de datas >= earliestDate e <= targetDay
-          consumedKg = integratedConsumptionLines
+        let consumedQty = 0;
+        if (isEcoBPending) {
+          consumedQty = ecoBFedKg;
+        } else if (hasProdDeductionWindow) {
+          const earliestStart =
+            initialBaseQty > 0 || isRecycledErema
+              ? STOCK_GLOBAL_CUTOFF_DATE
+              : matEntries.reduce(
+                  (min, e) => ((e.date || '').slice(0, 10) < min ? (e.date || '').slice(0, 10) : min),
+                  (matEntries[0]?.date || STOCK_GLOBAL_CUTOFF_DATE).slice(0, 10)
+                );
+          consumedQty = integratedConsumptionLines
             .filter((c) => {
               const cDay = (c.date || '').slice(0, 10);
-              return c.materialId === mat.id && cDay >= earliestDate! && cDay <= targetDay;
-            })
-            .reduce((s, c) => s + c.quantityKg, 0);
-        } else if (isRecycledErema) {
-          // Consumo de reciclado nas extrusoras a partir do corte 26/12/2026 até a data consultada
-          consumedKg = integratedConsumptionLines
-            .filter((c) => {
-              const cDay = (c.date || '').slice(0, 10);
-              return c.materialId === mat.id && cDay >= STOCK_GLOBAL_CUTOFF_DATE && cDay <= targetDay;
+              return c.materialId === mat.id && cDay >= earliestStart && cDay <= prodCutoffDay;
             })
             .reduce((s, c) => s + c.quantityKg, 0);
         }
 
-        let resultingBalanceKg = 0;
-        if (isRecycledErema) {
-          // Saldo Reciclado = Produzido EREMA (>= 26/12) + Abastecido externo - Consumo nas máquinas
-          resultingBalanceKg = Number(
-            (eremaProducedByDate + totalReplenishedKg - consumedKg).toFixed(2)
-          );
-        } else {
-          // Saldo Teórico = Abastecido - Consumo
-          resultingBalanceKg = Number((totalReplenishedKg - consumedKg).toFixed(2));
-        }
+        const resultingBalanceQty = isEcoBPending
+          ? Number((initialBaseQty + totalReplenishedQty + ecoBGenKg - ecoBFedKg).toFixed(2))
+          : Number((initialBaseQty + totalReplenishedQty + eremaProducedKg - consumedQty).toFixed(2));
+
+        const earliestDate =
+          initialBaseQty > 0
+            ? STOCK_GLOBAL_CUTOFF_DATE
+            : matEntries.length > 0
+              ? matEntries.reduce(
+                  (min, e) => ((e.date || '').slice(0, 10) < min ? (e.date || '').slice(0, 10) : min),
+                  (matEntries[0].date || '').slice(0, 10)
+                )
+              : STOCK_GLOBAL_CUTOFF_DATE;
 
         return {
           material: mat,
           hasMovement: true,
-          totalReplenishedKg,
-          eremaProducedKg: isRecycledErema ? eremaProducedByDate : 0,
-          consumedKg: Number(consumedKg.toFixed(2)),
-          resultingBalanceKg,
-          earliestDate: isRecycledErema ? STOCK_GLOBAL_CUTOFF_DATE : earliestDate,
-          latestDate,
+          initialBaseQty,
+          totalReplenishedQty,
+          eremaProducedKg,
+          ecoBGenKg,
+          consumedQty: Number(consumedQty.toFixed(2)),
+          resultingBalanceQty,
+          earliestDate,
           entriesCount: matEntries.length,
           isRecycledErema,
+          isEcoBPending,
         };
       })
-      .filter((item) => item.hasMovement);
+      .filter((item) => item.hasMovement)
+      .sort(
+        (a, b) =>
+          Number(isKgUnit(b.material.unit)) - Number(isKgUnit(a.material.unit)) ||
+          b.resultingBalanceQty - a.resultingBalanceQty
+      );
   }, [
     materials,
+    baselineClosing,
     replenishmentEntries,
-    balanceDate,
+    targetDay,
+    hasProdDeductionWindow,
     integratedConsumptionLines,
-    eremaProducedByDate,
+    prodCutoffDay,
+    eremaWindowSummary,
+    ecoBGeneratedInWindow,
   ]);
 
-  // Lista de materiais com filtro de busca
   const filteredMaterialBalances = useMemo(() => {
     const q = searchMaterial.trim().toLowerCase();
     if (!q) return materialBalanceSummaries;
@@ -230,21 +275,47 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
     );
   }, [materialBalanceSummaries, searchMaterial]);
 
-  // KPIs agregados
-  // Total abastecido de matérias-primas (Buteno, Metaloceno, Hexeno, Vistamaxx, Tubete, Aditivo) = 91.244,0 kg em 26/12
-  const totalReplenishedAllKg = useMemo(() => {
-    return replenishmentEntries
-      .filter((e) => (e.date || '').slice(0, 10) <= targetDay)
-      .reduce((s, e) => s + (Number(e.quantityKg) || 0), 0);
-  }, [replenishmentEntries, targetDay]);
+  // KPIs agregados em kg (exclui itens por unidade como Tubete 'un')
+  const totalInitialAndReplenishedKg = useMemo(() => {
+    return Number(
+      materialBalanceSummaries
+        .filter((i) => isKgUnit(i.material.unit))
+        .reduce((s, i) => s + i.initialBaseQty + i.totalReplenishedQty, 0)
+        .toFixed(2)
+    );
+  }, [materialBalanceSummaries]);
+
+  const totalNewReplenishmentsKg = useMemo(() => {
+    return Number(
+      materialBalanceSummaries
+        .filter((i) => isKgUnit(i.material.unit))
+        .reduce((s, i) => s + i.totalReplenishedQty, 0)
+        .toFixed(2)
+    );
+  }, [materialBalanceSummaries]);
 
   const totalConsumedAllKg = useMemo(() => {
-    return materialBalanceSummaries.reduce((s, i) => s + i.consumedKg, 0);
+    return Number(
+      materialBalanceSummaries
+        .filter((i) => isKgUnit(i.material.unit) && !i.isEcoBPending)
+        .reduce((s, i) => s + i.consumedQty, 0)
+        .toFixed(2)
+    );
   }, [materialBalanceSummaries]);
 
   const totalResultingBalanceAllKg = useMemo(() => {
-    return materialBalanceSummaries.reduce((s, i) => s + i.resultingBalanceKg, 0);
+    return Number(
+      materialBalanceSummaries
+        .filter((i) => isKgUnit(i.material.unit))
+        .reduce((s, i) => s + i.resultingBalanceQty, 0)
+        .toFixed(2)
+    );
   }, [materialBalanceSummaries]);
+
+  const nonKgBalances = useMemo(
+    () => materialBalanceSummaries.filter((i) => !isKgUnit(i.material.unit)),
+    [materialBalanceSummaries]
+  );
 
   // Histórico filtrado de registros de abastecimento
   const filteredHistory = useMemo(() => {
@@ -265,8 +336,13 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
       .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
   }, [replenishmentEntries, historySearch, historyDateFrom, historyDateTo]);
 
+  const selectedFormMat = useMemo(
+    () => materials.find((m) => m.id === formMaterialId) || null,
+    [materials, formMaterialId]
+  );
+
   const handleOpenNewForm = () => {
-    setFormDate(balanceDate || getLocalIsoDate(0));
+    setFormDate(balanceDate >= STOCK_GLOBAL_CUTOFF_DATE ? balanceDate : defaultBalanceDate);
     const firstActive = materials.find((m) => m.active);
     setFormMaterialId(firstActive?.id || '');
     setFormLotNumber('');
@@ -287,6 +363,10 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
       setFormError('Informe a data do abastecimento.');
       return;
     }
+    if (formDate < STOCK_GLOBAL_CUTOFF_DATE) {
+      setFormError(`Data mínima permitida é ${formatDateBR(STOCK_GLOBAL_CUTOFF_DATE)} (início oficial do controle).`);
+      return;
+    }
     const mat = materials.find((m) => m.id === formMaterialId);
     if (!mat) {
       setFormError('Selecione um material cadastrado.');
@@ -294,7 +374,7 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
     }
     const qty = Number(formQuantity.replace(',', '.'));
     if (!Number.isFinite(qty) || qty <= 0) {
-      setFormError('Informe uma quantidade válida maior que zero (kg).');
+      setFormError(`Informe uma quantidade válida maior que zero (${normalizeUnit(mat.unit)}).`);
       return;
     }
 
@@ -336,24 +416,24 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
                 Abastecimento de Estoque
               </h2>
               <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                Entradas de Matéria-Prima
+                Início Oficial 28/12/2026
               </span>
             </div>
             <p className="text-xs text-slate-500 mt-1 max-w-2xl leading-relaxed">
-              Registre os abastecimentos de Buteno, Metaloceno, Hexeno, Vistamaxx, Aditivos, Tubetes
-              e demais materiais. O abastecimento aplica-se <strong>somente para frente</strong> a partir da data informada,
-              sem alterar saldos ou fechamentos anteriores.
+              Base inicial oficial em <strong>28/12/2026</strong>. Novos abastecimentos aplicam-se{' '}
+              <strong>somente para frente</strong> a partir da data lançada. A partir de{' '}
+              <strong>29/12</strong>, o consumo desconta a produção do dia anterior (D-1).
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-3 shrink-0 flex-wrap">
-          {/* SELETOR DE DATA DE REFERÊNCIA DO SALDO */}
           <div className="flex items-center gap-2 bg-slate-50 px-3 py-2 rounded-xl border border-slate-200 text-xs">
             <Calendar size={14} className="text-[#005A7D]" />
             <span className="font-semibold text-slate-700">Saldo até:</span>
             <input
               type="date"
+              min={STOCK_GLOBAL_CUTOFF_DATE}
               value={balanceDate}
               onChange={(e) => setBalanceDate(e.target.value)}
               className="bg-white px-2 py-1 rounded-md border border-slate-300 font-bold text-slate-800 text-xs focus:ring-2 focus:ring-[#005A7D] outline-hidden cursor-pointer"
@@ -373,87 +453,106 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
         </div>
       </div>
 
-      {/* CARDS DE RESUMO KPI (COM TOOLTIPS ⓘ) */}
+      {/* CARDS DE RESUMO KPI */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* CARD 1: TOTAL ABASTECIDO */}
+        {/* CARD 1: SALDO INICIAL + ABASTECIDO (KG) */}
         <div className="relative bg-white rounded-2xl p-4 border border-slate-200 shadow-xs hover:border-[#005A7D]/40 transition-all">
           <div className="flex items-start justify-between">
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-              Total Abastecido
+              Base 28/12 + Abastec. (kg)
             </span>
             <StockInfoTooltip
-              title="Total Abastecido Registrado"
-              formula="Soma acumulada de matérias-primas abastecidas no período (>= 26/12/2026 e <= data selecionada)."
-              source={`Registros de Abastecimento até ${formatDateBR(balanceDate)}`}
-              interpretation="Quantidade física bruta de matérias-primas que entraram no estoque. O reciclado produzido na EREMA é apresentado separado."
+              title="Base Inicial + Abastecimentos (kg)"
+              formula="Saldo inicial oficial 28/12 (kg) + Novos abastecimentos registrados (>= 28/12 e <= data selecionada). Itens em unidade (ex.: Tubete) não entram no total em kg."
+              source={`Saldo inicial 28/12 e abastecimentos até ${formatDateBR(balanceDate)}`}
+              interpretation="Massa total disponível em kg antes do desconto de consumo da produção."
             />
           </div>
           <div className="mt-2 text-2xl font-black text-slate-900 tracking-tight">
-            {formatKg(totalReplenishedAllKg)}
+            {formatKg(totalInitialAndReplenishedKg)}
           </div>
           <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-500 flex-wrap">
-            <span className="text-emerald-700 font-bold">Matérias-Primas</span>
-            {eremaProducedByDate > 0 && (
+            <span className="text-emerald-700 font-bold">
+              Novas entradas: {formatKg(totalNewReplenishmentsKg)}
+            </span>
+            {eremaWindowSummary.totalProducedEremaKg > 0 && (
               <span className="px-1.5 py-0.5 rounded-full bg-cyan-50 text-cyan-800 font-bold text-[10px] border border-cyan-200">
-                + {formatKg(eremaProducedByDate)} Reciclado EREMA
+                +{formatKg(eremaWindowSummary.totalProducedEremaKg)} EREMA
               </span>
             )}
           </div>
         </div>
 
-        {/* CARD 2: CONSUMO PRODUÇÃO DESCONTADO */}
+        {/* CARD 2: CONSUMO DESCONTADO */}
         <div className="relative bg-white rounded-2xl p-4 border border-slate-200 shadow-xs hover:border-amber-300 transition-all">
           <div className="flex items-start justify-between">
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-              Consumo Descontado
+              Consumo Descontado (kg)
             </span>
             <StockInfoTooltip
               title="Consumo da Produção Descontado"
-              formula="Soma do consumo das máquinas apontado nas receitas a partir da data de abastecimento de cada item (>= 26/12/2026) até a data consultada."
-              source={`Apontamentos de Produção e Receitas até ${formatDateBR(balanceDate)}`}
-              interpretation="Material efetivamente consumido na extrusão a partir da data em que o abastecimento passou a valer."
+              formula="A partir de 29/12, soma o consumo das máquinas da produção do dia anterior até a data selecionada (28/12 .. data − 1)."
+              source={
+                hasProdDeductionWindow
+                  ? `Produção de ${formatDateBR(STOCK_GLOBAL_CUTOFF_DATE)} até ${formatDateBR(prodCutoffDay)}`
+                  : 'Em 28/12 (saldo inicial) não há consumo descontado'
+              }
+              interpretation="Desconta apenas a produção encerrada a partir de 28/12 (aplicada a partir de 29/12)."
             />
           </div>
           <div className="mt-2 text-2xl font-black text-amber-700 tracking-tight">
             {formatKg(totalConsumedAllKg)}
           </div>
           <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-500">
-            <span>Descontado das receitas reais desde 26/12</span>
+            <span>
+              {hasProdDeductionWindow
+                ? `Produção ${formatDateBR(STOCK_GLOBAL_CUTOFF_DATE)}–${formatDateBR(prodCutoffDay)}`
+                : 'A partir de 29/12 (prod. dia anterior)'}
+            </span>
           </div>
         </div>
 
-        {/* CARD 3: SALDO ATUAL RESULTANTE */}
+        {/* CARD 3: SALDO RESULTANTE (KG) */}
         <div className="relative bg-white rounded-2xl p-4 border border-slate-200 shadow-xs hover:border-emerald-300 transition-all">
           <div className="flex items-start justify-between">
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-              Saldo Resultante
+              Saldo Resultante (kg)
             </span>
             <StockInfoTooltip
-              title="Saldo Atual Resultante Pós-Consumo"
-              formula="Saldo = Total Abastecido (<= data) − Consumo Real da Produção (>= data do abastecimento e <= data) + Produzido EREMA."
+              title="Saldo Atual Resultante em kg"
+              formula="Saldo (kg) = Base 28/12 + Abastecimentos (<= data) + Retorno EREMA − Consumo Produção (D-1). Exclui itens em unidade (ex.: Tubete)."
               source="Cálculo contínuo fechado de estoque"
-              interpretation="Quantidade líquida disponível em estoque para cada matéria-prima abastecida."
+              interpretation="Massa líquida disponível em kg. Itens por unidade aparecem listados separadamente."
             />
           </div>
           <div className="mt-2 text-2xl font-black text-emerald-800 tracking-tight">
             {formatKg(totalResultingBalanceAllKg)}
           </div>
-          <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-500">
-            <span className="font-semibold text-emerald-700">Saldo teórico pós-consumo</span>
+          <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-500 flex-wrap">
+            {nonKgBalances.length > 0 ? (
+              <span className="font-mono font-bold text-[#005A7D]">
+                +{' '}
+                {nonKgBalances
+                  .map((b) => `${formatStockQty(b.resultingBalanceQty, b.material.unit)} (${b.material.name.split(' ')[0]})`)
+                  .join(' · ')}
+              </span>
+            ) : (
+              <span className="font-semibold text-emerald-700">Saldo teórico pós-consumo</span>
+            )}
           </div>
         </div>
 
-        {/* CARD 4: MATERIAIS COM ABASTECIMENTO */}
+        {/* CARD 4: ITENS COM SALDO / ABASTECIDOS */}
         <div className="relative bg-white rounded-2xl p-4 border border-slate-200 shadow-xs hover:border-blue-300 transition-all">
           <div className="flex items-start justify-between">
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-              Itens Abastecidos
+              Itens Controlados
             </span>
             <StockInfoTooltip
-              title="Materiais com Abastecimento"
-              formula="Contagem de materiais cadastrados que possuem ao menos 1 registro de abastecimento ativo ou retorno EREMA."
-              source="Base de cadastro de materiais e abastecimento"
-              interpretation={`Mostra quantos dos ${materials.length} itens do cadastro já receberam carga física de estoque no sistema.`}
+              title="Materiais com Saldo ou Abastecimento"
+              formula="Contagem de materiais cadastrados que possuem saldo inicial (28/12), abastecimento ativo ou retorno EREMA."
+              source="Base oficial de dezembro (156 itens)"
+              interpretation={`Mostra quantos dos ${materials.length} itens do cadastro possuem saldo controlado na data consultada.`}
             />
           </div>
           <div className="mt-2 text-2xl font-black text-[#005A7D] tracking-tight">
@@ -461,7 +560,7 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
             <span className="text-xs font-semibold text-slate-500">de {materials.length}</span>
           </div>
           <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-500">
-            <span>6 itens iniciais + novos lançamentos</span>
+            <span>8 itens iniciais 28/12 + novos lançamentos</span>
           </div>
         </div>
       </div>
@@ -501,7 +600,6 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
             )}
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {/* DATA */}
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
                   Data do Abastecimento <span className="text-rose-500">*</span>
@@ -509,6 +607,7 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
                 <input
                   type="date"
                   required
+                  min={STOCK_GLOBAL_CUTOFF_DATE}
                   value={formDate}
                   onChange={(e) => setFormDate(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-medium focus:ring-2 focus:ring-[#005A7D] outline-hidden bg-white"
@@ -518,7 +617,6 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
                 </span>
               </div>
 
-              {/* SELEÇÃO DO MATERIAL PESQUISÁVEL NO CADASTRO */}
               <div className="md:col-span-2">
                 <MaterialLotSelector
                   materials={materials}
@@ -532,23 +630,21 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
                 />
               </div>
 
-              {/* QUANTIDADE KG */}
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Quantidade (kg) <span className="text-rose-500">*</span>
+                  Quantidade ({normalizeUnit(selectedFormMat?.unit)}) <span className="text-rose-500">*</span>
                 </label>
                 <input
                   type="text"
                   required
                   inputMode="decimal"
-                  placeholder="Ex: 25.000 ou 63470"
+                  placeholder={isKgUnit(selectedFormMat?.unit) ? 'Ex: 25000' : 'Ex: 1000'}
                   value={formQuantity}
                   onChange={(e) => setFormQuantity(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-900 focus:ring-2 focus:ring-[#005A7D] outline-hidden"
                 />
               </div>
 
-              {/* LOTE */}
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
                   Número do Lote (opcional)
@@ -562,7 +658,6 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
                 />
               </div>
 
-              {/* FORNECEDOR */}
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
                   Fornecedor / Origem (opcional)
@@ -576,7 +671,6 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
                 />
               </div>
 
-              {/* DOCUMENTO / NF */}
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
                   Nota Fiscal / Documento (opcional)
@@ -590,7 +684,6 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
                 />
               </div>
 
-              {/* RESPONSÁVEL */}
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
                   Responsável
@@ -603,7 +696,6 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
                 />
               </div>
 
-              {/* OBSERVAÇÕES */}
               <div className="lg:col-span-3">
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
                   Observações (opcional)
@@ -656,17 +748,20 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
           <div>
             <div className="flex items-center gap-2">
               <h3 className="text-sm font-black text-slate-900 uppercase tracking-wide">
-                Saldo Resultante por Material Abastecido
+                Saldo Resultante por Material Controlado
               </h3>
               <StockInfoTooltip
-                title="Saldo Resultante por Matéria-Prima"
-                formula="Saldo = Abastecido Acumulado (<= data) − Consumo Real Apontado (>= data abastecimento até data)."
-                source={`Posição na data: ${formatDateBR(balanceDate)}`}
-                interpretation="Mostra o saldo teórico líquido disponível de cada resina, tubete, aditivo e reciclado após o desconto da produção."
+                title="Saldo Resultante por Material"
+                formula="Saldo = Saldo Inicial 28/12 + Abastecimentos (<= data) + Retorno EREMA/EcoB − Consumo Produção (D-1 a partir de 29/12)."
+                source={`Posição em ${formatDateBR(balanceDate)}`}
+                interpretation="Mostra o saldo disponível em kg ou unidades (Tubete em un não entra no total em kg)."
               />
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
-              Posição em <strong>{formatDateBR(balanceDate)}</strong> (descontando o consumo das receitas/apontamentos).
+              Posição em <strong>{formatDateBR(balanceDate)}</strong>{' '}
+              {hasProdDeductionWindow
+                ? `(descontando produção de ${formatDateBR(STOCK_GLOBAL_CUTOFF_DATE)} até ${formatDateBR(prodCutoffDay)}).`
+                : '(saldo inicial oficial de 28/12/2026 — consumo começa a descontar a partir de 29/12).'}
             </p>
           </div>
 
@@ -684,7 +779,7 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
 
         {filteredMaterialBalances.length === 0 ? (
           <div className="p-8 text-center text-slate-500 text-xs">
-            Nenhum material abastecido encontrado para a data {formatDateBR(balanceDate)}.
+            Nenhum material com saldo encontrado para a data {formatDateBR(balanceDate)}.
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -694,46 +789,18 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
                   <th className="py-3 px-4">Código</th>
                   <th className="py-3 px-4">Material / Insumo</th>
                   <th className="py-3 px-4">Categoria</th>
-                  <th className="py-3 px-4 text-right">
-                    <span className="inline-flex items-center gap-1">
-                      Total Abastecido
-                      <StockInfoTooltip
-                        title="Total Abastecido do Item"
-                        formula="Soma dos abastecimentos com data <= data de referência selecionada."
-                        source="Entradas de estoque"
-                        interpretation="Volume total que ingressou no estoque deste material."
-                      />
-                    </span>
-                  </th>
-                  <th className="py-3 px-4 text-right">
-                    <span className="inline-flex items-center gap-1">
-                      Consumo Descontado
-                      <StockInfoTooltip
-                        title="Consumo Descontado do Item"
-                        formula="Consumo das máquinas calculado pelas receitas a partir da data do abastecimento até a data de referência."
-                        source="Apontamentos de produção e receitas reais"
-                        interpretation="Volume consumido na extrusão a partir do abastecimento."
-                      />
-                    </span>
-                  </th>
-                  <th className="py-3 px-4 text-right">
-                    <span className="inline-flex items-center gap-1">
-                      Saldo Resultante (kg)
-                      <StockInfoTooltip
-                        title="Saldo Resultante Final"
-                        formula="Saldo = Total Abastecido − Consumo Descontado."
-                        source="Cálculo contínuo de estoque"
-                        interpretation="Estoque teórico atual disponível."
-                      />
-                    </span>
-                  </th>
+                  <th className="py-3 px-4 text-right">Saldo Inicial 28/12</th>
+                  <th className="py-3 px-4 text-right">Abastec. / Ret.</th>
+                  <th className="py-3 px-4 text-right">Consumo Descontado</th>
+                  <th className="py-3 px-4 text-right">Saldo Resultante</th>
                   <th className="py-3 px-4 text-center">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredMaterialBalances.map((item) => {
-                  const isPositive = item.resultingBalanceKg > 0;
-                  const isZero = Math.abs(item.resultingBalanceKg) < 0.01;
+                  const isPositive = item.resultingBalanceQty > 0;
+                  const isZero = Math.abs(item.resultingBalanceQty) < 0.01;
+                  const unit = item.material.unit || 'kg';
 
                   return (
                     <tr
@@ -744,8 +811,13 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
                         {item.material.code || '—'}
                       </td>
                       <td className="py-3 px-4 font-bold text-slate-900">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <span>{item.material.name}</span>
+                          {!isKgUnit(unit) && (
+                            <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-cyan-50 text-cyan-800 border border-cyan-200">
+                              {normalizeUnit(unit)} · fora do total kg
+                            </span>
+                          )}
                           {item.isRecycledErema && (
                             <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-cyan-100 text-cyan-800">
                               EREMA
@@ -754,45 +826,51 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
                         </div>
                         {item.earliestDate && (
                           <span className="text-[10px] font-normal text-slate-400 block mt-0.5">
-                            Abastecido a partir de {formatDateBR(item.earliestDate)}
+                            Controle a partir de {formatDateBR(item.earliestDate)}
                           </span>
                         )}
                       </td>
                       <td className="py-3 px-4 text-slate-600">
                         {item.material.category}
                       </td>
-                      <td className="py-3 px-4 text-right font-semibold text-slate-900 whitespace-nowrap">
-                        {item.isRecycledErema ? (
-                          <div>
-                            <span className="text-slate-400 font-normal">
-                              {item.totalReplenishedKg > 0 ? formatKg(item.totalReplenishedKg) : '0,0 kg'}
-                            </span>
-                            <span className="text-[10px] text-cyan-800 font-bold block bg-cyan-50 px-1.5 py-0.5 rounded border border-cyan-200 mt-0.5">
-                              +{formatKg(item.eremaProducedKg)} Prod. EREMA
-                            </span>
-                          </div>
-                        ) : (
-                          formatKg(item.totalReplenishedKg)
+                      <td className="py-3 px-4 text-right font-mono font-semibold text-slate-800 whitespace-nowrap">
+                        {formatStockQty(item.initialBaseQty, unit)}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono font-semibold text-slate-900 whitespace-nowrap">
+                        <div>
+                          {item.totalReplenishedQty > 0
+                            ? `+${formatStockQty(item.totalReplenishedQty, unit)}`
+                            : '—'}
+                        </div>
+                        {item.isRecycledErema && item.eremaProducedKg > 0 && (
+                          <span className="text-[10px] text-cyan-800 font-bold block bg-cyan-50 px-1.5 py-0.5 rounded border border-cyan-200 mt-0.5">
+                            +{formatKg(item.eremaProducedKg)} Prod. EREMA
+                          </span>
+                        )}
+                        {item.isEcoBPending && item.ecoBGenKg > 0 && (
+                          <span className="text-[10px] text-amber-800 font-bold block bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200 mt-0.5">
+                            +{formatKg(item.ecoBGenKg)} EcoB Gerado
+                          </span>
                         )}
                       </td>
-                      <td className="py-3 px-4 text-right font-semibold text-amber-700 whitespace-nowrap">
-                        {item.consumedKg > 0 ? `−${formatKg(item.consumedKg)}` : '0,0 kg'}
+                      <td className="py-3 px-4 text-right font-mono font-semibold text-amber-700 whitespace-nowrap">
+                        {item.consumedQty > 0 ? `−${formatStockQty(item.consumedQty, unit)}` : '—'}
                       </td>
-                      <td className="py-3 px-4 text-right font-black text-sm whitespace-nowrap">
+                      <td className="py-3 px-4 text-right font-mono font-black text-sm whitespace-nowrap">
                         <span
                           className={
-                            item.resultingBalanceKg < 0
+                            item.resultingBalanceQty < 0
                               ? 'text-rose-700'
                               : isZero
                                 ? 'text-slate-500'
                                 : 'text-emerald-800'
                           }
                         >
-                          {formatKg(item.resultingBalanceKg)}
+                          {formatStockQty(item.resultingBalanceQty, unit)}
                         </span>
                       </td>
                       <td className="py-3 px-4 text-center whitespace-nowrap">
-                        {item.resultingBalanceKg < 0 ? (
+                        {item.resultingBalanceQty < 0 ? (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
                             <AlertTriangle size={11} /> Negativo
                           </span>
@@ -821,11 +899,11 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
           <div>
             <div className="flex items-center gap-2">
               <h3 className="text-sm font-black text-slate-900 uppercase tracking-wide">
-                Histórico de Lançamentos de Abastecimento
+                Histórico de Lançamentos de Abastecimento (a partir de 28/12/2026)
               </h3>
               <StockInfoTooltip
                 title="Histórico de Abastecimentos"
-                formula="Lista cronológica de todas as entradas de abastecimento registradas no sistema."
+                formula="Lista cronológica de todas as entradas de abastecimento registradas a partir da data inicial oficial (28/12/2026)."
                 source="Auditoria e persistência de estoque"
                 interpretation="Permite auditar a data de entrada, lote, quantidade e responsável por cada abastecimento."
               />
@@ -849,6 +927,7 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
 
             <input
               type="date"
+              min={STOCK_GLOBAL_CUTOFF_DATE}
               placeholder="De"
               value={historyDateFrom}
               onChange={(e) => setHistoryDateFrom(e.target.value)}
@@ -857,6 +936,7 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
             <span className="text-xs text-slate-400">até</span>
             <input
               type="date"
+              min={STOCK_GLOBAL_CUTOFF_DATE}
               placeholder="Até"
               value={historyDateTo}
               onChange={(e) => setHistoryDateTo(e.target.value)}
@@ -867,7 +947,7 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
 
         {filteredHistory.length === 0 ? (
           <div className="p-8 text-center text-slate-500 text-xs">
-            Nenhum lançamento de abastecimento encontrado com os filtros atuais.
+            Nenhum lançamento de abastecimento registrado após o saldo inicial de 28/12/2026.
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -877,7 +957,7 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
                   <th className="py-3 px-4">Data</th>
                   <th className="py-3 px-4">Código</th>
                   <th className="py-3 px-4">Material / Insumo</th>
-                  <th className="py-3 px-4 text-right">Quantidade (kg)</th>
+                  <th className="py-3 px-4 text-right">Quantidade</th>
                   <th className="py-3 px-4">Lote</th>
                   <th className="py-3 px-4">Fornecedor</th>
                   <th className="py-3 px-4">Responsável</th>
@@ -886,46 +966,50 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredHistory.map((entry) => (
-                  <tr key={entry.id} className="hover:bg-slate-50/80 transition-colors">
-                    <td className="py-3 px-4 font-bold text-slate-900 whitespace-nowrap">
-                      {formatDateBR(entry.date)}
-                    </td>
-                    <td className="py-3 px-4 font-mono font-semibold text-slate-700 whitespace-nowrap">
-                      {entry.materialCodeSnapshot || '—'}
-                    </td>
-                    <td className="py-3 px-4 font-bold text-slate-800">
-                      {entry.materialNameSnapshot}
-                    </td>
-                    <td className="py-3 px-4 text-right font-black text-slate-900 whitespace-nowrap">
-                      +{formatKg(entry.quantityKg)}
-                    </td>
-                    <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
-                      {entry.lotNumberSnapshot || '—'}
-                    </td>
-                    <td className="py-3 px-4 text-slate-600">
-                      {entry.supplierOrOrigin || '—'}
-                    </td>
-                    <td className="py-3 px-4 text-slate-500 whitespace-nowrap">
-                      {entry.responsible}
-                    </td>
-                    <td className="py-3 px-4 text-slate-500 max-w-xs truncate">
-                      {entry.notes || entry.reason || '—'}
-                    </td>
-                    {canEdit && (
-                      <td className="py-3 px-4 text-center whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => setDeleteConfirmEntry(entry)}
-                          title="Excluir abastecimento"
-                          className="p-1 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
-                        >
-                          <Trash2 size={14} />
-                        </button>
+                {filteredHistory.map((entry) => {
+                  const mat = materials.find((m) => m.id === entry.materialId);
+                  const unit = mat?.unit || entry.unitSnapshot || 'kg';
+                  return (
+                    <tr key={entry.id} className="hover:bg-slate-50/80 transition-colors">
+                      <td className="py-3 px-4 font-bold text-slate-900 whitespace-nowrap">
+                        {formatDateBR(entry.date)}
                       </td>
-                    )}
-                  </tr>
-                ))}
+                      <td className="py-3 px-4 font-mono font-semibold text-slate-700 whitespace-nowrap">
+                        {entry.materialCodeSnapshot || '—'}
+                      </td>
+                      <td className="py-3 px-4 font-bold text-slate-800">
+                        {entry.materialNameSnapshot}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono font-black text-slate-900 whitespace-nowrap">
+                        +{formatStockQty(entry.quantityKg, unit)}
+                      </td>
+                      <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
+                        {entry.lotNumberSnapshot || '—'}
+                      </td>
+                      <td className="py-3 px-4 text-slate-600">
+                        {entry.supplierOrOrigin || '—'}
+                      </td>
+                      <td className="py-3 px-4 text-slate-500 whitespace-nowrap">
+                        {entry.responsible}
+                      </td>
+                      <td className="py-3 px-4 text-slate-500 max-w-xs truncate">
+                        {entry.notes || entry.reason || '—'}
+                      </td>
+                      {canEdit && (
+                        <td className="py-3 px-4 text-center whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => setDeleteConfirmEntry(entry)}
+                            title="Excluir abastecimento"
+                            className="p-1 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -947,8 +1031,10 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
 
             <p className="text-xs text-slate-600 leading-relaxed">
               Deseja realmente excluir o abastecimento de{' '}
-              <strong>{formatKg(deleteConfirmEntry.quantityKg)}</strong> do material{' '}
-              <strong>{deleteConfirmEntry.materialNameSnapshot}</strong> com data{' '}
+              <strong>
+                {formatStockQty(deleteConfirmEntry.quantityKg, deleteConfirmEntry.unitSnapshot)}
+              </strong>{' '}
+              do material <strong>{deleteConfirmEntry.materialNameSnapshot}</strong> com data{' '}
               <strong>{formatDateBR(deleteConfirmEntry.date)}</strong>?
             </p>
 

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Search, ChevronDown, Package, Layers, Check, AlertCircle, Star } from 'lucide-react';
 import { StockMaterial, StockMaterialLot } from '../../types/stockManagement';
-import { formatDateBR, formatKg } from '../../utils/stockManagementCalculations';
+import { formatDateBR, formatStockQty } from '../../utils/stockManagementCalculations';
 
 interface MaterialLotSelectorProps {
   materials: StockMaterial[];
@@ -337,7 +337,7 @@ export const MaterialLotSelector: React.FC<MaterialLotSelectorProps> = ({
                 const st = LOT_STATUS_LABEL[lot.status]?.label || lot.status;
                 return (
                   <option key={lot.id} value={lot.id}>
-                    {lot.lotNumber} · {lot.supplier || 'Sem fornecedor'} · {formatKg(lot.quantityKg)} ({st})
+                    {lot.lotNumber} · {lot.supplier || 'Sem fornecedor'} · {formatStockQty(lot.quantityKg, selectedMaterial?.unit)} ({st})
                   </option>
                 );
               })}
@@ -383,7 +383,7 @@ export const MaterialLotSelector: React.FC<MaterialLotSelectorProps> = ({
                 </span>
               )}
               <span>
-                Qtd. lote: <strong className="font-mono">{formatKg(selectedLot.quantityKg)}</strong>
+                Qtd. lote: <strong className="font-mono">{formatStockQty(selectedLot.quantityKg, selectedMaterial?.unit)}</strong>
               </span>
               <span
                 className={`px-1.5 py-0.5 rounded border text-[10px] font-bold uppercase ${

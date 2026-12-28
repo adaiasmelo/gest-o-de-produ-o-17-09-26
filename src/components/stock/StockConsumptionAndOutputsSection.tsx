@@ -27,6 +27,7 @@ import {
   formatDateBR,
   formatKg,
   getLocalIsoDate,
+  STOCK_GLOBAL_CUTOFF_DATE,
 } from '../../utils/stockManagementCalculations';
 import { MaterialLotSelector } from './MaterialLotSelector';
 import { StockInfoTooltip } from './StockInfoTooltip';
@@ -66,15 +67,16 @@ export const StockConsumptionAndOutputsSection: React.FC<StockConsumptionAndOutp
   onSaveEremaRecord,
   onDeleteEremaRecord,
 }) => {
-  const [dateFrom, setDateFrom] = useState(getLocalIsoDate(-14));
-  const [dateTo, setDateTo] = useState(getLocalIsoDate(0));
+  const todayClamped = getLocalIsoDate(0) < STOCK_GLOBAL_CUTOFF_DATE ? STOCK_GLOBAL_CUTOFF_DATE : getLocalIsoDate(0);
+  const [dateFrom, setDateFrom] = useState(STOCK_GLOBAL_CUTOFF_DATE);
+  const [dateTo, setDateTo] = useState(todayClamped);
   const [machineFilter, setMachineFilter] = useState('ALL');
   const [shiftFilter, setShiftFilter] = useState('ALL');
   const [materialFilter, setMaterialFilter] = useState('ALL');
 
   // Modal: Complemento de Consumo
   const [isConsModalOpen, setIsConsModalOpen] = useState(false);
-  const [consDate, setConsDate] = useState(getLocalIsoDate(-1));
+  const [consDate, setConsDate] = useState(todayClamped);
   const [consMachine, setConsMachine] = useState('Cast 1');
   const [consShift, setConsShift] = useState('1º Turno');
   const [consMatId, setConsMatId] = useState('');
@@ -87,7 +89,7 @@ export const StockConsumptionAndOutputsSection: React.FC<StockConsumptionAndOutp
 
   // Modal: Complemento de Saída
   const [isOutModalOpen, setIsOutModalOpen] = useState(false);
-  const [outDate, setOutDate] = useState(getLocalIsoDate(-1));
+  const [outDate, setOutDate] = useState(todayClamped);
   const [outMachine, setOutMachine] = useState('Cast 1');
   const [outShift, setOutShift] = useState('1º Turno');
   const [outCat, setOutCat] = useState<StockOutputCategory>('acabado');
@@ -97,7 +99,7 @@ export const StockConsumptionAndOutputsSection: React.FC<StockConsumptionAndOutp
 
   // Modal: Registro EREMA (EcoB alimentado / complemento)
   const [isEremaModalOpen, setIsEremaModalOpen] = useState(false);
-  const [eremaDate, setEremaDate] = useState(getLocalIsoDate(-1));
+  const [eremaDate, setEremaDate] = useState(todayClamped);
   const [eremaShift, setEremaShift] = useState('Geral / Dia');
   const [eremaFedKg, setEremaFedKg] = useState('');
   const [eremaManualProdKg, setEremaManualProdKg] = useState('0');
@@ -395,7 +397,7 @@ export const StockConsumptionAndOutputsSection: React.FC<StockConsumptionAndOutp
                 <button
                   type="button"
                   onClick={() => {
-                    setEremaDate(getLocalIsoDate(-1));
+                    setEremaDate(todayClamped);
                     setEremaFedKg('');
                     setEremaManualProdKg('0');
                     setEremaLot('');

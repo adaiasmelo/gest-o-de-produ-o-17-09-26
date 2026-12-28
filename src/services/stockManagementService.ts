@@ -22,7 +22,10 @@ import {
   mergeFactorySeedMaterialsIdempotent,
   migrateStockRecordsToDecemberCatalog,
 } from '../data/stockFactoryMaterialsSeed';
-import { reconcileAuditedClosings } from '../data/stockAuditedClosingsSeed';
+import {
+  reconcileAuditedClosings,
+  OFFICIAL_STOCK_START_DATE,
+} from '../data/stockAuditedClosingsSeed';
 
 export const STOCK_STORAGE_KEYS = {
   materials: 'manupack_stock_materials_v1',
@@ -101,8 +104,9 @@ export function loadLocalStockDataset(): StockManagementDataset {
   const rawEntries = readLocalJson<StockMovementEntry[]>(STOCK_STORAGE_KEYS.entries, []);
   const rawConsumption = readLocalJson<StockConsumptionComplement[]>(STOCK_STORAGE_KEYS.consumptionComplements, []);
   const rawOutputs = readLocalJson<StockOutputComplement[]>(STOCK_STORAGE_KEYS.outputComplements, []);
+  const rawErema = readLocalJson<StockEremaProcessRecord[]>(STOCK_STORAGE_KEYS.eremaRecords, []);
 
-  // 1. Transfere referências de saldos/movimentações/fechamentos antigos para os códigos equivalentes do cadastro de dezembro (156)
+  // 1. Transfere referências de saldos/movimentações/fechamentos para os códigos/unidades oficiais do cadastro de dezembro (156)
   const migrated = migrateStockRecordsToDecemberCatalog({
     materials: merged.materials,
     entries: rawEntries,
@@ -111,30 +115,32 @@ export function loadLocalStockDataset(): StockManagementDataset {
     closings: rawClosings,
   });
 
-  // 2. Reconciliação do abastecimento inicial de 26/12/2026 sem duplicar lançamentos migrados
+  // 2. Reconciliação oficial da data inicial 28/12/2026 (zera histórico anterior a 28/12 e fixa saldo inicial oficial)
   const reconciled = reconcileAuditedClosings(
     migrated.closings,
     rawAudit,
     merged.materials,
-    migrated.entries
+    migrated.entries,
+    migrated.consumptionComplements,
+    migrated.outputComplements,
+    rawErema
   );
 
   if (migrated.changed || reconciled.changed) {
     writeLocalJson(STOCK_STORAGE_KEYS.closings, reconciled.closings);
     writeLocalJson(STOCK_STORAGE_KEYS.auditLogs, reconciled.auditLogs);
     writeLocalJson(STOCK_STORAGE_KEYS.entries, reconciled.entries);
-    if (migrated.changed) {
-      writeLocalJson(STOCK_STORAGE_KEYS.consumptionComplements, migrated.consumptionComplements);
-      writeLocalJson(STOCK_STORAGE_KEYS.outputComplements, migrated.outputComplements);
-    }
+    writeLocalJson(STOCK_STORAGE_KEYS.consumptionComplements, reconciled.consumptionComplements);
+    writeLocalJson(STOCK_STORAGE_KEYS.outputComplements, reconciled.outputComplements);
+    writeLocalJson(STOCK_STORAGE_KEYS.eremaRecords, reconciled.eremaRecords);
   }
 
   return {
     materials: merged.materials,
     entries: reconciled.entries,
-    consumptionComplements: migrated.consumptionComplements,
-    outputComplements: migrated.outputComplements,
-    eremaRecords: readLocalJson<StockEremaProcessRecord[]>(STOCK_STORAGE_KEYS.eremaRecords, []),
+    consumptionComplements: reconciled.consumptionComplements,
+    outputComplements: reconciled.outputComplements,
+    eremaRecords: reconciled.eremaRecords,
     closings: reconciled.closings,
     auditLogs: reconciled.auditLogs,
     config: { ...DEFAULT_STOCK_COMPLIANCE_CONFIG, ...(storedConfig || {}) },
@@ -181,6 +187,9 @@ export async function fetchRemoteStockDataset(): Promise<StockManagementDataset>
     const baseAudit =
       Array.isArray(remoteAudit) && remoteAudit.length > 0 ? remoteAudit : local.auditLogs;
 
+    const baseErema =
+      Array.isArray(remoteErema) && remoteErema.length > 0 ? remoteErema : local.eremaRecords;
+
     const migrated = migrateStockRecordsToDecemberCatalog({
       materials: mergedMaterials.materials,
       entries: baseEntries,
@@ -193,16 +202,18 @@ export async function fetchRemoteStockDataset(): Promise<StockManagementDataset>
       migrated.closings,
       baseAudit,
       mergedMaterials.materials,
-      migrated.entries
+      migrated.entries,
+      migrated.consumptionComplements,
+      migrated.outputComplements,
+      baseErema
     );
 
     const dataset: StockManagementDataset = {
       materials: mergedMaterials.materials,
       entries: reconciled.entries,
-      consumptionComplements: migrated.consumptionComplements,
-      outputComplements: migrated.outputComplements,
-      eremaRecords:
-        Array.isArray(remoteErema) && remoteErema.length > 0 ? remoteErema : local.eremaRecords,
+      consumptionComplements: reconciled.consumptionComplements,
+      outputComplements: reconciled.outputComplements,
+      eremaRecords: reconciled.eremaRecords,
       closings: reconciled.closings,
       auditLogs: reconciled.auditLogs,
       config: remoteConfig ? { ...DEFAULT_STOCK_COMPLIANCE_CONFIG, ...remoteConfig } : local.config,
@@ -218,7 +229,7 @@ export async function fetchRemoteStockDataset(): Promise<StockManagementDataset>
     writeLocalJson(STOCK_STORAGE_KEYS.auditLogs, dataset.auditLogs);
     writeLocalJson(STOCK_STORAGE_KEYS.config, dataset.config);
 
-    // Persiste cadastro atualizado (156 itens) e registros migrados no remoto quando houver alteração
+    // Persiste cadastro atualizado (156 itens + unidade un p/ Tubete) e base oficial 28/12 no remoto quando houver alteração
     if (!Array.isArray(remoteMaterials) || remoteMaterials.length === 0 || mergedMaterials.changed) {
       saveKvCollectionToSupabase(STOCK_SUPABASE_KEYS.materials, dataset.materials).catch(() => {});
     }
@@ -227,16 +238,18 @@ export async function fetchRemoteStockDataset(): Promise<StockManagementDataset>
       saveKvCollectionToSupabase(STOCK_SUPABASE_KEYS.entries, dataset.entries).catch(() => {});
       saveKvCollectionToSupabase(STOCK_SUPABASE_KEYS.closings, dataset.closings).catch(() => {});
       saveKvCollectionToSupabase(STOCK_SUPABASE_KEYS.auditLogs, dataset.auditLogs).catch(() => {});
-      if (migrated.changed) {
-        saveKvCollectionToSupabase(
-          STOCK_SUPABASE_KEYS.consumptionComplements,
-          dataset.consumptionComplements
-        ).catch(() => {});
-        saveKvCollectionToSupabase(
-          STOCK_SUPABASE_KEYS.outputComplements,
-          dataset.outputComplements
-        ).catch(() => {});
-      }
+      saveKvCollectionToSupabase(
+        STOCK_SUPABASE_KEYS.consumptionComplements,
+        dataset.consumptionComplements
+      ).catch(() => {});
+      saveKvCollectionToSupabase(
+        STOCK_SUPABASE_KEYS.outputComplements,
+        dataset.outputComplements
+      ).catch(() => {});
+      saveKvCollectionToSupabase(
+        STOCK_SUPABASE_KEYS.eremaRecords,
+        dataset.eremaRecords
+      ).catch(() => {});
     }
 
     return dataset;
@@ -327,6 +340,17 @@ export function subscribeStockRealtime(
     } else if (row.data && Array.isArray(row.data.items)) {
       if (field === 'materials') {
         onRemoteUpdate('materials', mergeFactorySeedMaterialsIdempotent(row.data.items).materials);
+      } else if (
+        field === 'closings' ||
+        field === 'entries' ||
+        field === 'consumptionComplements' ||
+        field === 'outputComplements' ||
+        field === 'eremaRecords'
+      ) {
+        const filtered = row.data.items.filter(
+          (item: any) => !item?.date || String(item.date).slice(0, 10) >= OFFICIAL_STOCK_START_DATE
+        );
+        onRemoteUpdate(field, filtered);
       } else {
         onRemoteUpdate(field, row.data.items);
       }

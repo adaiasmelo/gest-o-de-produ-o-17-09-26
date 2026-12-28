@@ -23,8 +23,13 @@ import {
   formatDateBR,
   formatKg,
   formatPct,
+  formatStockQty,
   getLocalIsoDate,
+  isKgUnit,
+  normalizeUnit,
+  STOCK_GLOBAL_CUTOFF_DATE,
 } from '../../utils/stockManagementCalculations';
+import { OFFICIAL_BASELINE_TAG } from '../../data/stockAuditedClosingsSeed';
 import { StockInfoTooltip } from './StockInfoTooltip';
 
 interface StockDailyClosingSectionProps {
@@ -48,7 +53,13 @@ export const StockDailyClosingSection: React.FC<StockDailyClosingSectionProps> =
   onCloseDay,
   onReopenDay,
 }) => {
-  const [selectedDate, setSelectedDate] = useState(initialDate || getLocalIsoDate(-1));
+  const defaultDate = (() => {
+    const today = getLocalIsoDate(0);
+    return today < STOCK_GLOBAL_CUTOFF_DATE ? STOCK_GLOBAL_CUTOFF_DATE : today;
+  })();
+  const [selectedDate, setSelectedDate] = useState(
+    initialDate && initialDate >= STOCK_GLOBAL_CUTOFF_DATE ? initialDate : defaultDate
+  );
   const [materialSearch, setMaterialSearch] = useState('');
   const [showUnmovedGroup, setShowUnmovedGroup] = useState(false);
   const [extraIncludedIds, setExtraIncludedIds] = useState<string[]>([]);
@@ -60,6 +71,12 @@ export const StockDailyClosingSection: React.FC<StockDailyClosingSectionProps> =
   // Modal de Reabertura
   const [isReopenModalOpen, setIsReopenModalOpen] = useState(false);
   const [reopenReason, setReopenReason] = useState('');
+
+  useEffect(() => {
+    if (initialDate && initialDate >= STOCK_GLOBAL_CUTOFF_DATE) {
+      setSelectedDate(initialDate);
+    }
+  }, [initialDate]);
 
   const existingClosing = useMemo(
     () => dataset.closings.find((c) => c.date === selectedDate) || null,
@@ -146,19 +163,28 @@ export const StockDailyClosingSection: React.FC<StockDailyClosingSectionProps> =
       const directInput = physicalInputs[l.materialId];
       if (directInput !== undefined && directInput.trim() !== '') return true;
       if (extraIncludedIds.includes(l.materialId)) return true;
-      // 4. Primeiro lançamento histórico registrado (entradas, complementos de consumo ou fechamentos anteriores com saldo)
+      // 4. Primeiro lançamento histórico registrado a partir de 28/12/2026
       const hasPastEntry = dataset.entries.some(
-        (e) => e.materialId === l.materialId && e.date <= selectedDate && (Number(e.quantityKg) || 0) > 0
+        (e) =>
+          e.materialId === l.materialId &&
+          e.date >= STOCK_GLOBAL_CUTOFF_DATE &&
+          e.date <= selectedDate &&
+          (Number(e.quantityKg) || 0) > 0
       );
       if (hasPastEntry) return true;
 
       const hasPastConsumption = (dataset.consumptionComplements || []).some(
-        (c) => c.materialId === l.materialId && c.date <= selectedDate && (Number(c.quantityKg) || 0) > 0
+        (c) =>
+          c.materialId === l.materialId &&
+          c.date >= STOCK_GLOBAL_CUTOFF_DATE &&
+          c.date <= selectedDate &&
+          (Number(c.quantityKg) || 0) > 0
       );
       if (hasPastConsumption) return true;
 
       const hasPastClosingWithCount = dataset.closings.some(
         (c) =>
+          c.date >= STOCK_GLOBAL_CUTOFF_DATE &&
           c.date < selectedDate &&
           c.lines.some(
             (prevL) => prevL.materialId === l.materialId && prevL.physicalCountKg !== null && prevL.physicalCountKg > 0.001
@@ -279,13 +305,19 @@ export const StockDailyClosingSection: React.FC<StockDailyClosingSectionProps> =
       };
     });
 
+    const rawNotes = closingNotes.trim();
+    const finalNotes =
+      selectedDate === STOCK_GLOBAL_CUTOFF_DATE && !rawNotes.includes(OFFICIAL_BASELINE_TAG)
+        ? `${rawNotes ? `${rawNotes} ` : ''}${OFFICIAL_BASELINE_TAG}`
+        : rawNotes || undefined;
+
     const snapshot: StockDailyClosing = {
       id: `closing_${selectedDate}`,
       date: selectedDate,
       status: 'fechado',
       lines: snapshotLines,
       massBalance: preview.massBalance,
-      notes: closingNotes.trim() || undefined,
+      notes: finalNotes,
       closedAt: now,
       closedBy: currentUserName,
       reopenHistory: existingClosing?.reopenHistory || [],
@@ -301,16 +333,17 @@ export const StockDailyClosingSection: React.FC<StockDailyClosingSectionProps> =
       'Código',
       'Material',
       'Categoria',
+      'Unidade',
       'Lote',
-      'Estoque Inicial (kg)',
-      'Entradas Externas (kg)',
-      'Retorno EREMA (kg)',
-      'Ajustes (kg)',
-      `Consumo ${formatDateBR(selectedDate).slice(0, 5)} (kg)`,
-      'EcoB Gerado (kg)',
-      'Teórico Final (kg)',
-      'Físico (kg)',
-      'Diferença (kg)',
+      'Estoque Inicial',
+      'Entradas Externas',
+      'Retorno EREMA',
+      'Ajustes',
+      'Consumo Produção',
+      'EcoB Gerado',
+      'Teórico Final',
+      'Físico',
+      'Diferença',
       'Diferença (%)',
       'Status',
     ];
@@ -320,6 +353,7 @@ export const StockDailyClosingSection: React.FC<StockDailyClosingSectionProps> =
       l.materialCode || '',
       l.materialName,
       l.materialCategory,
+      normalizeUnit(l.unit),
       l.lotNumber || '',
       l.initialKg,
       l.externalEntriesKg,
@@ -388,7 +422,7 @@ export const StockDailyClosingSection: React.FC<StockDailyClosingSectionProps> =
               />
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
-              Selecione a data de referência (padrão: dia anterior). Os apontamentos de Acabado, EcoA, EcoB e EREMA são trazidos automaticamente para conferência de massa.
+              Início oficial do controle em <strong>28/12/2026</strong> (contagem física = saldo inicial). A partir de <strong>29/12</strong>, o consumo usa a produção do dia anterior (ou acumula automaticamente desde a última contagem se houver dias sem fechamento).
             </p>
           </div>
 
@@ -398,6 +432,7 @@ export const StockDailyClosingSection: React.FC<StockDailyClosingSectionProps> =
               <span className="text-[11px] font-bold uppercase text-slate-500">Data Ref.:</span>
               <input
                 type="date"
+                min={STOCK_GLOBAL_CUTOFF_DATE}
                 value={selectedDate}
                 onChange={(e) => setSelectedDate(e.target.value)}
                 className="bg-transparent text-xs font-mono font-black text-slate-900 outline-none"
@@ -421,12 +456,21 @@ export const StockDailyClosingSection: React.FC<StockDailyClosingSectionProps> =
           </div>
         </div>
 
+        {selectedDate < STOCK_GLOBAL_CUTOFF_DATE && (
+          <div className="p-3 rounded-xl bg-slate-100 border border-slate-200 text-xs text-slate-700 font-semibold">
+            Data anterior ao início oficial do controle (<strong>28/12/2026</strong>). Histórico e pendências anteriores são ignorados sem alterar apontamentos de produção.
+          </div>
+        )}
+
         {/* Status do fechamento da data selecionada */}
         <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200/80 text-xs">
           <div className="flex flex-wrap items-center gap-3">
             {isLocked && existingClosing ? (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-black uppercase text-[11px]">
-                <Lock size={13} /> Dia Fechado (Snapshot v{existingClosing.version})
+                <Lock size={13} />{' '}
+                {selectedDate === STOCK_GLOBAL_CUTOFF_DATE
+                  ? `Saldo Inicial Oficial (v${existingClosing.version})`
+                  : `Dia Fechado (Snapshot v${existingClosing.version})`}
               </span>
             ) : existingClosing?.status === 'reaberto' ? (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500 text-white font-black uppercase text-[11px]">
@@ -439,12 +483,30 @@ export const StockDailyClosingSection: React.FC<StockDailyClosingSectionProps> =
             )}
 
             <span className="text-slate-600">
-              Saldo inicial baseado em:{' '}
-              <strong>
-                {preview.previousClosingDate
-                  ? `Fechamento de ${formatDateBR(preview.previousClosingDate)}`
-                  : 'Saldo inicial zero (primeiro fechamento)'}
-              </strong>
+              {selectedDate === STOCK_GLOBAL_CUTOFF_DATE ? (
+                <>
+                  Marco inicial oficial: <strong>Contagem física 28/12/2026 = Saldo inicial (sem consumo descontado)</strong>
+                </>
+              ) : (
+                <>
+                  Saldo inicial:{' '}
+                  <strong>
+                    {preview.previousClosingDate
+                      ? `Fechamento de ${formatDateBR(preview.previousClosingDate)}`
+                      : 'Saldo inicial zero'}
+                  </strong>
+                  {preview.productionPeriodFrom && preview.productionPeriodTo && (
+                    <>
+                      {' · '}Produção descontada:{' '}
+                      <strong className="text-[#005A7D]">
+                        {preview.productionPeriodFrom === preview.productionPeriodTo
+                          ? `${formatDateBR(preview.productionPeriodTo)} (dia anterior)`
+                          : `${formatDateBR(preview.productionPeriodFrom)} a ${formatDateBR(preview.productionPeriodTo)} (acumulado)`}
+                      </strong>
+                    </>
+                  )}
+                </>
+              )}
             </span>
 
             {isLocked && existingClosing && (
@@ -823,12 +885,18 @@ export const StockDailyClosingSection: React.FC<StockDailyClosingSectionProps> =
                 <th className="py-3 px-2.5 text-right bg-amber-50/70 text-amber-950 font-black">
                   <div className="inline-flex items-center justify-end gap-1">
                     <span>
-                      {selectedDate === '2026-12-26' ? 'Consumo 26/12' : `Consumo (${formatDateBR(selectedDate).slice(0, 5)})`}
+                      {selectedDate === STOCK_GLOBAL_CUTOFF_DATE
+                        ? 'Consumo (Inicial)'
+                        : preview.productionPeriodFrom && preview.productionPeriodTo
+                          ? preview.productionPeriodFrom === preview.productionPeriodTo
+                            ? `Consumo (${formatDateBR(preview.productionPeriodTo).slice(0, 5)})`
+                            : `Consumo (${formatDateBR(preview.productionPeriodFrom).slice(0, 5)}–${formatDateBR(preview.productionPeriodTo).slice(0, 5)})`
+                          : 'Consumo'}
                     </span>
                     <StockInfoTooltip
-                      title="Consumo do Dia"
-                      description="Massa total de resina consumida pelas extrusoras e cortadeiras durante a produção do dia."
-                      calculation="Consumo Real apontado OU Produção Bruta × % da Receita cadastrada + Complementos."
+                      title="Consumo da Produção"
+                      description="A partir de 29/12, utiliza a produção do dia anterior (D-1). Se houver dias sem fechamento, acumula toda a produção desde a última contagem até a contagem atual."
+                      calculation="Consumo Real apontado OU Produção Bruta × % da Receita cadastrada + Complementos no período."
                       source="Apontamentos operacionais de produção."
                       interpretation="Subtrai do estoque inicial para compor o estoque teórico final."
                       align="right"
@@ -840,8 +908,8 @@ export const StockDailyClosingSection: React.FC<StockDailyClosingSectionProps> =
                     <span>Teórico Final</span>
                     <StockInfoTooltip
                       title="Teórico Final"
-                      description="Saldo que o sistema calculou que deveria existir no estoque ao fim do dia com base nas movimentações registradas."
-                      calculation="Estoque Inicial + Entradas Externas + Retorno EREMA/Gerado ± Ajustes − Consumo do Dia."
+                      description="Saldo que o sistema calculou que deveria existir no estoque com base nas movimentações registradas."
+                      calculation="Estoque Inicial + Entradas Externas + Retorno EREMA/Gerado ± Ajustes − Consumo da Produção."
                       source="Cálculo matemático automático antes da contagem física."
                       interpretation="Base de comparação para a contagem física real. Divergências apontam sobras ou faltas."
                       align="right"
@@ -850,13 +918,13 @@ export const StockDailyClosingSection: React.FC<StockDailyClosingSectionProps> =
                 </th>
                 <th className="py-3 px-3 text-right bg-amber-100/50 text-amber-950 font-black w-36">
                   <div className="inline-flex items-center justify-end gap-1">
-                    <span>Físico (kg)</span>
+                    <span>Físico (kg / un)</span>
                     <StockInfoTooltip
                       title="Físico Contado"
-                      description="Quantidade real medida fisicamente no pátio, silos, caixas ou pallets ao término do dia."
+                      description="Quantidade real medida fisicamente no pátio, silos, caixas ou pallets (em kg ou unidades conforme o item)."
                       calculation="Informado manualmente pelo conferente ou importado via balança/planilha."
-                      source="Contagem física de campo realizada no fim do dia/turno."
-                      interpretation="Substitui o saldo teórico e passa a ser o novo estoque inicial do dia seguinte ao fechar."
+                      source="Contagem física de campo realizada na conferência."
+                      interpretation="Substitui o saldo teórico e passa a ser o novo estoque inicial da próxima conferência ao fechar."
                       align="right"
                     />
                   </div>
@@ -915,6 +983,11 @@ export const StockDailyClosingSection: React.FC<StockDailyClosingSectionProps> =
                         <span className="font-mono">{line.materialCode || 'Sem código'}</span>
                         <span>·</span>
                         <span>{line.materialCategory}</span>
+                        {!isKgUnit(line.unit) && (
+                          <span className="px-1.5 py-0.2 rounded bg-cyan-50 text-cyan-800 border border-cyan-200 font-bold">
+                            {normalizeUnit(line.unit)} · fora do total kg
+                          </span>
+                        )}
                         {line.systemRole === 'ecob_pendente' && (
                           <span className="text-amber-700 font-bold">(Fórmula EcoB Pendente)</span>
                         )}
@@ -938,7 +1011,7 @@ export const StockDailyClosingSection: React.FC<StockDailyClosingSectionProps> =
                             <option value="">Lote ref. (opcional)</option>
                             {matLots.map((l) => (
                               <option key={l.id} value={l.id}>
-                                {l.lotNumber} ({formatKg(l.quantityKg)})
+                                {l.lotNumber} ({formatStockQty(l.quantityKg, line.unit)})
                               </option>
                             ))}
                           </select>
@@ -951,42 +1024,42 @@ export const StockDailyClosingSection: React.FC<StockDailyClosingSectionProps> =
                       )}
                     </td>
                     <td className="py-2.5 px-2.5 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
-                      {formatKg(line.initialKg)}
+                      {formatStockQty(line.initialKg, line.unit)}
                     </td>
                     <td className="py-2.5 px-2.5 text-right font-mono tabular-nums text-emerald-700 whitespace-nowrap">
-                      {line.externalEntriesKg > 0 ? `+${formatKg(line.externalEntriesKg)}` : '—'}
+                      {line.externalEntriesKg > 0 ? `+${formatStockQty(line.externalEntriesKg, line.unit)}` : '—'}
                     </td>
                     <td className="py-2.5 px-2.5 text-right font-mono tabular-nums text-cyan-800 whitespace-nowrap">
                       {line.systemRole === 'ecob_pendente'
                         ? line.machineFlowInKg > 0
-                          ? `+${formatKg(line.machineFlowInKg)}`
+                          ? `+${formatStockQty(line.machineFlowInKg, line.unit)}`
                           : '—'
                         : line.eremaReturnKg > 0
-                          ? `+${formatKg(line.eremaReturnKg)}`
+                          ? `+${formatStockQty(line.eremaReturnKg, line.unit)}`
                           : '—'}
                     </td>
                     <td className="py-2.5 px-2.5 text-right font-mono tabular-nums text-amber-800 whitespace-nowrap">
                       {line.authorizedAdjustmentsKg !== 0
-                        ? `${line.authorizedAdjustmentsKg > 0 ? '+' : ''}${formatKg(line.authorizedAdjustmentsKg)}`
+                        ? `${line.authorizedAdjustmentsKg > 0 ? '+' : ''}${formatStockQty(line.authorizedAdjustmentsKg, line.unit)}`
                         : '—'}
                     </td>
                     <td className="py-2.5 px-2.5 text-right font-mono tabular-nums text-slate-800 whitespace-nowrap">
-                      {line.machineFlowOutKg > 0 ? `-${formatKg(line.machineFlowOutKg)}` : '—'}
+                      {line.machineFlowOutKg > 0 ? `-${formatStockQty(line.machineFlowOutKg, line.unit)}` : '—'}
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums font-black text-[#003E58] bg-blue-50/40 whitespace-nowrap">
                       <span className={line.theoreticalFinalKg < 0 ? 'text-rose-600' : ''}>
-                        {formatKg(line.theoreticalFinalKg)}
+                        {formatStockQty(line.theoreticalFinalKg, line.unit)}
                       </span>
                     </td>
                     <td className="py-2.5 px-3 text-right bg-amber-50/30">
                       {isLocked ? (
                         <span className="font-mono tabular-nums font-black text-slate-900">
-                          {formatKg(line.physicalCountKg)}
+                          {formatStockQty(line.physicalCountKg, line.unit)}
                         </span>
                       ) : (
                         <input
                           type="number"
-                          step="0.01"
+                          step={isKgUnit(line.unit) ? '0.01' : '1'}
                           value={physicalInputs[line.materialId] ?? ''}
                           onChange={(e) =>
                             setPhysicalInputs((prev) => ({
@@ -994,7 +1067,11 @@ export const StockDailyClosingSection: React.FC<StockDailyClosingSectionProps> =
                               [line.materialId]: e.target.value,
                             }))
                           }
-                          placeholder={hasMove ? 'Digitar kg...' : 'Opcional (kg)...'}
+                          placeholder={
+                            hasMove
+                              ? `Digitar ${normalizeUnit(line.unit)}...`
+                              : `Opcional (${normalizeUnit(line.unit)})...`
+                          }
                           className={`w-28 text-right px-2.5 py-1.5 rounded-lg border text-xs font-mono font-black text-slate-900 outline-none ${
                             hasMove
                               ? 'border-amber-300 bg-white focus:border-[#005A7D]'
@@ -1016,7 +1093,7 @@ export const StockDailyClosingSection: React.FC<StockDailyClosingSectionProps> =
                             }`}
                           >
                             {line.differenceKg > 0 ? '+' : ''}
-                            {formatKg(line.differenceKg)}
+                            {formatStockQty(line.differenceKg, line.unit)}
                           </span>
                           <span className="block text-[10px] text-slate-500">
                             {formatPct(line.differencePct)}
