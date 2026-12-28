@@ -3132,51 +3132,74 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                       </div>
                     </div>
 
-                    {/* FAIXA 3: LÍDERES DE PRODUTIVIDADE DO MÊS */}
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5 shrink-0">
+                    {/* FAIXA 3: LÍDERES DE PRODUTIVIDADE DO MÊS (EXTRUSÃO · RECICLAGEM · CORTE DE FITA) */}
+                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-2.5 shrink-0">
                       {/* Líder Extrusão */}
-                      <div className="bg-white border-2 border-[#005A7D] rounded-xl shadow-xs px-4 py-2.5 flex items-center justify-between gap-3 relative overflow-hidden">
-                        <div className="relative z-10 flex items-center gap-3 min-w-0">
-                          <div className="w-12 h-12 xl:w-14 xl:h-14 bg-gradient-to-br from-[#003E58] to-[#005A7D] rounded-xl flex items-center justify-center text-2xl xl:text-3xl shrink-0 border-2 border-[#A8D419] shadow-xs">
+                      <div className="bg-white border-2 border-[#005A7D] rounded-xl shadow-xs px-3.5 py-2.5 flex items-center justify-between gap-2.5 relative overflow-hidden">
+                        <div className="relative z-10 flex items-center gap-2.5 min-w-0">
+                          <div className="w-11 h-11 xl:w-12 xl:h-12 bg-gradient-to-br from-[#003E58] to-[#005A7D] rounded-xl flex items-center justify-center text-xl xl:text-2xl shrink-0 border-2 border-[#A8D419] shadow-xs">
                             🥇
                           </div>
                           <div className="min-w-0">
-                            <span className="text-[11px] xl:text-xs font-black uppercase tracking-widest text-[#007399] block leading-none">
-                              Líder Extrusão · 1º Lugar · {metrics.bestOperator.machine || 'Extrusão'}
+                            <span className="text-[10px] xl:text-[11px] font-black uppercase tracking-wider text-[#007399] block leading-none truncate">
+                              Líder Extrusão · 1º
                             </span>
-                            <h4 className="text-lg lg:text-xl xl:text-2xl 2xl:text-3xl font-black text-[#042838] truncate leading-tight mt-0.5">
+                            <h4 className="text-base lg:text-lg xl:text-xl 2xl:text-2xl font-black text-[#042838] truncate leading-tight mt-0.5">
                               {metrics.bestOperator.name}
                             </h4>
                           </div>
                         </div>
-                        <div className="relative z-10 text-right shrink-0 pl-3.5 border-l border-[#005A7D]/15">
-                          <span className="text-[10px] xl:text-xs font-extrabold uppercase text-[#2B596E] block leading-none">Produção Líquida</span>
-                          <div className="text-2xl lg:text-3xl xl:text-[38px] 2xl:text-[48px] font-mono tabular-nums font-black text-[#005A7D] leading-none mt-1 whitespace-nowrap">
+                        <div className="relative z-10 text-right shrink-0 pl-2.5 border-l border-[#005A7D]/15">
+                          <span className="text-[9px] xl:text-[10px] font-extrabold uppercase text-[#2B596E] block leading-none">Produção Líq.</span>
+                          <div className="text-xl lg:text-2xl xl:text-[30px] 2xl:text-[40px] font-mono tabular-nums font-black text-[#005A7D] leading-none mt-1 whitespace-nowrap">
                             {renderWeight(metrics.bestOperator.adjustedTotalNet ?? metrics.bestOperator.totalNet, 'text-[0.45em] font-black text-[#007399] ml-0.5')}
                           </div>
                         </div>
                       </div>
 
+                      {/* Líder de Reciclagem */}
+                      <div className="bg-white border-2 border-[#1E6B34] rounded-xl shadow-xs px-3.5 py-2.5 flex items-center justify-between gap-2.5 relative overflow-hidden">
+                        <div className="relative z-10 flex items-center gap-2.5 min-w-0">
+                          <div className="w-11 h-11 xl:w-12 xl:h-12 bg-gradient-to-br from-[#14532D] to-[#1E6B34] rounded-xl flex items-center justify-center text-xl xl:text-2xl shrink-0 border-2 border-[#A8D419] shadow-xs">
+                            ♻️
+                          </div>
+                          <div className="min-w-0">
+                            <span className="text-[10px] xl:text-[11px] font-black uppercase tracking-wider text-[#1E6B34] block leading-none truncate">
+                              Líder de Reciclagem · 1º
+                            </span>
+                            <h4 className="text-base lg:text-lg xl:text-xl 2xl:text-2xl font-black text-[#042838] truncate leading-tight mt-0.5">
+                              {metrics.bestEremaOperator.name}
+                            </h4>
+                          </div>
+                        </div>
+                        <div className="relative z-10 text-right shrink-0 pl-2.5 border-l border-[#1E6B34]/20">
+                          <span className="text-[9px] xl:text-[10px] font-extrabold uppercase text-[#4B7000] block leading-none">Produção Líq.</span>
+                          <div className="text-xl lg:text-2xl xl:text-[30px] 2xl:text-[40px] font-mono tabular-nums font-black text-[#1E6B34] leading-none mt-1 whitespace-nowrap">
+                            {renderWeight(metrics.bestEremaOperator.adjustedTotalNet ?? metrics.bestEremaOperator.totalNet, 'text-[0.45em] font-black text-[#4B7000] ml-0.5')}
+                          </div>
+                        </div>
+                      </div>
+
                       {/* Líder Corte de Fita */}
-                      <div className="bg-gradient-to-r from-[#003E58] via-[#005A7D] to-[#007399] border-2 border-[#A8D419] rounded-xl shadow-xs px-4 py-2.5 flex items-center justify-between gap-3 text-white">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div className="w-12 h-12 xl:w-14 xl:h-14 bg-[#A8D419] text-[#003E58] rounded-xl flex items-center justify-center text-2xl xl:text-3xl shrink-0 shadow-xs">
+                      <div className="bg-gradient-to-r from-[#003E58] via-[#005A7D] to-[#007399] border-2 border-[#A8D419] rounded-xl shadow-xs px-3.5 py-2.5 flex items-center justify-between gap-2.5 text-white">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="w-11 h-11 xl:w-12 xl:h-12 bg-[#A8D419] text-[#003E58] rounded-xl flex items-center justify-center text-xl xl:text-2xl shrink-0 shadow-xs">
                             🏆
                           </div>
                           <div className="min-w-0">
-                            <span className="text-[11px] xl:text-xs font-black uppercase tracking-widest text-[#C5F028] block leading-none">
-                              Líder Corte de Fita · 1º Lugar · {metrics.bestRibbonOperator.machine}
+                            <span className="text-[10px] xl:text-[11px] font-black uppercase tracking-wider text-[#C5F028] block leading-none truncate">
+                              Líder Corte de Fita · 1º
                             </span>
-                            <h4 className="text-lg lg:text-xl xl:text-2xl 2xl:text-3xl font-black text-white truncate leading-tight mt-0.5">
+                            <h4 className="text-base lg:text-lg xl:text-xl 2xl:text-2xl font-black text-white truncate leading-tight mt-0.5">
                               {metrics.bestRibbonOperator.name}
                             </h4>
                           </div>
                         </div>
-                        <div className="text-right shrink-0 pl-3.5 border-l border-white/20">
-                          <span className="text-[10px] xl:text-xs font-extrabold uppercase text-[#CBE7F2] block leading-none">
+                        <div className="text-right shrink-0 pl-2.5 border-l border-white/20">
+                          <span className="text-[9px] xl:text-[10px] font-extrabold uppercase text-[#CBE7F2] block leading-none">
                             {metrics.bestRibbonOperator.rolls > 0 ? `${metrics.bestRibbonOperator.rolls.toLocaleString('pt-BR')} rolos` : 'Produção Mês'}
                           </span>
-                          <div className="text-2xl lg:text-3xl xl:text-[38px] 2xl:text-[48px] font-mono tabular-nums font-black text-[#C5F028] leading-none mt-1 whitespace-nowrap">
+                          <div className="text-xl lg:text-2xl xl:text-[30px] 2xl:text-[40px] font-mono tabular-nums font-black text-[#C5F028] leading-none mt-1 whitespace-nowrap">
                             {renderM2(metrics.bestRibbonOperator.totalM2, 'text-[0.45em] font-black text-white/90 ml-0.5')}
                           </div>
                         </div>
@@ -5343,6 +5366,18 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                         {renderWeight(metrics.bestOperator.totalNet)}
                       </div>
                     </div>
+                    {metrics.bestEremaOperator && (
+                      <div className="pt-2.5 border-t border-[#1E6B34]/15 bg-[#E8F6EC]/80 -mx-4 px-4 py-2">
+                        <span className="text-[10px] font-black text-[#1E6B34] uppercase tracking-widest">Reciclagem · Erema</span>
+                        <p className="text-sm font-black text-[#042838] leading-tight mt-0.5">{metrics.bestEremaOperator.name}</p>
+                        <div className="flex items-baseline justify-between mt-1">
+                          <span className="text-[11px] font-bold text-[#1E6B34] uppercase">{metrics.bestEremaOperator.machine || 'Erema'}</span>
+                          <span className="text-lg font-mono tabular-nums font-black text-[#1E6B34]">
+                            {renderWeight(metrics.bestEremaOperator.adjustedTotalNet ?? metrics.bestEremaOperator.totalNet, 'text-[0.7em] ml-0.5')}
+                          </span>
+                        </div>
+                      </div>
+                    )}
                     {metrics.bestRibbonOperator && (
                       <div className="pt-3 border-t border-[#005A7D]/15 bg-[#F3FBE3]/80 -mx-4 px-4 py-2.5">
                         <span className="text-[10px] font-black text-[#4B7000] uppercase tracking-widest">Corte de Fita</span>

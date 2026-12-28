@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { 
   Factory, 
@@ -7,6 +7,7 @@ import {
   Wrench, 
   Tv, 
   ChevronDown, 
+  ChevronLeft,
   LayoutDashboard, 
   TrendingUp, 
   Layers, 
@@ -86,8 +87,124 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
   const [openDropdown, setOpenDropdown] = useState<string | null>(null);
   const [anchorRect, setAnchorRect] = useState<DOMRect | null>(null);
   const [dropdownHeight, setDropdownHeight] = useState<number>(0);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
   const navRef = useRef<HTMLDivElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const dropdownPortalRef = useRef<HTMLDivElement>(null);
+  const autoScrollVelocityRef = useRef<number>(0);
+  const autoScrollRafRef = useRef<number | null>(null);
+
+  // Atualiza indicadores de overflow horizontal (esquerda / direita)
+  const updateScrollBounds = useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const maxScroll = el.scrollWidth - el.clientWidth;
+    setCanScrollLeft(el.scrollLeft > 2);
+    setCanScrollRight(maxScroll > 2 && el.scrollLeft < maxScroll - 2);
+  }, []);
+
+  const stopAutoScroll = useCallback(() => {
+    autoScrollVelocityRef.current = 0;
+    if (autoScrollRafRef.current !== null) {
+      cancelAnimationFrame(autoScrollRafRef.current);
+      autoScrollRafRef.current = null;
+    }
+  }, []);
+
+  const startAutoScrollLoop = useCallback(() => {
+    if (autoScrollRafRef.current !== null) return;
+    const step = () => {
+      const el = scrollContainerRef.current;
+      const velocity = autoScrollVelocityRef.current;
+      if (!el || Math.abs(velocity) < 0.1) {
+        autoScrollRafRef.current = null;
+        return;
+      }
+      const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
+      const next = Math.max(0, Math.min(maxScroll, el.scrollLeft + velocity));
+      if (Math.abs(next - el.scrollLeft) < 0.05) {
+        updateScrollBounds();
+        autoScrollVelocityRef.current = 0;
+        autoScrollRafRef.current = null;
+        return;
+      }
+      el.scrollLeft = next;
+      updateScrollBounds();
+      autoScrollRafRef.current = requestAnimationFrame(step);
+    };
+    autoScrollRafRef.current = requestAnimationFrame(step);
+  }, [updateScrollBounds]);
+
+  // Observa redimensionamento para manter indicadores precisos
+  useEffect(() => {
+    updateScrollBounds();
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateScrollBounds) : null;
+    if (ro) ro.observe(el);
+    window.addEventListener('resize', updateScrollBounds);
+    return () => {
+      if (ro) ro.disconnect();
+      window.removeEventListener('resize', updateScrollBounds);
+      stopAutoScroll();
+    };
+  }, [updateScrollBounds, stopAutoScroll]);
+
+  // Para auto-scroll se algum dropdown for aberto
+  useEffect(() => {
+    if (openDropdown) stopAutoScroll();
+  }, [openDropdown, stopAutoScroll]);
+
+  const handleNavMouseMove = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (openDropdown) {
+      stopAutoScroll();
+      return;
+    }
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const maxScroll = el.scrollWidth - el.clientWidth;
+    if (maxScroll <= 2) {
+      stopAutoScroll();
+      return;
+    }
+
+    const rect = el.getBoundingClientRect();
+    const relX = event.clientX - rect.left;
+    // Zona sensível nas extremidades: quando o mouse chega ao último botão cortado na direita
+    // ou retorna para a borda esquerda, a barra desliza automaticamente
+    const edgeZone = Math.min(165, Math.max(90, rect.width * 0.18));
+
+    if (relX >= rect.width - edgeZone && el.scrollLeft < maxScroll - 1) {
+      const intensity = Math.min(1, Math.max(0.15, (relX - (rect.width - edgeZone)) / edgeZone));
+      autoScrollVelocityRef.current = 3.5 + intensity * 8.5; // Rola botões para a esquerda (revelando a direita)
+      startAutoScrollLoop();
+    } else if (relX <= edgeZone && el.scrollLeft > 1) {
+      const intensity = Math.min(1, Math.max(0.15, (edgeZone - relX) / edgeZone));
+      autoScrollVelocityRef.current = -(3.5 + intensity * 8.5); // Rola botões de volta para a direita (revelando a esquerda)
+      startAutoScrollLoop();
+    } else {
+      stopAutoScroll();
+    }
+  };
+
+  const handleNavWheel = (event: React.WheelEvent<HTMLDivElement>) => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const maxScroll = el.scrollWidth - el.clientWidth;
+    if (maxScroll <= 2) return;
+    if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+      el.scrollLeft += event.deltaY;
+      updateScrollBounds();
+    }
+  };
+
+  const nudgeScroll = (direction: 'left' | 'right') => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const step = Math.max(220, el.clientWidth * 0.45);
+    el.scrollBy({ left: direction === 'right' ? step : -step, behavior: 'smooth' });
+  };
 
   // Fecha o dropdown ao clicar fora ou pressionar ESC
   useEffect(() => {
@@ -254,12 +371,50 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
     >
       {/* 
         Barra de Botões:
-        - Centralizada no meio da tela no Desktop (md:justify-center)
-        - Linha única contínua no celular (flex-nowrap, shrink-0) com opção de puxar para o lado (overflow-x-auto)
-        - Sem nenhuma barra de rolagem visível ([scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden)
+        - Centralizada automaticamente quando todos os botões cabem (mx-auto w-max)
+        - Quando há overflow horizontal (ex.: Gestão de Estoque / Gestão Visual à direita),
+          passar o mouse próximo ao botão cortado na direita rola suavemente para a esquerda,
+          e retornar o mouse para a esquerda rola suavemente de volta para a direita.
+        - Sem barra de rolagem visível ([scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden)
       */}
-      <div className="w-full overflow-x-auto scroll-smooth py-1 px-0.5 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
-        <div className="min-w-full w-max flex items-center justify-start md:justify-center gap-2 sm:gap-2.5 flex-nowrap px-1">
+      <div
+        className="relative w-full"
+        onMouseMove={handleNavMouseMove}
+        onMouseLeave={stopAutoScroll}
+      >
+        {canScrollLeft && (
+          <button
+            type="button"
+            onClick={() => nudgeScroll('left')}
+            aria-label="Rolar barra de módulos para a esquerda"
+            className="hidden sm:flex items-center justify-start pl-1 absolute left-0 top-0 bottom-0 w-10 z-20 bg-gradient-to-r from-slate-50 via-slate-50/85 to-transparent text-[#005A7D] hover:text-blue-700 transition-opacity cursor-pointer"
+          >
+            <span className="w-6 h-6 rounded-full bg-white/95 border border-slate-200/90 shadow-sm flex items-center justify-center">
+              <ChevronLeft size={14} />
+            </span>
+          </button>
+        )}
+
+        {canScrollRight && (
+          <button
+            type="button"
+            onClick={() => nudgeScroll('right')}
+            aria-label="Rolar barra de módulos para a direita"
+            className="hidden sm:flex items-center justify-end pr-1 absolute right-0 top-0 bottom-0 w-10 z-20 bg-gradient-to-l from-slate-50 via-slate-50/85 to-transparent text-[#005A7D] hover:text-blue-700 transition-opacity cursor-pointer"
+          >
+            <span className="w-6 h-6 rounded-full bg-white/95 border border-slate-200/90 shadow-sm flex items-center justify-center">
+              <ChevronRight size={14} />
+            </span>
+          </button>
+        )}
+
+        <div
+          ref={scrollContainerRef}
+          onScroll={updateScrollBounds}
+          onWheel={handleNavWheel}
+          className="w-full overflow-x-auto py-1 px-0.5 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
+        >
+          <div className="mx-auto w-max flex items-center justify-start gap-2 sm:gap-2.5 flex-nowrap px-2">
           
           {/* 1. EXTRUSÃO */}
           {hasExtrusionAccess && (
@@ -490,6 +645,7 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
             </div>
           )}
 
+          </div>
         </div>
       </div>
 
