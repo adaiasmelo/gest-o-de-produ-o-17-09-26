@@ -13,33 +13,32 @@
       overflow: hidden;
       background: #003E58;
     }
-    /* Camada oficial webOS: vídeo nativo 1920x1080 exatamente em (0,0) ocupando 100% da viewport,
-       sem opacity/transform/border e usando top/left explícitos (compatível com webOS 4/5/6/22/23/24/25) */
+    /* Vídeo local 1920x1080 atrás do iframe (top/left/right/bottom explícitos para compatibilidade webOS) */
     #webos-keepawake {
       position: fixed;
       top: 0;
       left: 0;
       right: 0;
       bottom: 0;
-      width: 100%;
-      height: 100%;
-      object-fit: fill;
+      width: 100vw;
+      height: 100vh;
+      object-fit: cover;
       z-index: 1;
       pointer-events: none;
       background: #003E58;
     }
-    /* Iframe ocupa 1920x1079 (deixa 1px na borda inferior da mesma cor #003E58 do rodapé/vídeo):
-       visualmente imperceptível, mantém /tv em modo nativo 1:1 e impede o compositor do Chromium
-       de marcar o <video> como 100% ocluído e suspender o decodificador uMediaServer */
+    /* Iframe restaurado para o caminho comprovado da 1.0.1: 100vw x 100vh com fundo sólido #003E58 */
     #gestao-frame {
       position: fixed;
       top: 0;
       left: 0;
-      width: 100%;
-      height: calc(100% - 1px);
+      right: 0;
+      bottom: 0;
+      width: 100vw;
+      height: 100vh;
       border: 0;
       z-index: 2;
-      background: transparent;
+      background: #003E58;
     }
   </style>
 </head>
@@ -52,14 +51,12 @@
     muted
     playsinline
     preload="auto"
-    disablepictureinpicture
   ></video>
 
   <iframe
     id="gestao-frame"
     src="https://gest-o-de-produ-o-2026.pages.dev/tv"
-    allow="fullscreen; autoplay; screen-wake-lock"
-    allowtransparency="true"
+    allow="fullscreen; autoplay"
     allowfullscreen
   ></iframe>
 
@@ -67,173 +64,77 @@
     (function () {
       var CLIENT_BASE = 'com.manupackaging.gestaoavista';
 
-      // Estado persistente ancorado em window para impedir que o Garbage Collector do V8
-      // destrua instâncias do WebOSServiceBridge e silenciosamente mate o onservicecallback
+      // Estado retido em window para evitar que o GC destrua o WebOSServiceBridge ativo
       var state = (window.__webosKeepAwake = {
+        started: false,
         subBridge: null,
         respBridge: null,
         clientName: null,
-        regSeq: 0,
         lunaDenied: false,
         wakeLockSentinel: null,
-        lastVideoTime: -1,
-        stallStrikes: 0,
-        unmuteTried: false
+        watchdogId: null
       });
 
       function isVisible() {
-        return !document.visibilityState || document.visibilityState === 'visible';
-      }
-
-      // =========================================================================
-      // CAMADA 1 (OFICIAL WEBOS): Reprodução contínua de vídeo 1920x1080 30fps
-      // no pipeline nativo (uMediaServer) + áudio AAC silencioso sem gap de EOF
-      // =========================================================================
-      function tryPlayVideo(v, preferUnmuted) {
-        if (!v) return;
         try {
-          v.loop = true;
-          if (preferUnmuted) {
-            // Faixa AAC é 100% silenciosa (anullsrc): tocar sem muted evita suspensão
-            // de vídeo mudo em segundo plano no Chromium/webOS com zero ruído audível
-            v.muted = false;
-            v.volume = 0.01;
-          } else {
-            v.muted = true;
-          }
-          var p = v.play();
-          if (p && typeof p.then === 'function') {
-            p.then(function () {
-              state.stallStrikes = 0;
-            }).catch(function () {
-              if (preferUnmuted) {
-                try {
-                  v.muted = true;
-                  var p2 = v.play();
-                  if (p2 && typeof p2.catch === 'function') {
-                    p2.catch(function () {});
-                  }
-                } catch (e2) {}
-              }
-            });
-          }
+          return !document.visibilityState || document.visibilityState === 'visible';
         } catch (e) {
-          if (preferUnmuted) {
-            try {
-              v.muted = true;
-              v.play();
-            } catch (e3) {}
-          }
+          return true;
         }
       }
 
-      function ensureKeepAwakeVideoPlaying(preferUnmuted) {
+      // Camada 1: Vídeo local 1920x1080 60s sempre mudo (muted), sem chamar v.load() em erro
+      function ensureKeepAwakeVideoPlaying() {
         try {
           if (!isVisible()) return;
           var v = document.getElementById('webos-keepawake');
           if (!v) return;
+          v.muted = true;
+          v.loop = true;
+          if (v.ended) {
+            try { v.currentTime = 0.05; } catch (e) {}
+          }
+          if (v.paused || v.ended) {
+            var p = v.play();
+            if (p && typeof p.catch === 'function') {
+              p.catch(function () {});
+            }
+          }
+        } catch (e) {}
+      }
 
-          var shouldUnmute = Boolean(preferUnmuted) || !state.unmuteTried;
-          if (!state.unmuteTried) state.unmuteTried = true;
+      function initVideoListeners() {
+        try {
+          var v = document.getElementById('webos-keepawake');
+          if (!v) return;
 
-          if (v.paused || v.ended || v.readyState < 2) {
+          // Rebobina suavemente antes do EOF (59s de 60s) para evitar lacuna de fim de vídeo no uMediaServer
+          v.addEventListener('timeupdate', function () {
             try {
-              if (v.ended || (v.duration && v.currentTime >= v.duration - 0.5)) {
+              if (v.duration && isFinite(v.duration) && v.duration > 5 && v.currentTime >= v.duration - 1.0) {
                 v.currentTime = 0.05;
               }
             } catch (e) {}
-            tryPlayVideo(v, shouldUnmute);
-          } else if (preferUnmuted && v.muted) {
-            tryPlayVideo(v, true);
-          }
+          });
+
+          v.addEventListener('pause', function () {
+            if (isVisible()) ensureKeepAwakeVideoPlaying();
+          });
+
+          v.addEventListener('ended', function () {
+            try { v.currentTime = 0.05; } catch (e) {}
+            if (isVisible()) ensureKeepAwakeVideoPlaying();
+          });
         } catch (e) {}
       }
 
-      function initKeepAwakeVideoListeners() {
-        var v = document.getElementById('webos-keepawake');
-        if (!v) return;
-
-        // Rebobina suavemente antes do fim (59s de 60s) para o uMediaServer nunca
-        // entrar em estado 'ended' e abrir brecha para o temporizador do screensaver
-        v.addEventListener('timeupdate', function () {
-          try {
-            if (v.duration && isFinite(v.duration) && v.duration > 5 && v.currentTime >= v.duration - 1.0) {
-              v.currentTime = 0.05;
-            }
-          } catch (e) {}
-        });
-
-        var recover = function () {
-          if (isVisible()) ensureKeepAwakeVideoPlaying(false);
-        };
-        v.addEventListener('pause', recover);
-        v.addEventListener('ended', function () {
-          try { v.currentTime = 0.05; } catch (e) {}
-          recover();
-        });
-        v.addEventListener('stalled', recover);
-        v.addEventListener('waiting', recover);
-        v.addEventListener('emptied', recover);
-        v.addEventListener('error', function () {
-          try {
-            v.load();
-            ensureKeepAwakeVideoPlaying(false);
-          } catch (e) {}
-        });
-      }
-
-      // Watchdog ativo a cada 15s: detecta não só pause/ended, mas também travamento
-      // silencioso do decodificador (currentTime congelado)
-      function videoWatchdogTick() {
-        try {
-          if (!isVisible()) return;
-          var v = document.getElementById('webos-keepawake');
-          if (!v) return;
-
-          var cur = Number(v.currentTime || 0);
-          var progressed = state.lastVideoTime >= 0 && Math.abs(cur - state.lastVideoTime) >= 0.05;
-          state.lastVideoTime = cur;
-
-          if (v.paused || v.ended || v.readyState < 2 || !progressed) {
-            state.stallStrikes += 1;
-            if (state.stallStrikes >= 2) {
-              state.stallStrikes = 0;
-              try { v.load(); } catch (e) {}
-              tryPlayVideo(v, true);
-            } else {
-              try {
-                if (v.duration && cur >= v.duration - 1.0) v.currentTime = 0.05;
-              } catch (e) {}
-              tryPlayVideo(v, !v.muted);
-            }
-          } else {
-            state.stallStrikes = 0;
-          }
-        } catch (e) {}
-      }
-
-      // =========================================================================
-      // CAMADA 2 (LUNA BUS): Interceptação nativa do pedido de screensaver via
-      // WebOSServiceBridge persistente (sem GC e sem erro -3 "already registered")
-      // =========================================================================
-      function cancelWebOSScreenSaverBlocker() {
-        try {
-          if (state.subBridge && typeof state.subBridge.cancel === 'function') {
-            state.subBridge.cancel();
-          }
-        } catch (e) {}
-        state.subBridge = null;
-        state.clientName = null;
-      }
-
+      // Camada 2: Interceptação de protetor de tela via WebOSServiceBridge persistente (Luna Bus)
       function registerWebOSScreenSaverBlocker() {
         try {
           if (typeof WebOSServiceBridge === 'undefined') return;
-          if (state.lunaDenied) return;
-          if (state.subBridge) return; // Já inscrito com ponte persistente ativa
+          if (state.lunaDenied || state.subBridge) return;
 
-          state.regSeq += 1;
-          var clientName = CLIENT_BASE + '_' + state.regSeq + '_' + Date.now().toString(36);
+          var clientName = CLIENT_BASE;
           state.clientName = clientName;
 
           if (!state.respBridge) {
@@ -247,17 +148,15 @@
               var data = JSON.parse(msg);
               if (!data) return;
 
-              // Se o firmware bloquear acesso não privilegiado, desativa novas tentativas silenciosamente
               if (data.returnValue === false) {
                 var errText = String(data.errorText || '').toLowerCase();
                 if (errText.indexOf('denied') !== -1 || errText.indexOf('permission') !== -1) {
                   state.lunaDenied = true;
-                  cancelWebOSScreenSaverBlocker();
+                  state.subBridge = null;
                 }
                 return;
               }
 
-              // Responde ack: false para recusar o acionamento do protetor de tela
               if (data.state === 'Active' || data.timestamp) {
                 var payload = {
                   clientName: clientName,
@@ -285,72 +184,95 @@
         } catch (e) {}
       }
 
-      // =========================================================================
-      // CAMADA 3 (WEB STANDARD): Screen Wake Lock API com reacquisição automática
-      // =========================================================================
+      // Camada 3: Screen Wake Lock API (fail-safe com reacquisição em release/visibilidade)
       function keepAwakeLock() {
         try {
           if (!isVisible()) return;
           if (!navigator.wakeLock || typeof navigator.wakeLock.request !== 'function') return;
           if (state.wakeLockSentinel && !state.wakeLockSentinel.released) return;
 
-          navigator.wakeLock.request('screen').then(function (sentinel) {
-            state.wakeLockSentinel = sentinel;
-            if (sentinel && typeof sentinel.addEventListener === 'function') {
-              sentinel.addEventListener('release', function () {
-                state.wakeLockSentinel = null;
-                if (isVisible()) {
-                  setTimeout(keepAwakeLock, 1500);
+          var req = navigator.wakeLock.request('screen');
+          if (req && typeof req.then === 'function') {
+            req.then(function (sentinel) {
+              state.wakeLockSentinel = sentinel;
+              try {
+                if (sentinel && typeof sentinel.addEventListener === 'function') {
+                  sentinel.addEventListener('release', function () {
+                    state.wakeLockSentinel = null;
+                    if (isVisible()) {
+                      setTimeout(keepAwakeLock, 3000);
+                    }
+                  });
                 }
-              });
-            }
-          }).catch(function () {});
+              } catch (e) {}
+            }).catch(function () {});
+          }
         } catch (e) {}
       }
 
-      function activateAllKeepAwake(preferUnmuted) {
+      function activateAllKeepAwake() {
         registerWebOSScreenSaverBlocker();
-        ensureKeepAwakeVideoPlaying(preferUnmuted);
+        ensureKeepAwakeVideoPlaying();
         keepAwakeLock();
       }
 
-      initKeepAwakeVideoListeners();
-      activateAllKeepAwake(true);
+      // Inicia o keep-awake somente APÓS o carregamento do iframe (ou fallback seguro de 4s)
+      // para nunca interferir na abertura inicial da página ou do dashboard /tv
+      function startKeepAwakeSafely() {
+        if (state.started) return;
+        state.started = true;
+        try {
+          initVideoListeners();
+          activateAllKeepAwake();
+          if (!state.watchdogId) {
+            state.watchdogId = setInterval(ensureKeepAwakeVideoPlaying, 25000);
+          }
+        } catch (e) {}
+      }
 
-      setInterval(videoWatchdogTick, 15000);
-
-      document.addEventListener('visibilitychange', function () {
-        if (isVisible()) {
-          activateAllKeepAwake(false);
-        } else {
-          // Libera inscrição limpa ao ir para segundo plano para evitar erro -3 ao voltar
-          cancelWebOSScreenSaverBlocker();
+      try {
+        var frame = document.getElementById('gestao-frame');
+        if (frame) {
+          frame.addEventListener('load', function () {
+            setTimeout(startKeepAwakeSafely, 300);
+          });
         }
-      });
+      } catch (e) {}
 
-      window.addEventListener('focus', function () {
-        activateAllKeepAwake(false);
-      });
+      // Fallback caso o evento load já tenha disparado ou atrase
+      setTimeout(startKeepAwakeSafely, 4000);
 
-      window.addEventListener('pageshow', function () {
-        activateAllKeepAwake(false);
-      });
+      try {
+        document.addEventListener('visibilitychange', function () {
+          if (isVisible() && state.started) {
+            activateAllKeepAwake();
+          }
+        });
 
-      document.addEventListener('webOSRelaunch', function () {
-        var f = document.getElementById('gestao-frame');
-        if (f) {
-          try { f.focus(); } catch (e) {}
-        }
-        cancelWebOSScreenSaverBlocker();
-        activateAllKeepAwake(true);
-      });
+        window.addEventListener('focus', function () {
+          if (isVisible() && state.started) {
+            ensureKeepAwakeVideoPlaying();
+            keepAwakeLock();
+          }
+        });
 
-      // Qualquer tecla do controle ou clique reforça vídeo (com áudio silencioso ativo) + Wake Lock
-      var handleInteraction = function () {
-        activateAllKeepAwake(true);
-      };
-      window.addEventListener('keydown', handleInteraction, { passive: true });
-      window.addEventListener('click', handleInteraction, { passive: true });
+        document.addEventListener('webOSRelaunch', function () {
+          try {
+            var f = document.getElementById('gestao-frame');
+            if (f) f.focus();
+          } catch (e) {}
+          if (state.started) {
+            activateAllKeepAwake();
+          }
+        });
+
+        window.addEventListener('keydown', function () {
+          if (state.started) {
+            ensureKeepAwakeVideoPlaying();
+            keepAwakeLock();
+          }
+        }, { passive: true });
+      } catch (e) {}
     })();
   </script>
 </body>
