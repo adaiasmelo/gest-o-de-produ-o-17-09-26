@@ -16,11 +16,13 @@ import {
   Eye,
   ChevronDown,
   ChevronUp,
+  X,
 } from 'lucide-react';
 import { ProductionEntry, RibbonCuttingEntry } from '../types';
 import {
   PcpCapacityConfig,
   PcpDataset,
+  PcpEvaluatedOrder,
   PcpExcelParsePreview,
   PcpLoadRecord,
   PcpRecipeConfig,
@@ -43,6 +45,7 @@ import {
 import { loadLocalStockDataset } from '../services/stockManagementService';
 import { StockManagementDataset } from '../types/stockManagement';
 import { formatDateBR } from '../utils/stockManagementCalculations';
+import { formatMaterialWithThickness } from '../utils/extrusionMaterialUtils';
 import { PcpExcelUploadModal } from './pcp/PcpExcelUploadModal';
 import { PcpRequisitionModal } from './pcp/PcpRequisitionModal';
 
@@ -78,6 +81,7 @@ export const PcpManagementTab: React.FC<PcpManagementTabProps> = ({
 
   // Modals
   const [isUploadModalOpen, setIsUploadModalOpen] = useState<boolean>(false);
+  const [selectedOpDetail, setSelectedOpDetail] = useState<PcpEvaluatedOrder | null>(null);
   const [requisitionModal, setRequisitionModal] = useState<{
     open: boolean;
     mode: 'generate' | 'view';
@@ -280,12 +284,16 @@ export const PcpManagementTab: React.FC<PcpManagementTabProps> = ({
     const q = ordersSearch.trim().toLowerCase();
 
     return combined.filter((ev) => {
-      if (ordersScopeFilter === 'in_period' && !ev.includedInPeriod) return false;
+      if (ordersScopeFilter === 'in_period') {
+        const showCompletedWithProduction = ev.isCompleted && ev.alreadyProducedQty > 0;
+        if (!ev.includedInPeriod && !showCompletedWithProduction) return false;
+      }
       if (ordersSectorFilter === 'cast1' && ev.order.machine !== 'Cast 1') return false;
       if (ordersSectorFilter === 'cast2' && ev.order.machine !== 'Cast 2') return false;
       if (ordersSectorFilter === 'fita' && ev.order.sector !== 'fita') return false;
       if (q) {
-        const hay = `${ev.order.op} ${ev.order.productCode} ${ev.order.description} ${ev.order.machine}`.toLowerCase();
+        const matLabel = formatMaterialWithThickness(ev.order.extrusionType, ev.resolvedThickness);
+        const hay = `${ev.order.op} ${ev.order.productCode} ${ev.order.description} ${ev.order.machine} ${matLabel}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -297,6 +305,21 @@ export const PcpManagementTab: React.FC<PcpManagementTabProps> = ({
     ordersSectorFilter,
     ordersSearch,
   ]);
+
+  const filteredUnlinkedEntries = useMemo(() => {
+    const q = ordersSearch.trim().toLowerCase();
+    return computation.unlinkedExtrusionEntries.filter((u) => {
+      if (ordersSectorFilter === 'fita') return false;
+      if (ordersSectorFilter === 'cast1' && u.machine !== 'Cast 1') return false;
+      if (ordersSectorFilter === 'cast2' && u.machine !== 'Cast 2') return false;
+      if (q) {
+        const matLabel = formatMaterialWithThickness(u.materialType, u.thickness);
+        const hay = `${u.date} ${u.shift} ${u.operator} ${u.machine} ${matLabel} ${u.explicitOpRef || ''} ${u.reason}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [computation.unlinkedExtrusionEntries, ordersSectorFilter, ordersSearch]);
 
   const hasOrders = dataset.activeOrders.length > 0;
 
@@ -633,18 +656,9 @@ export const PcpManagementTab: React.FC<PcpManagementTabProps> = ({
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-slate-700">
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      disabled={isReadOnlyAccount}
-                      checked={dataset.capacities.autoDeductExtrusionFifo}
-                      onChange={(e) =>
-                        handleCapacityChange('autoDeductExtrusionFifo', e.target.checked)
-                      }
-                      className="rounded border-slate-300 text-[#005A7D] focus:ring-[#005A7D]"
-                    />
-                    <span>Abater produção Cast 1/2 (FIFO) desde a data base</span>
-                  </label>
+                  <span className="text-[11px] text-slate-600">
+                    Vínculo Cast 1/2: automático (Nº OP → Máq + Material + Espessura · FIFO)
+                  </span>
                   <select
                     disabled={isReadOnlyAccount}
                     value={dataset.capacities.fitaHorizonMode}
@@ -773,8 +787,30 @@ export const PcpManagementTab: React.FC<PcpManagementTabProps> = ({
                   : 'Estoque atual da Matriz cobre todo o período'}
               </p>
               <p className="text-[11px] text-slate-500">
-                Já produzido abatido: {formatPcpKg(computation.periodTotals.totalExtrusionAlreadyProducedKg, 0)}
+                Já produzido abatido:{' '}
+                <strong className="font-mono text-slate-700">
+                  {formatPcpKg(computation.periodTotals.totalExtrusionAlreadyProducedKg, 0)}
+                </strong>
+                {computation.periodTotals.totalExtrusionAlreadyProducedVolumes > 0
+                  ? ` (${formatPcpNumber(
+                      computation.periodTotals.totalExtrusionAlreadyProducedVolumes,
+                      Number.isInteger(computation.periodTotals.totalExtrusionAlreadyProducedVolumes) ? 0 : 1
+                    )} vol)`
+                  : ''}
+                {computation.periodTotals.completedExtrusionOpsCount > 0
+                  ? ` · ${computation.periodTotals.completedExtrusionOpsCount} OP(s) concluída(s)`
+                  : ''}
               </p>
+              {computation.periodTotals.unlinkedExtrusionEntriesCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setActiveSubTab('orders')}
+                  className="text-[11px] font-semibold text-amber-700 hover:underline cursor-pointer text-left"
+                >
+                  {computation.periodTotals.unlinkedExtrusionEntriesCount} lançamento(s) sem OP vinculada (
+                  {formatPcpKg(computation.periodTotals.unlinkedExtrusionKg, 0)}) → conferir
+                </button>
+              )}
             </div>
 
             <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1">
@@ -1089,207 +1125,381 @@ export const PcpManagementTab: React.FC<PcpManagementTabProps> = ({
 
       {/* TAB 2: OPS NO PERÍODO */}
       {activeSubTab === 'orders' && hasOrders && (
-        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="p-4 bg-slate-50 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              {(
-                [
-                  ['all', 'Todos os setores'],
-                  ['cast1', 'Cast 1'],
-                  ['cast2', 'Cast 2'],
-                  ['fita', 'Fita PP'],
-                ] as Array<['all' | 'cast1' | 'cast2' | 'fita', string]>
-              ).map(([id, label]) => (
+        <div className="space-y-5">
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="p-4 bg-slate-50 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                {(
+                  [
+                    ['all', 'Todos os setores'],
+                    ['cast1', 'Cast 1'],
+                    ['cast2', 'Cast 2'],
+                    ['fita', 'Fita PP'],
+                  ] as Array<['all' | 'cast1' | 'cast2' | 'fita', string]>
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setOrdersSectorFilter(id)}
+                    className={`px-3 py-1.5 rounded-md text-xs font-semibold border transition-colors cursor-pointer ${
+                      ordersSectorFilter === id
+                        ? 'bg-[#003E58] text-white border-[#003E58]'
+                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+
+                <span className="text-slate-300 mx-1">|</span>
+
                 <button
-                  key={id}
                   type="button"
-                  onClick={() => setOrdersSectorFilter(id)}
+                  onClick={() => setOrdersScopeFilter('in_period')}
                   className={`px-3 py-1.5 rounded-md text-xs font-semibold border transition-colors cursor-pointer ${
-                    ordersSectorFilter === id
-                      ? 'bg-[#003E58] text-white border-[#003E58]'
-                      : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                    ordersScopeFilter === 'in_period'
+                      ? 'bg-cyan-50 text-[#003E58] border-[#005A7D]'
+                      : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'
                   }`}
                 >
-                  {label}
+                  No período ({coverageDays}d)
                 </button>
-              ))}
+                <button
+                  type="button"
+                  onClick={() => setOrdersScopeFilter('all')}
+                  className={`px-3 py-1.5 rounded-md text-xs font-semibold border transition-colors cursor-pointer ${
+                    ordersScopeFilter === 'all'
+                      ? 'bg-cyan-50 text-[#003E58] border-[#005A7D]'
+                      : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'
+                  }`}
+                >
+                  Todas ({dataset.activeOrders.length})
+                </button>
+              </div>
 
-              <span className="text-slate-300 mx-1">|</span>
-
-              <button
-                type="button"
-                onClick={() => setOrdersScopeFilter('in_period')}
-                className={`px-3 py-1.5 rounded-md text-xs font-semibold border transition-colors cursor-pointer ${
-                  ordersScopeFilter === 'in_period'
-                    ? 'bg-cyan-50 text-[#003E58] border-[#005A7D]'
-                    : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'
-                }`}
-              >
-                No período ({coverageDays}d)
-              </button>
-              <button
-                type="button"
-                onClick={() => setOrdersScopeFilter('all')}
-                className={`px-3 py-1.5 rounded-md text-xs font-semibold border transition-colors cursor-pointer ${
-                  ordersScopeFilter === 'all'
-                    ? 'bg-cyan-50 text-[#003E58] border-[#005A7D]'
-                    : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'
-                }`}
-              >
-                Todas ({dataset.activeOrders.length})
-              </button>
+              <div className="relative w-full lg:w-72">
+                <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={ordersSearch}
+                  onChange={(e) => setOrdersSearch(e.target.value)}
+                  placeholder="Buscar OP, código, material ou descrição..."
+                  className="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-md bg-white text-slate-900 focus:outline-none focus:border-[#005A7D]"
+                />
+              </div>
             </div>
 
-            <div className="relative w-full lg:w-72">
-              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
-                value={ordersSearch}
-                onChange={(e) => setOrdersSearch(e.target.value)}
-                placeholder="Buscar OP, código ou descrição..."
-                className="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-md bg-white text-slate-900 focus:outline-none focus:border-[#005A7D]"
-              />
-            </div>
-          </div>
-
-          <div className="px-4 py-2 bg-slate-50/50 border-b border-slate-200 text-[11px] text-slate-600 flex flex-wrap items-center justify-between gap-2">
-            <span>
-              Produção real considerada desde {formatDateBR(dataset.deductionBaseDate)}: Cast 1{' '}
-              <strong className="font-mono">{formatPcpKg(computation.periodTotals.cast1MatchedProductionKg, 0)}</strong> ·
-              Cast 2{' '}
-              <strong className="font-mono">{formatPcpKg(computation.periodTotals.cast2MatchedProductionKg, 0)}</strong> ·
-              Fita (por OP){' '}
-              <strong className="font-mono">{formatPcpM2(computation.periodTotals.fitaAlreadyProducedM2, 0)}</strong>
-            </span>
-            <span>Edite o campo "Já produzido" para ajuste manual em qualquer OP (limpe para voltar ao automático).</span>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="bg-slate-50/70 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wide text-slate-600">
-                  <th className="py-2.5 px-3">Período</th>
-                  <th className="py-2.5 px-3">OP</th>
-                  <th className="py-2.5 px-3">Máquina</th>
-                  <th className="py-2.5 px-3">Tipo</th>
-                  <th className="py-2.5 px-3">Código / Descrição</th>
-                  <th className="py-2.5 px-3">Data Prog.</th>
-                  <th className="py-2.5 px-3 text-right">Programado</th>
-                  <th className="py-2.5 px-3 text-right">Já Produzido</th>
-                  <th className="py-2.5 px-3 text-right">Saldo a Produzir</th>
-                  <th className="py-2.5 px-3 text-right">Entra no Período</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredEvaluatedOrders.length === 0 ? (
-                  <tr>
-                    <td colSpan={10} className="py-8 text-center text-xs text-slate-500">
-                      Nenhuma OP corresponde aos filtros selecionados.
-                    </td>
-                  </tr>
-                ) : (
-                  filteredEvaluatedOrders.map((ev) => {
-                    const isExt = ev.order.sector === 'extrusao';
-                    const hasManual = Object.prototype.hasOwnProperty.call(
-                      dataset.manualProducedOverrides,
-                      ev.order.id
-                    );
-                    const fmt = (v: number) => (isExt ? formatPcpKg(v, 0) : formatPcpM2(v, 0));
-
-                    return (
-                      <tr
-                        key={ev.order.id}
-                        className={
-                          ev.includedInPeriod
-                            ? 'bg-white hover:bg-slate-50/70'
-                            : 'bg-slate-50/40 text-slate-500 hover:bg-slate-50'
-                        }
-                      >
-                        <td className="py-2 px-3 whitespace-nowrap text-[11px] font-bold">
-                          {ev.remainingQty <= 0.01 ? (
-                            <span className="text-emerald-700">Concluída</span>
-                          ) : ev.includedInPeriod ? (
-                            <span className={ev.isPartialInPeriod ? 'text-amber-700' : 'text-[#003E58]'}>
-                              {ev.isPartialInPeriod ? 'Parcial' : 'No período'}
-                            </span>
-                          ) : (
-                            <span className="text-slate-400">Fora</span>
-                          )}
-                        </td>
-                        <td className="py-2 px-3 font-mono font-bold text-slate-900 whitespace-nowrap">
-                          {ev.order.op}
-                        </td>
-                        <td className="py-2 px-3 whitespace-nowrap font-medium text-slate-700">
-                          {ev.order.machine}
-                        </td>
-                        <td className="py-2 px-3 whitespace-nowrap font-bold">
-                          {ev.order.sector === 'fita' ? (
-                            <span className="text-emerald-700">FITA</span>
-                          ) : ev.order.extrusionType === 'ATX' ? (
-                            <span className="text-[#003E58]">ATX</span>
-                          ) : ev.order.extrusionType === 'LC' ? (
-                            <span className="text-cyan-700">LC</span>
-                          ) : (
-                            <span className="text-amber-700">OUTRO</span>
-                          )}
-                        </td>
-                        <td className="py-2 px-3 max-w-xs">
-                          <p className="text-slate-900 font-medium truncate" title={ev.order.description}>
-                            {ev.order.description}
-                          </p>
-                          <p className="text-[10px] font-mono text-slate-500">
-                            {ev.order.productCode || 'Sem código'}
-                            {ev.order.inferredJumboHint ? ` · Jumbo ${ev.order.inferredJumboHint}` : ''}
-                          </p>
-                        </td>
-                        <td className="py-2 px-3 font-mono text-slate-600 whitespace-nowrap">
-                          {ev.order.scheduledDate
-                            ? formatDateBR(ev.order.scheduledDate)
-                            : ev.order.scheduledDateRaw || '—'}
-                        </td>
-                        <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-800 whitespace-nowrap">
-                          {fmt(ev.programmedQty)}
-                        </td>
-                        <td className="py-2 px-3 text-right whitespace-nowrap">
-                          <div className="inline-flex flex-col items-end">
-                            <input
-                              type="number"
-                              min={0}
-                              step="any"
-                              disabled={isReadOnlyAccount}
-                              value={hasManual ? dataset.manualProducedOverrides[ev.order.id] : ev.alreadyProducedQty}
-                              onChange={(e) => handleManualProducedOverride(ev.order.id, e.target.value)}
-                              className={`w-24 px-2 py-1 text-right text-xs font-mono tabular-nums border rounded bg-white focus:outline-none focus:border-[#005A7D] ${
-                                hasManual
-                                  ? 'border-[#005A7D] text-[#003E58] font-bold'
-                                  : 'border-slate-200 text-slate-700'
-                              }`}
-                              title="Já produzido (edite para sobrescrever manualmente)"
-                            />
-                            <span className="text-[10px] text-slate-400">
-                              {ev.deductionSource === 'manual'
-                                ? 'manual'
-                                : ev.deductionSource === 'op_match'
-                                  ? 'auto (OP)'
-                                  : ev.deductionSource === 'fifo_machine'
-                                    ? 'auto (FIFO)'
-                                    : '0'}
-                            </span>
-                          </div>
-                        </td>
-                        <td className="py-2 px-3 text-right font-mono tabular-nums font-bold text-slate-900 whitespace-nowrap">
-                          {fmt(ev.remainingQty)}
-                        </td>
-                        <td className="py-2 px-3 text-right font-mono tabular-nums font-bold text-[#003E58] whitespace-nowrap">
-                          {ev.includedQtyInPeriod > 0 ? fmt(ev.includedQtyInPeriod) : '—'}
-                        </td>
-                      </tr>
-                    );
-                  })
+            <div className="px-4 py-2.5 bg-slate-50/50 border-b border-slate-200 text-[11px] text-slate-600 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span>
+                  Apontamentos vinculados desde <strong>{formatDateBR(dataset.deductionBaseDate)}</strong>: Cast 1{' '}
+                  <strong className="font-mono text-slate-900">
+                    {formatPcpKg(computation.periodTotals.cast1MatchedProductionKg, 0)}
+                  </strong>{' '}
+                  · Cast 2{' '}
+                  <strong className="font-mono text-slate-900">
+                    {formatPcpKg(computation.periodTotals.cast2MatchedProductionKg, 0)}
+                  </strong>
+                  {computation.periodTotals.totalExtrusionAlreadyProducedVolumes > 0 && (
+                    <>
+                      {' '}
+                      (
+                      <strong className="font-mono text-slate-900">
+                        {formatPcpNumber(
+                          computation.periodTotals.totalExtrusionAlreadyProducedVolumes,
+                          Number.isInteger(computation.periodTotals.totalExtrusionAlreadyProducedVolumes) ? 0 : 1
+                        )}{' '}
+                        vol
+                      </strong>
+                      )
+                    </>
+                  )}
+                  {' · '}Fita (OP){' '}
+                  <strong className="font-mono text-slate-900">
+                    {formatPcpM2(computation.periodTotals.fitaAlreadyProducedM2, 0)}
+                  </strong>
+                </span>
+                {computation.periodTotals.completedExtrusionOpsCount > 0 && (
+                  <span className="font-semibold text-emerald-700">
+                    · {computation.periodTotals.completedExtrusionOpsCount} OP(s) concluída(s) fora da necessidade
+                  </span>
                 )}
-              </tbody>
-            </table>
+              </div>
+
+              <div className="flex items-center gap-3">
+                {computation.periodTotals.unlinkedExtrusionEntriesCount > 0 && (
+                  <span className="font-semibold text-amber-700">
+                    {computation.periodTotals.unlinkedExtrusionEntriesCount} sem OP vinculada (
+                    {formatPcpKg(computation.periodTotals.unlinkedExtrusionKg, 0)})
+                  </span>
+                )}
+                <span className="text-slate-500">
+                  Extrusão: vínculo automático (Nº OP → Máq + Material + Espessura · FIFO)
+                </span>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-50/70 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                    <th className="py-2.5 px-3">Período</th>
+                    <th className="py-2.5 px-3">OP</th>
+                    <th className="py-2.5 px-3">Máquina</th>
+                    <th className="py-2.5 px-3">Material / Esp.</th>
+                    <th className="py-2.5 px-3">Código / Descrição</th>
+                    <th className="py-2.5 px-3">Data Prog.</th>
+                    <th className="py-2.5 px-3 text-right">Programado</th>
+                    <th className="py-2.5 px-3 text-right">Já Produzido (Auto)</th>
+                    <th className="py-2.5 px-3 text-right">Saldo a Produzir</th>
+                    <th className="py-2.5 px-3 text-right">Entra no Período</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredEvaluatedOrders.length === 0 ? (
+                    <tr>
+                      <td colSpan={10} className="py-8 text-center text-xs text-slate-500">
+                        Nenhuma OP corresponde aos filtros selecionados.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredEvaluatedOrders.map((ev) => {
+                      const isExt = ev.order.sector === 'extrusao';
+                      const hasManual = Object.prototype.hasOwnProperty.call(
+                        dataset.manualProducedOverrides,
+                        ev.order.id
+                      );
+                      const fmt = (v: number) => (isExt ? formatPcpKg(v, 0) : formatPcpM2(v, 0));
+                      const extLabel = isExt
+                        ? formatMaterialWithThickness(
+                            ev.order.extrusionType || 'OUTRO',
+                            ev.resolvedThickness
+                          )
+                        : 'FITA';
+
+                      return (
+                        <tr
+                          key={ev.order.id}
+                          className={
+                            ev.isCompleted
+                              ? 'bg-emerald-50/35 text-slate-600 hover:bg-emerald-50/60'
+                              : ev.includedInPeriod
+                                ? 'bg-white hover:bg-slate-50/70'
+                                : 'bg-slate-50/40 text-slate-500 hover:bg-slate-50'
+                          }
+                        >
+                          <td className="py-2 px-3 whitespace-nowrap text-[11px] font-bold">
+                            {ev.isCompleted ? (
+                              <span className="text-emerald-700">Concluída</span>
+                            ) : ev.includedInPeriod ? (
+                              <span className={ev.isPartialInPeriod ? 'text-amber-700' : 'text-[#003E58]'}>
+                                {ev.isPartialInPeriod ? 'Parcial' : 'No período'}
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">Fora</span>
+                            )}
+                          </td>
+                          <td className="py-2 px-3 font-mono font-bold text-slate-900 whitespace-nowrap">
+                            {ev.order.op}
+                          </td>
+                          <td className="py-2 px-3 whitespace-nowrap font-medium text-slate-700">
+                            {ev.order.machine}
+                          </td>
+                          <td className="py-2 px-3 whitespace-nowrap font-bold font-mono">
+                            {ev.order.sector === 'fita' ? (
+                              <span className="text-emerald-700">FITA</span>
+                            ) : ev.order.extrusionType === 'ATX' ? (
+                              <span className="text-[#003E58]">{extLabel}</span>
+                            ) : ev.order.extrusionType === 'LC' ? (
+                              <span className="text-cyan-700">{extLabel}</span>
+                            ) : (
+                              <span className="text-amber-700">{extLabel}</span>
+                            )}
+                          </td>
+                          <td className="py-2 px-3 max-w-xs">
+                            <p className="text-slate-900 font-medium truncate" title={ev.order.description}>
+                              {ev.order.description}
+                            </p>
+                            <p className="text-[10px] font-mono text-slate-500">
+                              {ev.order.productCode || 'Sem código'}
+                              {ev.order.inferredJumboHint ? ` · Jumbo ${ev.order.inferredJumboHint}` : ''}
+                            </p>
+                          </td>
+                          <td className="py-2 px-3 font-mono text-slate-600 whitespace-nowrap">
+                            {ev.order.scheduledDate
+                              ? formatDateBR(ev.order.scheduledDate)
+                              : ev.order.scheduledDateRaw || '—'}
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-800 whitespace-nowrap">
+                            {fmt(ev.programmedQty)}
+                          </td>
+                          <td className="py-2 px-3 text-right whitespace-nowrap">
+                            {isExt ? (
+                              <div className="inline-flex flex-col items-end gap-0.5">
+                                <span
+                                  className={`font-mono tabular-nums font-bold ${
+                                    ev.alreadyProducedQty > 0 ? 'text-slate-900' : 'text-slate-400 font-normal'
+                                  }`}
+                                >
+                                  {formatPcpKg(ev.alreadyProducedQty, 0)}
+                                </span>
+                                <span className="text-[10px] font-mono text-slate-500">
+                                  {formatPcpNumber(
+                                    ev.alreadyProducedVolumes,
+                                    Number.isInteger(ev.alreadyProducedVolumes) ? 0 : 1
+                                  )}{' '}
+                                  vol/pal
+                                  {ev.deductionSource === 'op_match'
+                                    ? ' · OP'
+                                    : ev.deductionSource === 'fifo_machine_material_thickness'
+                                      ? ' · FIFO'
+                                      : ''}
+                                </span>
+                                {ev.linkedEntries.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedOpDetail(ev)}
+                                    className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#005A7D] hover:text-[#003E58] hover:underline cursor-pointer mt-0.5"
+                                  >
+                                    <Eye size={11} />
+                                    <span>
+                                      {ev.linkedEntries.length}{' '}
+                                      {ev.linkedEntries.length === 1 ? 'lançamento' : 'lançamentos'}
+                                    </span>
+                                  </button>
+                                )}
+                              </div>
+                            ) : (
+                              <div className="inline-flex flex-col items-end">
+                                <input
+                                  type="number"
+                                  min={0}
+                                  step="any"
+                                  disabled={isReadOnlyAccount}
+                                  value={
+                                    hasManual
+                                      ? dataset.manualProducedOverrides[ev.order.id]
+                                      : ev.alreadyProducedQty
+                                  }
+                                  onChange={(e) => handleManualProducedOverride(ev.order.id, e.target.value)}
+                                  className={`w-24 px-2 py-1 text-right text-xs font-mono tabular-nums border rounded bg-white focus:outline-none focus:border-[#005A7D] ${
+                                    hasManual
+                                      ? 'border-[#005A7D] text-[#003E58] font-bold'
+                                      : 'border-slate-200 text-slate-700'
+                                  }`}
+                                  title="Já produzido em m² (edite para sobrescrever manualmente)"
+                                />
+                                <span className="text-[10px] text-slate-400">
+                                  {ev.deductionSource === 'manual'
+                                    ? 'manual'
+                                    : ev.deductionSource === 'op_match'
+                                      ? 'auto (OP)'
+                                      : '0'}
+                                </span>
+                              </div>
+                            )}
+                          </td>
+                          <td
+                            className={`py-2 px-3 text-right font-mono tabular-nums font-bold whitespace-nowrap ${
+                              ev.isCompleted ? 'text-emerald-700' : 'text-slate-900'
+                            }`}
+                          >
+                            {fmt(ev.remainingQty)}
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono tabular-nums font-bold text-[#003E58] whitespace-nowrap">
+                            {ev.includedQtyInPeriod > 0 ? fmt(ev.includedQtyInPeriod) : '—'}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
+
+          {/* Lançamentos de Extrusão sem OP vinculada (conferência — nunca descartados) */}
+          {filteredUnlinkedEntries.length > 0 && (
+            <div className="bg-white border border-amber-300 rounded-xl overflow-hidden">
+              <div className="px-4 py-3 bg-amber-50/80 border-b border-amber-200 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle size={16} className="text-amber-600 shrink-0" />
+                  <div>
+                    <h3 className="text-xs font-bold uppercase tracking-wide text-amber-950">
+                      Lançamentos sem OP vinculada ({filteredUnlinkedEntries.length})
+                    </h3>
+                    <p className="text-[11px] text-amber-900/80">
+                      Apontamentos de extrusão (ou excedentes acima do programado) desde{' '}
+                      {formatDateBR(dataset.deductionBaseDate)} que não casaram com nenhuma OP ativa — mantidos aqui
+                      para conferência sem descarte.
+                    </p>
+                  </div>
+                </div>
+                <div className="text-right font-mono text-xs font-bold text-amber-950">
+                  Total sem vínculo:{' '}
+                  {formatPcpKg(
+                    filteredUnlinkedEntries.reduce((s, u) => s + u.unlinkedKg, 0),
+                    0
+                  )}
+                </div>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-amber-50/40 border-b border-amber-200 text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                      <th className="py-2 px-3">Data</th>
+                      <th className="py-2 px-3">Turno</th>
+                      <th className="py-2 px-3">Operador</th>
+                      <th className="py-2 px-3">Máquina</th>
+                      <th className="py-2 px-3">Material / Esp.</th>
+                      <th className="py-2 px-3 text-right">Kg Líquido sem vínculo</th>
+                      <th className="py-2 px-3 text-right">Volumes</th>
+                      <th className="py-2 px-3">Motivo</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-amber-100">
+                    {filteredUnlinkedEntries.map((u, idx) => (
+                      <tr key={`${u.entryId}-${idx}`} className="hover:bg-amber-50/30">
+                        <td className="py-2 px-3 font-mono whitespace-nowrap text-slate-800">
+                          {formatDateBR(u.date)}
+                        </td>
+                        <td className="py-2 px-3 whitespace-nowrap text-slate-700">{u.shift}</td>
+                        <td className="py-2 px-3 font-medium text-slate-900 whitespace-nowrap">
+                          {u.operator}
+                        </td>
+                        <td className="py-2 px-3 whitespace-nowrap text-slate-700">{u.machine}</td>
+                        <td className="py-2 px-3 font-mono font-bold text-slate-800 whitespace-nowrap">
+                          {formatMaterialWithThickness(u.materialType, u.thickness) || '—'}
+                          {u.explicitOpRef ? (
+                            <span className="ml-1.5 text-[10px] font-normal text-slate-500">
+                              (OP {u.explicitOpRef})
+                            </span>
+                          ) : null}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono tabular-nums font-bold text-amber-900 whitespace-nowrap">
+                          {formatPcpKg(u.unlinkedKg, 0)}
+                          {u.partiallyLinkedKg > 0.01 && (
+                            <span className="block text-[10px] font-normal text-slate-500">
+                              de {formatPcpKg(u.entryTotalNetKg, 0)} ({formatPcpKg(u.partiallyLinkedKg, 0)} já alocados)
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                          {formatPcpNumber(
+                            u.unlinkedVolumes,
+                            Number.isInteger(u.unlinkedVolumes) ? 0 : 1
+                          )}{' '}
+                          vol
+                        </td>
+                        <td className="py-2 px-3 text-slate-700">{u.reason}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -1423,6 +1633,158 @@ export const PcpManagementTab: React.FC<PcpManagementTabProps> = ({
                   )}
                 </tbody>
               </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Detalhe dos Lançamentos Vinculados à OP */}
+      {selectedOpDetail && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/55 flex items-center justify-center p-4"
+          onClick={() => setSelectedOpDetail(null)}
+        >
+          <div
+            className="bg-white border border-slate-200 rounded-xl shadow-2xl w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 bg-slate-50 border-b border-slate-200 flex items-start justify-between gap-4">
+              <div className="space-y-1 min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-base font-black text-[#003E58]">
+                    OP {selectedOpDetail.order.op}
+                  </h3>
+                  <span className="text-xs font-semibold text-slate-600">
+                    · {selectedOpDetail.order.machine} ·{' '}
+                    {formatMaterialWithThickness(
+                      selectedOpDetail.order.extrusionType || 'OUTRO',
+                      selectedOpDetail.resolvedThickness
+                    )}
+                  </span>
+                  {selectedOpDetail.isCompleted && (
+                    <span className="text-[11px] font-bold text-emerald-700 uppercase">
+                      · Concluída
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-slate-700 truncate" title={selectedOpDetail.order.description}>
+                  {selectedOpDetail.order.description}
+                </p>
+                <p className="text-[11px] font-mono text-slate-500">
+                  Cód. {selectedOpDetail.order.productCode || '—'}
+                  {selectedOpDetail.order.scheduledDate
+                    ? ` · Data Prog.: ${formatDateBR(selectedOpDetail.order.scheduledDate)}`
+                    : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedOpDetail(null)}
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-200 hover:text-slate-900 cursor-pointer"
+                aria-label="Fechar detalhes da OP"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3 px-5 py-3.5 border-b border-slate-200 bg-white">
+              <div className="border border-slate-200 rounded-lg px-3 py-2">
+                <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                  Programado (Líq.)
+                </p>
+                <p className="text-base font-black font-mono tabular-nums text-slate-900">
+                  {formatPcpKg(selectedOpDetail.programmedQty, 0)}
+                </p>
+              </div>
+              <div className="border border-slate-200 rounded-lg px-3 py-2 bg-sky-50/40">
+                <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                  Já Produzido ({selectedOpDetail.linkedEntries.length}{' '}
+                  {selectedOpDetail.linkedEntries.length === 1 ? 'apont.' : 'aponts.'})
+                </p>
+                <p className="text-base font-black font-mono tabular-nums text-[#003E58]">
+                  {formatPcpKg(selectedOpDetail.alreadyProducedQty, 0)}
+                </p>
+                <p className="text-[11px] font-mono text-slate-600">
+                  {formatPcpNumber(
+                    selectedOpDetail.alreadyProducedVolumes,
+                    Number.isInteger(selectedOpDetail.alreadyProducedVolumes) ? 0 : 1
+                  )}{' '}
+                  volumes / pallets
+                </p>
+              </div>
+              <div className="border border-slate-200 rounded-lg px-3 py-2">
+                <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                  Saldo a Produzir
+                </p>
+                <p
+                  className={`text-base font-black font-mono tabular-nums ${
+                    selectedOpDetail.isCompleted ? 'text-emerald-700' : 'text-slate-900'
+                  }`}
+                >
+                  {formatPcpKg(selectedOpDetail.remainingQty, 0)}
+                </p>
+              </div>
+            </div>
+
+            <div className="overflow-y-auto flex-1">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead className="sticky top-0 bg-slate-50 border-b border-slate-200">
+                  <tr className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                    <th className="py-2.5 px-4">Data</th>
+                    <th className="py-2.5 px-3">Turno</th>
+                    <th className="py-2.5 px-3">Operador</th>
+                    <th className="py-2.5 px-3">Material / Esp.</th>
+                    <th className="py-2.5 px-3 text-right">Kg Líquido</th>
+                    <th className="py-2.5 px-3 text-right">Volumes</th>
+                    <th className="py-2.5 px-4">Vínculo</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {selectedOpDetail.linkedEntries.map((item, idx) => (
+                    <tr key={`${item.entryId}-${idx}`} className="hover:bg-slate-50/70">
+                      <td className="py-2.5 px-4 font-mono whitespace-nowrap text-slate-800">
+                        {formatDateBR(item.date)}
+                      </td>
+                      <td className="py-2.5 px-3 whitespace-nowrap text-slate-700">{item.shift}</td>
+                      <td className="py-2.5 px-3 font-medium text-slate-900">{item.operator}</td>
+                      <td className="py-2.5 px-3 font-mono font-semibold text-slate-800 whitespace-nowrap">
+                        {formatMaterialWithThickness(item.materialType, item.thickness) || '—'}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums font-bold text-slate-900 whitespace-nowrap">
+                        {formatPcpKg(item.allocatedKg, 0)}
+                        {item.isSplitAllocation && (
+                          <span className="block text-[10px] font-normal text-slate-500">
+                            parcela de {formatPcpKg(item.entryTotalNetKg, 0)}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                        {formatPcpNumber(
+                          item.allocatedVolumes,
+                          Number.isInteger(item.allocatedVolumes) ? 0 : 1
+                        )}{' '}
+                        vol
+                      </td>
+                      <td className="py-2.5 px-4 text-[11px] text-slate-600 whitespace-nowrap">
+                        {item.matchType === 'op_match'
+                          ? `Nº OP (${item.explicitOpRef})`
+                          : 'FIFO · Máq + Mat + Esp'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-600">
+              <span>Somatório automático de peso líquido dos apontamentos da extrusão.</span>
+              <button
+                type="button"
+                onClick={() => setSelectedOpDetail(null)}
+                className="px-3.5 py-1.5 rounded-lg bg-[#003E58] hover:bg-[#002a3d] text-white text-xs font-bold cursor-pointer"
+              >
+                Fechar
+              </button>
             </div>
           </div>
         </div>

@@ -2123,13 +2123,42 @@ ${rawText}`;
       },
       appType: "spa",
     });
+    app.use((req, res, next) => {
+      if (req.method === 'GET') {
+        const [pathname, query] = (req.url || '').split('?');
+        const lower = (pathname || '').toLowerCase();
+        if (lower === '/tv' || lower === '/tv/' || lower === '/tv.html') {
+          res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
+          res.setHeader('Pragma', 'no-cache');
+          res.setHeader('Expires', '0');
+          req.url = '/tv.html' + (query ? `?${query}` : '');
+        } else if (lower === '/projecao' || lower === '/projecao/' || lower === '/projecao.html') {
+          res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
+          res.setHeader('Pragma', 'no-cache');
+          res.setHeader('Expires', '0');
+          req.url = '/projecao.html' + (query ? `?${query}` : '');
+        }
+      }
+      next();
+    });
     app.use(vite.middlewares);
   } else {
-    const serveSpaEntryNoCache = (_req: express.Request, res: express.Response) => {
+    const setStrictNoCache = (res: express.Response) => {
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+    };
+    const serveSpaEntryNoCache = (_req: express.Request, res: express.Response) => {
+      setStrictNoCache(res);
       res.sendFile(path.join(distPath, 'index.html'));
     };
-    app.get(['/tv', '/tv/', '/tv.html', '/projecao', '/projecao/', '/projecao.html'], serveSpaEntryNoCache);
+    const serveTvEntryNoCache = (fileName: string) => (_req: express.Request, res: express.Response) => {
+      setStrictNoCache(res);
+      const target = path.join(distPath, fileName);
+      res.sendFile(fs.existsSync(target) ? target : path.join(distPath, 'index.html'));
+    };
+    app.get(['/tv', '/tv/', '/tv.html'], serveTvEntryNoCache('tv.html'));
+    app.get(['/projecao', '/projecao/', '/projecao.html'], serveTvEntryNoCache('projecao.html'));
     app.use(express.static(distPath, {
       setHeaders: (res, filePath) => {
         const normalized = filePath.replace(/\\/g, '/');
@@ -2144,7 +2173,7 @@ ${rawText}`;
           filePath.endsWith('manifest.webmanifest') ||
           filePath.endsWith('version.json')
         ) {
-          res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate, max-age=0');
+          setStrictNoCache(res);
         } else if (/\.(png|jpg|jpeg|webp|svg|ico|woff2?)$/i.test(filePath)) {
           res.setHeader('Cache-Control', 'public, max-age=3600');
         }

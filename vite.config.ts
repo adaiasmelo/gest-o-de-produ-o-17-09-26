@@ -68,7 +68,7 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: 'autoUpdate',
-      injectRegister: 'auto',
+      injectRegister: null,
       includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png', 'tv-keepawake.mp4'],
       manifest: {
         name: 'Manupackaging - Controle de Produção',
@@ -125,15 +125,7 @@ export default defineConfig({
             urlPattern: ({ url }) =>
               /^\/tv(\/|$|\.html)/i.test(url.pathname) ||
               /^\/projecao(\/|$|\.html)/i.test(url.pathname),
-            handler: 'NetworkFirst',
-            options: {
-              cacheName: 'tv-projection-html-cache',
-              networkTimeoutSeconds: 5,
-              expiration: {
-                maxEntries: 6,
-                maxAgeSeconds: 60 * 60 * 24,
-              },
-            },
+            handler: 'NetworkOnly',
           },
           {
             urlPattern: ({ url }) =>
@@ -200,6 +192,7 @@ export default defineConfig({
     ],
   },
   build: {
+    target: ['es2018', 'chrome68', 'safari13'],
     chunkSizeWarningLimit: 1200,
     rollupOptions: {
       input: {

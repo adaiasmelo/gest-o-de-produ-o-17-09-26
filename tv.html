@@ -25,7 +25,7 @@
             position: relative;
             overscroll-behavior: none;
             touch-action: manipulation;
-            font-family: 'Inter', sans-serif;
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif;
             background-color: #003E58;
             color: #1e293b;
             -webkit-tap-highlight-color: transparent;
@@ -69,7 +69,9 @@
             padding: 0 !important;
             z-index: 1;
             overflow: hidden !important;
+            -webkit-transform: scale(var(--tv-scale, 1));
             transform: scale(var(--tv-scale, 1));
+            -webkit-transform-origin: 0 0;
             transform-origin: 0 0;
             visibility: hidden;
             opacity: 0;
@@ -92,9 +94,235 @@
         .no-scrollbar::-webkit-scrollbar {
             display: none;
         }
+
+        /* Tela de carregamento imediata (visível antes mesmo do JS carregar — nunca fundo azul vazio) */
+        #tv-boot-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 2147483000;
+            background-color: #003E58;
+            color: #ffffff;
+            display: -webkit-box;
+            display: -webkit-flex;
+            display: flex;
+            -webkit-box-orient: vertical;
+            -webkit-box-direction: normal;
+            -webkit-flex-direction: column;
+            flex-direction: column;
+            -webkit-box-align: center;
+            -webkit-align-items: center;
+            align-items: center;
+            -webkit-box-pack: center;
+            -webkit-justify-content: center;
+            justify-content: center;
+            text-align: center;
+            padding: 24px;
+            box-sizing: border-box;
+        }
+        #tv-boot-overlay.tv-boot-hidden {
+            display: none !important;
+        }
+        .tv-boot-logo-box {
+            width: 84px;
+            height: 84px;
+            border-radius: 18px;
+            background-color: #ffffff;
+            border: 3px solid #A8D419;
+            box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+            display: -webkit-box;
+            display: -webkit-flex;
+            display: flex;
+            -webkit-box-align: center;
+            -webkit-align-items: center;
+            align-items: center;
+            -webkit-box-pack: center;
+            -webkit-justify-content: center;
+            justify-content: center;
+            overflow: hidden;
+            margin-bottom: 20px;
+        }
+        .tv-boot-logo-box img {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+        }
+        .tv-boot-title {
+            margin: 0 0 8px 0;
+            font-size: 24px;
+            font-weight: 800;
+            letter-spacing: 0.04em;
+            color: #ffffff;
+        }
+        .tv-boot-subtitle {
+            margin: 0 0 22px 0;
+            font-size: 16px;
+            font-weight: 600;
+            color: #CBE7F2;
+            letter-spacing: 0.06em;
+        }
+        .tv-boot-spinner {
+            width: 44px;
+            height: 44px;
+            border-radius: 50%;
+            border: 4px solid rgba(255, 255, 255, 0.22);
+            border-top-color: #A8D419;
+            -webkit-animation: tv-boot-spin 0.9s linear infinite;
+            animation: tv-boot-spin 0.9s linear infinite;
+            margin-bottom: 18px;
+        }
+        @-webkit-keyframes tv-boot-spin {
+            0% { -webkit-transform: rotate(0deg); transform: rotate(0deg); }
+            100% { -webkit-transform: rotate(360deg); transform: rotate(360deg); }
+        }
+        @keyframes tv-boot-spin {
+            0% { -webkit-transform: rotate(0deg); transform: rotate(0deg); }
+            100% { -webkit-transform: rotate(360deg); transform: rotate(360deg); }
+        }
+        .tv-boot-error-box {
+            display: none;
+            max-width: 680px;
+            width: 92%;
+            background-color: rgba(0, 32, 48, 0.92);
+            border: 2px solid #F59E0B;
+            border-radius: 14px;
+            padding: 18px 22px;
+            margin-top: 6px;
+            box-sizing: border-box;
+        }
+        .tv-boot-error-box.visible {
+            display: block;
+        }
+        .tv-boot-error-heading {
+            margin: 0 0 8px 0;
+            font-size: 17px;
+            font-weight: 800;
+            color: #FDE68A;
+        }
+        .tv-boot-error-detail {
+            margin: 0 0 12px 0;
+            font-size: 13px;
+            line-height: 1.45;
+            color: #E2E8F0;
+            word-break: break-word;
+            font-family: Consolas, Menlo, Monaco, monospace;
+        }
+        .tv-boot-countdown {
+            margin: 0;
+            font-size: 15px;
+            font-weight: 700;
+            color: #A8D419;
+        }
     </style>
     <script>
       window.__IS_TV_PROJECTION_DIRECT__ = true;
+      window.__TV_BOOT_START__ = Date.now();
+      window.__TV_DASHBOARD_MOUNTED__ = false;
+
+      /* Polyfills ES5 leves para navegadores antigos de Smart TV (LG webOS 4/5/6) */
+      (function () {
+        try {
+          if (typeof globalThis === 'undefined') {
+            window.globalThis = window;
+          }
+          if (typeof Object.hasOwn !== 'function') {
+            Object.hasOwn = function (obj, prop) {
+              return obj != null && Object.prototype.hasOwnProperty.call(obj, prop);
+            };
+          }
+          if (typeof Object.fromEntries !== 'function') {
+            Object.fromEntries = function (entries) {
+              var out = {};
+              if (entries && typeof entries[Symbol.iterator] === 'function') {
+                var arr = Array.from(entries);
+                for (var i = 0; i < arr.length; i++) {
+                  if (arr[i] && arr[i].length >= 2) out[arr[i][0]] = arr[i][1];
+                }
+              }
+              return out;
+            };
+          }
+          if (typeof String.prototype.replaceAll !== 'function') {
+            String.prototype.replaceAll = function (search, replacement) {
+              if (search instanceof RegExp) {
+                if (!search.global) throw new TypeError('replaceAll called with non-global RegExp');
+                return this.replace(search, replacement);
+              }
+              return this.split(String(search)).join(String(replacement));
+            };
+          }
+          if (typeof Array.prototype.at !== 'function') {
+            Array.prototype.at = function (n) {
+              n = Math.trunc(n) || 0;
+              if (n < 0) n += this.length;
+              if (n < 0 || n >= this.length) return undefined;
+              return this[n];
+            };
+          }
+          if (typeof String.prototype.at !== 'function') {
+            String.prototype.at = function (n) {
+              n = Math.trunc(n) || 0;
+              if (n < 0) n += this.length;
+              if (n < 0 || n >= this.length) return undefined;
+              return this.charAt(n);
+            };
+          }
+          if (typeof Array.prototype.flat !== 'function') {
+            Array.prototype.flat = function (depth) {
+              var d = depth === undefined ? 1 : Number(depth);
+              var flatten = function (arr, curDepth) {
+                var res = [];
+                for (var i = 0; i < arr.length; i++) {
+                  if (Array.isArray(arr[i]) && curDepth > 0) {
+                    res = res.concat(flatten(arr[i], curDepth - 1));
+                  } else {
+                    res.push(arr[i]);
+                  }
+                }
+                return res;
+              };
+              return flatten(this, isNaN(d) ? 1 : d);
+            };
+          }
+          if (typeof Array.prototype.flatMap !== 'function') {
+            Array.prototype.flatMap = function (cb, thisArg) {
+              return this.map(cb, thisArg).flat(1);
+            };
+          }
+          if (typeof Promise !== 'undefined' && typeof Promise.allSettled !== 'function') {
+            Promise.allSettled = function (promises) {
+              var arr = Array.from(promises || []);
+              return Promise.all(arr.map(function (p) {
+                return Promise.resolve(p).then(
+                  function (value) { return { status: 'fulfilled', value: value }; },
+                  function (reason) { return { status: 'rejected', reason: reason }; }
+                );
+              }));
+            };
+          }
+          if (typeof Promise !== 'undefined' && typeof Promise.prototype.finally !== 'function') {
+            Promise.prototype.finally = function (onFinally) {
+              var P = this.constructor;
+              return this.then(
+                function (val) { return P.resolve(onFinally && onFinally()).then(function () { return val; }); },
+                function (err) { return P.resolve(onFinally && onFinally()).then(function () { throw err; }); }
+              );
+            };
+          }
+          if (typeof window.structuredClone !== 'function') {
+            window.structuredClone = function (val) {
+              if (val === null || typeof val !== 'object') return val;
+              return JSON.parse(JSON.stringify(val));
+            };
+          }
+        } catch (e) {}
+      })();
+
+      /* Escala do palco /tv */
       (function () {
         var BASE_W = 1920;
         var BASE_H = 1080;
@@ -146,7 +374,11 @@
               window.requestAnimationFrame(mount);
             }
           } else {
-            document.addEventListener('DOMContentLoaded', mount, { once: true });
+            var onDomReady = function () {
+              document.removeEventListener('DOMContentLoaded', onDomReady);
+              mount();
+            };
+            document.addEventListener('DOMContentLoaded', onDomReady);
           }
         }
 
@@ -154,7 +386,6 @@
           try {
             var vw = window.innerWidth || root.clientWidth || BASE_W;
             var vh = window.innerHeight || root.clientHeight || BASE_H;
-            // Faixa nativa LG TV (1920x1080) e notebooks (1366x768..1920x1080): escala 1 sem transform
             var isNative = vw >= 1300 && vw <= BASE_W && vh >= 580 && vh <= 1200;
 
             if (isNative) {
@@ -180,8 +411,6 @@
               return;
             }
 
-            // Escala uniforme (scaleX = scaleY) com palco lógico adaptativo = (vw/scale) x (vh/scale),
-            // garantindo preenchimento de 100% da largura E 100% da altura sem faixas nem distorção.
             var raw = Math.min(vw / BASE_W, vh / BASE_H);
             var scale = (isFinite(raw) && raw > 0) ? Math.max(0.2, Math.min(4, raw)) : 1;
             var scaleNum = Number(scale.toFixed(6));
@@ -246,7 +475,250 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;900&family=Barlow+Condensed:wght@500;600;700;800&family=Montserrat:wght@400;600;700;800&display=swap" rel="stylesheet">
 </head>
 <body>
+    <!-- Tela de carregamento visível desde o primeiro instante (antes mesmo do JS carregar) -->
+    <div id="tv-boot-overlay" role="status" aria-live="polite">
+        <div class="tv-boot-logo-box">
+            <img id="tv-boot-logo-img" src="/pwa-192x192.png" alt="Manupackaging" onerror="this.style.display='none'">
+        </div>
+        <h1 class="tv-boot-title">MANUPACKAGING · GESTÃO À VISTA</h1>
+        <p id="tv-boot-subtitle" class="tv-boot-subtitle">Carregando Gestão à Vista...</p>
+        <div id="tv-boot-spinner" class="tv-boot-spinner"></div>
+        <div id="tv-boot-error-box" class="tv-boot-error-box">
+            <p id="tv-boot-error-heading" class="tv-boot-error-heading"></p>
+            <p id="tv-boot-error-detail" class="tv-boot-error-detail"></p>
+            <p id="tv-boot-countdown" class="tv-boot-countdown"></p>
+        </div>
+    </div>
+
     <div id="root"></div>
+
+    <!-- Watchdog ES5 de inicialização: protege contra erro de sintaxe, chunk 404 após deploy ou travamento antes do React montar -->
+    <script>
+      (function () {
+        var GUARD_KEY = 'tv_boot_reload_guard_v1';
+        var RETRY_DELAYS_SEC = [12, 30, 60, 120, 300];
+        var MAX_RELOADS_IN_WINDOW = 5;
+        var WINDOW_MS = 20 * 60 * 1000;
+        var bootCountdownTimer = null;
+        var bootWatchdogTimer = null;
+        var failureTriggered = false;
+
+        try {
+          var savedLogo = localStorage.getItem('manupackaging_system_logo');
+          var logoImg = document.getElementById('tv-boot-logo-img');
+          if (savedLogo && logoImg) {
+            logoImg.src = savedLogo;
+          }
+        } catch (e) {}
+
+        function readGuard() {
+          try {
+            var raw = sessionStorage.getItem(GUARD_KEY);
+            if (!raw) return { count: 0, windowStart: Date.now() };
+            var parsed = JSON.parse(raw);
+            if (!parsed || (Date.now() - Number(parsed.windowStart || 0)) > WINDOW_MS) {
+              return { count: 0, windowStart: Date.now() };
+            }
+            return {
+              count: Number(parsed.count || 0),
+              windowStart: Number(parsed.windowStart || Date.now())
+            };
+          } catch (e) {
+            return { count: 0, windowStart: Date.now() };
+          }
+        }
+
+        function saveGuard(g) {
+          try {
+            sessionStorage.setItem(GUARD_KEY, JSON.stringify(g));
+          } catch (e) {}
+        }
+
+        function clearCachesAndReload() {
+          var doReload = function () {
+            try {
+              var base = window.location.pathname || '/tv';
+              var sep = '?';
+              window.location.replace(base + sep + '_tvr=' + Date.now());
+            } catch (e) {
+              window.location.reload();
+            }
+          };
+
+          var tasks = [];
+          try {
+            if ('caches' in window && window.caches && typeof window.caches.keys === 'function') {
+              tasks.push(
+                window.caches.keys().then(function (keys) {
+                  return Promise.all(keys.map(function (k) { return window.caches.delete(k); }));
+                })
+              );
+            }
+          } catch (e) {}
+
+          try {
+            if ('serviceWorker' in navigator && navigator.serviceWorker && typeof navigator.serviceWorker.getRegistrations === 'function') {
+              tasks.push(
+                navigator.serviceWorker.getRegistrations().then(function (regs) {
+                  return Promise.all(regs.map(function (r) { return r.unregister(); }));
+                })
+              );
+            }
+          } catch (e) {}
+
+          if (tasks.length > 0 && typeof Promise !== 'undefined') {
+            var done = false;
+            var finish = function () {
+              if (done) return;
+              done = true;
+              doReload();
+            };
+            Promise.all(tasks).then(finish, finish);
+            window.setTimeout(finish, 2000);
+          } else {
+            doReload();
+          }
+        }
+
+        function showBootFailure(heading, detail) {
+          if (window.__TV_DASHBOARD_MOUNTED__) return;
+          if (failureTriggered) return;
+          failureTriggered = true;
+
+          var overlay = document.getElementById('tv-boot-overlay');
+          var sub = document.getElementById('tv-boot-subtitle');
+          var box = document.getElementById('tv-boot-error-box');
+          var hEl = document.getElementById('tv-boot-error-heading');
+          var dEl = document.getElementById('tv-boot-error-detail');
+          var cEl = document.getElementById('tv-boot-countdown');
+
+          if (overlay) overlay.classList.remove('tv-boot-hidden');
+          if (sub) sub.textContent = 'Recuperação automática da Gestão à Vista';
+          if (box) box.classList.add('visible');
+          if (hEl) hEl.textContent = heading || 'Não foi possível carregar o painel agora';
+          if (dEl) dEl.textContent = detail || 'Verificando conexão ou nova versão publicada...';
+
+          var guard = readGuard();
+          var attemptIdx = Math.min(guard.count, RETRY_DELAYS_SEC.length - 1);
+          var delaySec = guard.count >= MAX_RELOADS_IN_WINDOW ? 300 : RETRY_DELAYS_SEC[attemptIdx];
+          var remaining = delaySec;
+
+          if (cEl) {
+            cEl.textContent = 'Nova tentativa automática em ' + remaining + 's (tentativa ' + (guard.count + 1) + ')...';
+          }
+
+          if (bootCountdownTimer) window.clearInterval(bootCountdownTimer);
+          bootCountdownTimer = window.setInterval(function () {
+            if (window.__TV_DASHBOARD_MOUNTED__) {
+              window.clearInterval(bootCountdownTimer);
+              return;
+            }
+            remaining -= 1;
+            if (remaining <= 0) {
+              window.clearInterval(bootCountdownTimer);
+              if (cEl) cEl.textContent = 'Atualizando arquivos e recarregando...';
+              guard.count += 1;
+              saveGuard(guard);
+              clearCachesAndReload();
+            } else if (cEl) {
+              cEl.textContent = 'Nova tentativa automática em ' + remaining + 's (tentativa ' + (guard.count + 1) + ')...';
+            }
+          }, 1000);
+        }
+
+        window.__TV_SHOW_BOOT_ERROR__ = showBootFailure;
+        window.__TV_CLEAR_CACHES_AND_RELOAD__ = clearCachesAndReload;
+        window.__TV_MARK_READY__ = function () {
+          window.__TV_DASHBOARD_MOUNTED__ = true;
+          if (bootWatchdogTimer) window.clearTimeout(bootWatchdogTimer);
+          if (bootCountdownTimer) window.clearInterval(bootCountdownTimer);
+          var overlay = document.getElementById('tv-boot-overlay');
+          if (overlay) {
+            overlay.classList.add('tv-boot-hidden');
+          }
+          // Após 60s rodando estável, zera contador de falhas de boot
+          window.setTimeout(function () {
+            if (window.__TV_DASHBOARD_MOUNTED__) {
+              try { sessionStorage.removeItem(GUARD_KEY); } catch (e) {}
+            }
+          }, 60000);
+        };
+
+        window.addEventListener('error', function (ev) {
+          if (window.__TV_DASHBOARD_MOUNTED__) return;
+          var target = ev && ev.target;
+          if (target && (target.tagName === 'SCRIPT' || target.tagName === 'LINK')) {
+            showBootFailure(
+              'Nova versão detectada ou falha ao baixar arquivo do painel',
+              'Arquivo indisponível: ' + (target.src || target.href || 'recurso do sistema')
+            );
+            return;
+          }
+          var msg = (ev && ev.message) ? String(ev.message) : 'Erro inesperado na inicialização da TV';
+          showBootFailure('Erro ao iniciar a Gestão à Vista nesta TV', msg);
+        }, true);
+
+        window.addEventListener('unhandledrejection', function (ev) {
+          if (window.__TV_DASHBOARD_MOUNTED__) return;
+          var reason = ev && ev.reason;
+          var msg = reason && reason.message ? String(reason.message) : String(reason || 'Promessa rejeitada na inicialização');
+          showBootFailure('Falha temporária ao carregar recursos da TV', msg);
+        });
+
+        // Watchdog: se em 18s o React ainda não tiver montado, entra em recuperação automática visível
+        bootWatchdogTimer = window.setTimeout(function () {
+          if (!window.__TV_DASHBOARD_MOUNTED__) {
+            showBootFailure(
+              'O carregamento da Gestão à Vista demorou mais que o esperado',
+              'Possível cache antigo após atualização ou oscilação na rede da TV.'
+            );
+          }
+        }, 18000);
+
+        // Keep-awake preliminar (ES5) ativo desde o boot antes mesmo do React montar
+        (function initBootWakeLock() {
+          function acquireBootWakeLock() {
+            try {
+              if (window.__TV_DASHBOARD_MOUNTED__) return;
+              if (document.visibilityState && document.visibilityState !== 'visible') return;
+              if (!navigator.wakeLock || typeof navigator.wakeLock.request !== 'function') return;
+              if (window.__TV_BOOT_WAKELOCK__ && !window.__TV_BOOT_WAKELOCK__.released) return;
+              navigator.wakeLock.request('screen').then(function (sentinel) {
+                window.__TV_BOOT_WAKELOCK__ = sentinel;
+                if (sentinel && typeof sentinel.addEventListener === 'function') {
+                  sentinel.addEventListener('release', function () {
+                    if (window.__TV_BOOT_WAKELOCK__ === sentinel) {
+                      window.__TV_BOOT_WAKELOCK__ = null;
+                    }
+                    if (!window.__TV_DASHBOARD_MOUNTED__) {
+                      window.setTimeout(acquireBootWakeLock, 1500);
+                    }
+                  });
+                }
+              }).catch(function () {});
+            } catch (e) {}
+          }
+          acquireBootWakeLock();
+          document.addEventListener('visibilitychange', function () {
+            if (!document.visibilityState || document.visibilityState === 'visible') {
+              acquireBootWakeLock();
+            }
+          });
+          window.addEventListener('focus', acquireBootWakeLock);
+          document.addEventListener('webOSRelaunch', acquireBootWakeLock);
+        })();
+      })();
+    </script>
+
+    <script nomodule>
+      if (typeof window.__TV_SHOW_BOOT_ERROR__ === 'function') {
+        window.__TV_SHOW_BOOT_ERROR__(
+          'Navegador da Smart TV sem suporte a módulos modernos',
+          'Este navegador não suporta scripts ES Modules. Atualize o firmware/navegador da TV ou utilize um navegador compatível.'
+        );
+      }
+    </script>
+
     <script type="module" src="/src/main.tsx"></script>
 </body>
 </html>

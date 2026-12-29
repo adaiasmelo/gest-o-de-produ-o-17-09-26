@@ -29,13 +29,22 @@ export const PcpExcelUploadModal: React.FC<PcpExcelUploadModalProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [preview, setPreview] = useState<PcpExcelParsePreview | null>(null);
   const [fileDate, setFileDate] = useState<string>('');
+  const [acknowledgeZeroStretch, setAcknowledgeZeroStretch] = useState(false);
 
   if (!open) return null;
+
+  const isStretchZero = Boolean(
+    preview &&
+      (preview.summary.stretchMissing ||
+        preview.summary.opsCast1 + preview.summary.opsCast2 === 0 ||
+        preview.summary.totalKgExtrusion <= 0)
+  );
 
   const resetAndClose = () => {
     setPreview(null);
     setErrorMsg(null);
     setFileDate('');
+    setAcknowledgeZeroStretch(false);
     setIsParsing(false);
     if (fileInputRef.current) fileInputRef.current.value = '';
     onClose();
@@ -48,6 +57,7 @@ export const PcpExcelUploadModal: React.FC<PcpExcelUploadModalProps> = ({
     setIsParsing(true);
     setErrorMsg(null);
     setPreview(null);
+    setAcknowledgeZeroStretch(false);
 
     try {
       const parsed = await parsePcpExcelFile(file);
@@ -66,6 +76,7 @@ export const PcpExcelUploadModal: React.FC<PcpExcelUploadModalProps> = ({
 
   const handleConfirm = () => {
     if (!preview) return;
+    if (isStretchZero && !acknowledgeZeroStretch) return;
     onConfirmImport(preview, fileDate || preview.fileDate);
     resetAndClose();
   };
@@ -144,18 +155,67 @@ export const PcpExcelUploadModal: React.FC<PcpExcelUploadModalProps> = ({
           {/* Preview */}
           {preview && (
             <div className="space-y-5">
+              {/* Prominent blocking warning when Stretch = 0 */}
+              {isStretchZero && (
+                <div className="p-4 rounded-lg bg-rose-50 border-2 border-rose-300 space-y-2.5 text-rose-950">
+                  <div className="flex items-start gap-3">
+                    <AlertTriangle size={20} className="text-rose-600 shrink-0 mt-0.5" />
+                    <div className="space-y-1 text-xs leading-relaxed">
+                      <p className="text-sm font-bold text-rose-900">
+                        Atenção: Nenhuma OP de Stretch (Cast 1 / Cast 2) foi encontrada neste arquivo!
+                      </p>
+                      <p>
+                        O total de Extrusão veio zerado (<strong>0 OPs Cast 1</strong>,{' '}
+                        <strong>0 OPs Cast 2</strong>, <strong>0 kg</strong>). Apenas as OPs de Fita PP foram lidas.
+                        Confira se a planilha possui as abas <strong>EXTRUSORA</strong> / <strong>CAST 2</strong> com
+                        cabeçalho contendo <strong>OP</strong>, <strong>Descrição</strong> e <strong>Qde (kg)</strong>.
+                      </p>
+                      {preview.summary.allWorkbookSheets && preview.summary.allWorkbookSheets.length > 0 && (
+                        <p className="text-[11px] text-rose-800">
+                          Abas encontradas no arquivo:{' '}
+                          <span className="font-mono">
+                            {preview.summary.allWorkbookSheets.map((s) => `"${s}"`).join(', ')}
+                          </span>
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  <label className="flex items-center gap-2 pt-2 border-t border-rose-200 text-xs font-semibold text-rose-900 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={acknowledgeZeroStretch}
+                      onChange={(e) => setAcknowledgeZeroStretch(e.target.checked)}
+                      className="w-4 h-4 rounded border-rose-400 text-rose-600 focus:ring-rose-500 cursor-pointer"
+                    />
+                    <span>
+                      Estou ciente de que Stretch veio zerado (0 kg) e desejo gravar somente a programação de Fita PP
+                    </span>
+                  </label>
+                </div>
+              )}
+
               {/* File info & editable date */}
               <div className="bg-white border border-slate-200 rounded-lg p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div className="space-y-1 min-w-0">
-                  <div className="flex items-center gap-2 text-emerald-700 text-xs font-semibold">
-                    <CheckCircle2 size={15} />
-                    <span>Leitura concluída — confira os números antes de gravar</span>
-                  </div>
+                  {isStretchZero ? (
+                    <div className="flex items-center gap-2 text-amber-700 text-xs font-semibold">
+                      <AlertTriangle size={15} />
+                      <span>Leitura parcial — nenhuma OP de Stretch identificada</span>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-2 text-emerald-700 text-xs font-semibold">
+                      <CheckCircle2 size={15} />
+                      <span>Leitura concluída — confira os números antes de gravar</span>
+                    </div>
+                  )}
                   <p className="text-sm font-bold text-slate-900 truncate">{preview.fileName}</p>
                   <p className="text-xs text-slate-500">
                     Abas lidas:{' '}
                     {preview.summary.detectedSheets
-                      .map((s) => `${s.sheetName} (${s.usedCount} OPs)`)
+                      .map(
+                        (s) =>
+                          `${s.sheetName} (${s.usedCount} OPs${s.headerRowNumber ? `, cab. L${s.headerRowNumber}` : ''})`
+                      )
                       .join(' · ')}
                     {preview.summary.earliestDate && preview.summary.latestDate
                       ? ` · Datas: ${formatDateBR(preview.summary.earliestDate)} a ${formatDateBR(preview.summary.latestDate)}`
@@ -179,53 +239,68 @@ export const PcpExcelUploadModal: React.FC<PcpExcelUploadModalProps> = ({
               </div>
 
               {/* KPI Preview Grid */}
-              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
-                <div className="bg-white border border-slate-200 rounded-lg p-3">
+              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
+                <div
+                  className={`bg-white border rounded-lg p-3 ${
+                    preview.summary.opsCast1 === 0 ? 'border-amber-300 bg-amber-50/40' : 'border-slate-200'
+                  }`}
+                >
                   <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                     OPs Cast 1
                   </p>
                   <p className="text-xl font-bold font-mono tabular-nums text-slate-900 mt-1">
                     {preview.summary.opsCast1}
                   </p>
+                  <p className="text-[11px] font-mono tabular-nums text-slate-500 mt-0.5">
+                    {formatPcpKg(preview.summary.totalKgCast1 ?? 0, 0)}
+                  </p>
                 </div>
-                <div className="bg-white border border-slate-200 rounded-lg p-3">
+                <div
+                  className={`bg-white border rounded-lg p-3 ${
+                    preview.summary.opsCast2 === 0 ? 'border-slate-200' : 'border-slate-200'
+                  }`}
+                >
                   <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                     OPs Cast 2
                   </p>
                   <p className="text-xl font-bold font-mono tabular-nums text-slate-900 mt-1">
                     {preview.summary.opsCast2}
                   </p>
-                </div>
-                <div className="bg-white border border-slate-200 rounded-lg p-3">
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                    OPs Fita PP
-                  </p>
-                  <p className="text-xl font-bold font-mono tabular-nums text-slate-900 mt-1">
-                    {preview.summary.opsFita}
+                  <p className="text-[11px] font-mono tabular-nums text-slate-500 mt-0.5">
+                    {formatPcpKg(preview.summary.totalKgCast2 ?? 0, 0)}
                   </p>
                 </div>
                 <div className="bg-white border border-slate-200 rounded-lg p-3">
                   <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                     Total kg ATX
                   </p>
-                  <p className="text-base font-bold font-mono tabular-nums text-[#003E58] mt-1">
+                  <p className="text-lg font-bold font-mono tabular-nums text-[#003E58] mt-1">
                     {formatPcpKg(preview.summary.totalKgATX, 0)}
+                  </p>
+                  <p className="text-[11px] font-mono tabular-nums text-slate-500 mt-0.5">
+                    {preview.summary.opsATX ?? 0} OP(s) ATX
                   </p>
                 </div>
                 <div className="bg-white border border-slate-200 rounded-lg p-3">
                   <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                     Total kg LC
                   </p>
-                  <p className="text-base font-bold font-mono tabular-nums text-[#005A7D] mt-1">
+                  <p className="text-lg font-bold font-mono tabular-nums text-[#005A7D] mt-1">
                     {formatPcpKg(preview.summary.totalKgLC, 0)}
                   </p>
-                </div>
-                <div className="bg-white border border-slate-200 rounded-lg p-3">
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                    Total m² Fita
+                  <p className="text-[11px] font-mono tabular-nums text-slate-500 mt-0.5">
+                    {preview.summary.opsLC ?? 0} OP(s) LC
                   </p>
-                  <p className="text-base font-bold font-mono tabular-nums text-emerald-700 mt-1">
+                </div>
+                <div className="bg-white border border-slate-200 rounded-lg p-3 col-span-2 md:col-span-1">
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                    Fita PP (OPs / m²)
+                  </p>
+                  <p className="text-lg font-bold font-mono tabular-nums text-emerald-700 mt-1">
                     {formatPcpM2(preview.summary.totalM2Fita, 0)}
+                  </p>
+                  <p className="text-[11px] font-mono tabular-nums text-slate-500 mt-0.5">
+                    {preview.summary.opsFita} OP(s) · {preview.summary.totalUnitsFita.toLocaleString('pt-BR')} un
                   </p>
                 </div>
               </div>
@@ -256,8 +331,8 @@ export const PcpExcelUploadModal: React.FC<PcpExcelUploadModalProps> = ({
                     </span>
                   </div>
                   <span className="text-[11px] text-slate-500">
-                    Total Extrusão: {formatPcpKg(preview.summary.totalKgExtrusion, 0)} · Fita:{' '}
-                    {preview.summary.totalUnitsFita.toLocaleString('pt-BR')} un
+                    Total Stretch: {formatPcpKg(preview.summary.totalKgExtrusion, 0)} ({preview.summary.opsCast1 + preview.summary.opsCast2} OPs) · Fita:{' '}
+                    {preview.summary.opsFita} OPs
                   </span>
                 </div>
                 <div className="overflow-x-auto max-h-64">
@@ -321,7 +396,9 @@ export const PcpExcelUploadModal: React.FC<PcpExcelUploadModalProps> = ({
         {/* Footer */}
         <div className="px-6 py-4 bg-white border-t border-slate-200 flex items-center justify-between gap-3 shrink-0">
           <p className="text-xs text-slate-500">
-            A gravação substitui a programação ativa no PCP e registra a carga no histórico.
+            {isStretchZero
+              ? 'Stretch zerado: marque a ciência acima para confirmar ou selecione a planilha correta.'
+              : 'A gravação substitui a programação ativa no PCP e registra a carga no histórico.'}
           </p>
           <div className="flex items-center gap-2.5">
             <button
@@ -333,11 +410,15 @@ export const PcpExcelUploadModal: React.FC<PcpExcelUploadModalProps> = ({
             </button>
             <button
               type="button"
-              disabled={!preview || isParsing}
+              disabled={!preview || isParsing || (isStretchZero && !acknowledgeZeroStretch)}
               onClick={handleConfirm}
-              className="px-4 py-2 rounded-lg bg-[#005A7D] hover:bg-[#003E58] disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer"
+              className={`px-4 py-2 rounded-lg disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer ${
+                isStretchZero
+                  ? 'bg-amber-600 hover:bg-amber-700'
+                  : 'bg-[#005A7D] hover:bg-[#003E58]'
+              }`}
             >
-              Confirmar e Gravar Programação
+              {isStretchZero ? 'Gravar Somente Fita' : 'Confirmar e Gravar Programação'}
             </button>
           </div>
         </div>

@@ -3,12 +3,58 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import './index.css';
 import ErrorBoundary, { lazyWithRetry } from './components/ErrorBoundary';
+import { TvErrorBoundary } from './components/TvResilienceShell';
+
+const isSmartTvRoute = (): boolean => {
+  if (typeof window === 'undefined') return false;
+  try {
+    if ((window as any).__IS_TV_PROJECTION_DIRECT__ === true) return true;
+    const pathname = (window.location.pathname || '').toLowerCase();
+    const search = (window.location.search || '').toLowerCase();
+    const hash = (window.location.hash || '').toLowerCase();
+    return (
+      pathname === '/tv' ||
+      pathname === '/tv/' ||
+      pathname.startsWith('/tv/') ||
+      pathname.includes('tv.html') ||
+      pathname === '/projecao' ||
+      pathname === '/projecao/' ||
+      pathname.startsWith('/projecao/') ||
+      pathname.includes('projecao.html') ||
+      hash === '#tv' ||
+      hash.startsWith('#/tv') ||
+      hash === '#projecao' ||
+      hash.startsWith('#/projecao') ||
+      search.includes('tv=true') ||
+      search.includes('page=tv')
+    );
+  } catch {
+    return false;
+  }
+};
 
 // Recuperação automática caso um cache antigo do PWA instalado tente carregar um chunk JS obsoleto
 if (typeof window !== 'undefined') {
   window.addEventListener('vite:preloadError', (event) => {
     try {
       event.preventDefault();
+      if (isSmartTvRoute()) {
+        const w = window as any;
+        if (typeof w.__TV_SHOW_BOOT_ERROR__ === 'function') {
+          w.__TV_SHOW_BOOT_ERROR__(
+            'Nova versão disponível no servidor',
+            'Limpando cache antigo e recarregando a Gestão à Vista...'
+          );
+          return;
+        }
+        if (typeof w.__TV_CLEAR_CACHES_AND_RELOAD__ === 'function') {
+          const lastRecover = Number(sessionStorage.getItem('pwa_chunk_recover_ts') || '0');
+          if (Date.now() - lastRecover < 20000) return;
+          sessionStorage.setItem('pwa_chunk_recover_ts', String(Date.now()));
+          w.__TV_CLEAR_CACHES_AND_RELOAD__();
+          return;
+        }
+      }
       const lastRecover = Number(sessionStorage.getItem('pwa_chunk_recover_ts') || '0');
       if (Date.now() - lastRecover < 15000) return;
       sessionStorage.setItem('pwa_chunk_recover_ts', String(Date.now()));
@@ -95,64 +141,38 @@ function replaceOklchWithRgb(str: string): string {
   });
 }
 
-const originalGetComputedStyle = window.getComputedStyle;
-(window as any).getComputedStyle = function (elt: Element, pseudoElt?: string | null) {
-  if (!elt) return null;
-  const ownerWindow = elt?.ownerDocument?.defaultView || window;
-  const style = originalGetComputedStyle.call(ownerWindow, elt, pseudoElt);
-  if (!style) return style;
-  
-  return new Proxy(style, {
-    get(target, prop) {
-      if (prop === 'getPropertyValue') {
-        return function(propertyName: string) {
-          const val = target.getPropertyValue(propertyName);
-          return typeof val === 'string' ? replaceOklchWithRgb(val) : val;
-        };
-      }
-      
-      const value = (target as any)[prop];
-      
-      if (typeof value === 'function') {
-        return value.bind(target);
-      }
-      
-      if (typeof value === 'string') {
-        return replaceOklchWithRgb(value);
-      }
-      
-      return value;
-    }
-  });
-};
+if (!isSmartTvRoute() && typeof Proxy === 'function') {
+  const originalGetComputedStyle = window.getComputedStyle;
+  (window as any).getComputedStyle = function (elt: Element, pseudoElt?: string | null) {
+    if (!elt) return null;
+    const ownerWindow = elt?.ownerDocument?.defaultView || window;
+    const style = originalGetComputedStyle.call(ownerWindow, elt, pseudoElt);
+    if (!style) return style;
 
-const isSmartTvRoute = (): boolean => {
-  if (typeof window === 'undefined') return false;
-  try {
-    if ((window as any).__IS_TV_PROJECTION_DIRECT__ === true) return true;
-    const pathname = (window.location.pathname || '').toLowerCase();
-    const search = (window.location.search || '').toLowerCase();
-    const hash = (window.location.hash || '').toLowerCase();
-    return (
-      pathname === '/tv' ||
-      pathname === '/tv/' ||
-      pathname.startsWith('/tv/') ||
-      pathname.includes('tv.html') ||
-      pathname === '/projecao' ||
-      pathname === '/projecao/' ||
-      pathname.startsWith('/projecao/') ||
-      pathname.includes('projecao.html') ||
-      hash === '#tv' ||
-      hash.startsWith('#/tv') ||
-      hash === '#projecao' ||
-      hash.startsWith('#/projecao') ||
-      search.includes('tv=true') ||
-      search.includes('page=tv')
-    );
-  } catch {
-    return false;
-  }
-};
+    return new Proxy(style, {
+      get(target, prop) {
+        if (prop === 'getPropertyValue') {
+          return function(propertyName: string) {
+            const val = target.getPropertyValue(propertyName);
+            return typeof val === 'string' ? replaceOklchWithRgb(val) : val;
+          };
+        }
+
+        const value = (target as any)[prop];
+
+        if (typeof value === 'function') {
+          return value.bind(target);
+        }
+
+        if (typeof value === 'string') {
+          return replaceOklchWithRgb(value);
+        }
+
+        return value;
+      }
+    });
+  };
+}
 
 const isAiStudioPreviewHost = (): boolean => {
   if (typeof window === 'undefined') return false;
@@ -164,13 +184,39 @@ const isAiStudioPreviewHost = (): boolean => {
   }
 };
 
+// Na Smart TV (/tv e /projecao), desregistra qualquer Service Worker antigo e remove caches de HTML/Workbox
+// para garantir que novas versões publicadas sejam baixadas diretamente da rede sem travar em bundle antigo.
+if (isSmartTvRoute()) {
+  try {
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.getRegistrations().then((regs) => {
+        regs.forEach((r) => r.unregister().catch(() => {}));
+      }).catch(() => {});
+    }
+    if (typeof caches !== 'undefined') {
+      caches.keys().then((keys) => {
+        keys.forEach((key) => {
+          if (
+            key.includes('workbox') ||
+            key.includes('tv-projection') ||
+            key.includes('precache') ||
+            key.includes('vite')
+          ) {
+            caches.delete(key).catch(() => {});
+          }
+        });
+      }).catch(() => {});
+    }
+  } catch {}
+}
+
 if (isAiStudioPreviewHost() && 'serviceWorker' in navigator) {
   navigator.serviceWorker.getRegistrations().then((regs) => {
     regs.forEach((r) => r.unregister().catch(() => {}));
   }).catch(() => {});
 }
 
-if (!import.meta.env.DEV && !isAiStudioPreviewHost()) {
+if (!import.meta.env.DEV && !isAiStudioPreviewHost() && !isSmartTvRoute()) {
   import('virtual:pwa-register').then(({ registerSW }) => {
     const updateSW = registerSW({
       immediate: true,
@@ -471,8 +517,15 @@ if (!rootElement) {
 }
 
 const root = createRoot(rootElement);
+const isTvRoot = isSmartTvRoute();
 root.render(
-  <ErrorBoundary fallbackTitle="Falha temporária ao exibir o sistema">
-    <RootApp />
-  </ErrorBoundary>
+  isTvRoot ? (
+    <TvErrorBoundary>
+      <RootApp />
+    </TvErrorBoundary>
+  ) : (
+    <ErrorBoundary fallbackTitle="Falha temporária ao exibir o sistema">
+      <RootApp />
+    </ErrorBoundary>
+  )
 );

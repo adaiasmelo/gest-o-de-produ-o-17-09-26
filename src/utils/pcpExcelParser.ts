@@ -147,6 +147,59 @@ export function classifyExtrusionMaterialFromDescription(
   return 'OUTRO';
 }
 
+/**
+ * Extrai a espessura em micra da descrição de uma OP de extrusão.
+ * Exemplos:
+ * - "STRETCH FIL. 3\"500X25 MAQ ATX/50 LIQ - MANAUS" -> 25
+ * - "STRETCH FIL. 3\"500X30 MAQ ATX/50" -> 30
+ * - "STRETCH 500X0,025 MAQ LC3" -> 25
+ * - "STRETCH 500X40MC ATX" -> 40
+ */
+export function extractThicknessFromExtrusionDescription(description?: string | null): number | undefined {
+  const norm = normalizeText(description);
+  if (!norm) return undefined;
+
+  // 1. Formato largura x espessura em mm decimal (ex.: 500X0,025 -> 25 micra)
+  const mmMatch = norm.match(/(?:^|[^0-9])(\d{3,4})\s*[X×]\s*0[.,]0(\d{2})(?=[^0-9]|$)/);
+  if (mmMatch) {
+    const widthMm = Number(mmMatch[1]);
+    const micra = Number(mmMatch[2]);
+    if (widthMm >= 150 && widthMm <= 2000 && micra >= 8 && micra <= 100) {
+      return micra;
+    }
+  }
+
+  // 2. Formato padrão largura x espessura em micra (ex.: 500X25, 500X30, 500X40, 500X17, 500X25MC)
+  const widthThickMatch = norm.match(/(?:^|[^0-9])(\d{3,4})\s*[X×]\s*(\d{1,2}(?:[.,]\d{1,2})?)(?=\s*(?:MC|MIC|UM|X|[^0-9]|$))/);
+  if (widthThickMatch) {
+    const widthMm = Number(widthThickMatch[1]);
+    const micra = Number(widthThickMatch[2].replace(',', '.'));
+    if (widthMm >= 150 && widthMm <= 2000 && Number.isFinite(micra) && micra >= 8 && micra <= 100) {
+      return Number(micra.toFixed(2));
+    }
+  }
+
+  // 3. Menção explícita em micra (ex.: "25MC", "30 MICRA", "25 MICRAS", "40UM")
+  const explicitUnitMatch = norm.match(/(?:^|[^0-9])(\d{1,2}(?:[.,]\d{1,2})?)\s*(?:MC|MICRAS?|UM)(?=[^A-Z0-9]|$)/);
+  if (explicitUnitMatch) {
+    const micra = Number(explicitUnitMatch[1].replace(',', '.'));
+    if (Number.isFinite(micra) && micra >= 8 && micra <= 100) {
+      return Number(micra.toFixed(2));
+    }
+  }
+
+  // 4. Padrão "ATX 30" ou "LC3 25" (evitando "/50" de peso ou "50KG")
+  const matThickMatch = norm.match(/\b(?:ATX(?:\s*PLUS)?|LC[23]?)\s+(\d{2})(?!(?:\s*(?:KG|G|MM|M\b|\/)))/);
+  if (matThickMatch) {
+    const micra = Number(matThickMatch[1]);
+    if (micra >= 10 && micra <= 80) {
+      return micra;
+    }
+  }
+
+  return undefined;
+}
+
 export function inferJumboHintFromDescription(description: string): string | undefined {
   const norm = normalizeText(description);
   if (!norm) return undefined;
@@ -175,21 +228,102 @@ function estimateFitaM2FromDescription(description: string, units: number): numb
   return Number(((widthMm / 1000) * lengthM * units).toFixed(2));
 }
 
+function normalizeHeaderToken(value: unknown): string {
+  return normalizeText(value)
+    .replace(/[°ºª]/g, ' ')
+    .replace(/[.:;\-_/\\()]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isOpHeaderCell(rawCell: unknown): boolean {
+  const cell = normalizeText(rawCell);
+  if (!cell) return false;
+  const clean = normalizeHeaderToken(rawCell);
+  if (!clean) return false;
+
+  if (
+    clean === 'OP' ||
+    clean === 'O P' ||
+    clean === 'N OP' ||
+    clean === 'NO OP' ||
+    clean === 'NR OP' ||
+    clean === 'NRO OP' ||
+    clean === 'NUM OP' ||
+    clean === 'NUMERO OP' ||
+    clean === 'NUMERO DA OP' ||
+    clean === 'ORDEM' ||
+    clean === 'ORDEM DE PRODUCAO' ||
+    clean === 'ORDEM PRODUCAO' ||
+    /^N\s+O\s*P$/.test(clean) ||
+    /^OP\s+(NUM|NUMERO|N|NR)$/.test(clean) ||
+    clean.startsWith('ORDEM PROD')
+  ) {
+    return true;
+  }
+
+  // Aceita variações como "N° Op", "Nº Op", "N° O.P.", "OP."
+  if (/^(N[°ºªO.]*\s*)?O\.?P\.?$/.test(cell)) {
+    return true;
+  }
+
+  return false;
+}
+
+function isDescriptionHeaderCell(rawCell: unknown): boolean {
+  const clean = normalizeHeaderToken(rawCell);
+  if (!clean) return false;
+  return (
+    clean.includes('DESCRIC') ||
+    clean === 'DESC' ||
+    clean === 'DESC PRODUTO' ||
+    clean === 'DESCR PRODUTO' ||
+    clean === 'PRODUTO' ||
+    clean.startsWith('PRODUTO ') ||
+    clean === 'MATERIAL' ||
+    clean === 'ESPECIFICACAO'
+  );
+}
+
+function isCodeHeaderCell(rawCell: unknown): boolean {
+  const clean = normalizeHeaderToken(rawCell);
+  if (!clean) return false;
+  return (
+    clean === 'CODIGO' ||
+    clean.startsWith('CODIGO ') ||
+    clean === 'COD' ||
+    clean.startsWith('COD ') ||
+    clean.includes('COD PROD') ||
+    clean === 'ITEM' ||
+    clean === 'SKU'
+  );
+}
+
 function resolveSheetRole(
   sheetName: string
 ): { sector: PcpSector; defaultMachine: PcpMachineName; role: 'Cast 1' | 'Cast 2' | 'Fita PP' | 'Espelho Fita'; isMirror: boolean } | null {
   const norm = normalizeText(sheetName);
   if (!norm) return null;
 
-  if (norm === 'EXTRUSORA' || norm.includes('EXTRUSORA') || norm === 'CAST 1' || norm === 'CAST1') {
-    if (norm.includes('CAST 2') || norm.includes('CAST2')) {
-      return { sector: 'extrusao', defaultMachine: 'Cast 2', role: 'Cast 2', isMirror: false };
-    }
-    return { sector: 'extrusao', defaultMachine: 'Cast 1', role: 'Cast 1', isMirror: false };
+  // Ignora abas claramente auxiliares caso contenham palavras coincidentes
+  if (
+    norm.includes('RESUMO') ||
+    norm.includes('PARAMETRO') ||
+    norm.includes('CADASTRO') ||
+    norm.includes('GRAFICO') ||
+    norm.includes('ESTOQUE')
+  ) {
+    return null;
   }
 
-  if (norm === 'CAST 2' || norm === 'CAST2' || norm.includes('CAST 2') || norm.includes('CAST2')) {
+  // CAST 2 tem prioridade sobre qualquer nome genérico com CAST / EXTRUSORA
+  if (/\bCAST\s*0?2\b/.test(norm) || norm.includes('CAST2')) {
     return { sector: 'extrusao', defaultMachine: 'Cast 2', role: 'Cast 2', isMirror: false };
+  }
+
+  // Qualquer aba cujo nome sem espaços/acentos contenha EXTRUSORA, EXTRUSAO ou CAST -> Extrusão (Cast 1 padrão)
+  if (norm.includes('EXTRUSORA') || norm.includes('EXTRUSAO') || norm.includes('CAST')) {
+    return { sector: 'extrusao', defaultMachine: 'Cast 1', role: 'Cast 1', isMirror: false };
   }
 
   if (norm === 'FITA PP' || norm.includes('FITA PP') || norm === 'FITA' || norm === 'CORTE DE FITA') {
@@ -213,10 +347,27 @@ function normalizeMachineCell(raw: unknown, fallback: PcpMachineName, sector: Pc
   const norm = normalizeText(raw);
   if (!norm) return fallback;
   if (sector === 'extrusao') {
-    if (norm.includes('CAST 2') || norm.includes('CAST2') || norm === '2' || norm === 'C2') {
+    if (
+      /\bCAST\s*0?2\b/.test(norm) ||
+      norm.includes('CAST2') ||
+      /\bEXTRUSORA\s*0?2\b/.test(norm) ||
+      norm === '2' ||
+      norm === '02' ||
+      norm === 'C2' ||
+      norm === 'C02'
+    ) {
       return 'Cast 2';
     }
-    if (norm.includes('CAST 1') || norm.includes('CAST1') || norm === '1' || norm === 'C1' || norm.includes('EXTRUS')) {
+    if (
+      /\bCAST\s*0?1\b/.test(norm) ||
+      norm.includes('CAST1') ||
+      /\bEXTRUSORA\s*0?1\b/.test(norm) ||
+      norm === '1' ||
+      norm === '01' ||
+      norm === 'C1' ||
+      norm === 'C01' ||
+      norm.includes('EXTRUS')
+    ) {
       return 'Cast 1';
     }
     return fallback;
@@ -235,12 +386,15 @@ interface DetectedColumns {
   qtyKgCol: number;
   qtyUnitsCol: number;
   qtyM2Col: number;
-  dateCol: number;
+  progDateCol: number;
+  prontDateCol: number;
+  fallbackDateCol: number;
   machineCol: number;
 }
 
 function detectHeaderColumns(rows: unknown[][], sector: PcpSector): DetectedColumns | null {
-  const maxScan = Math.min(rows.length, 25);
+  // Procura cabeçalho prioritariamente nas primeiras 10 linhas (estendendo até 15 caso haja cabeçalhos extras)
+  const maxScan = Math.min(rows.length, 15);
   let bestScore = -1;
   let bestCols: DetectedColumns | null = null;
 
@@ -251,50 +405,26 @@ function detectHeaderColumns(rows: unknown[][], sector: PcpSector): DetectedColu
     let opCol = -1;
     let codeCol = -1;
     let descCol = -1;
-    let qtyKgCol = -1;
+    let explicitQtyKgCol = -1;
+    let loosePesoCol = -1;
     let qtyUnitsCol = -1;
     let qtyM2Col = -1;
-    let dateCol = -1;
+    let progDateCol = -1;
+    let prontDateCol = -1;
+    let fallbackDateCol = -1;
     let machineCol = -1;
     let genericQtyCol = -1;
 
     for (let c = 0; c < row.length; c++) {
       const cell = normalizeText(row[c]);
-      if (!cell) continue;
+      const clean = normalizeHeaderToken(row[c]);
+      if (!cell || !clean) continue;
 
-      if (
-        opCol === -1 &&
-        (cell === 'OP' ||
-          cell === 'O.P' ||
-          cell === 'O.P.' ||
-          cell.startsWith('OP ') ||
-          cell.startsWith('N OP') ||
-          cell.startsWith('NO OP') ||
-          cell.includes('ORDEM') ||
-          cell === 'NUM OP' ||
-          cell === 'NUMERO OP')
-      ) {
+      if (opCol === -1 && isOpHeaderCell(row[c])) {
         opCol = c;
-      } else if (
-        codeCol === -1 &&
-        (cell === 'CODIGO' ||
-          cell.startsWith('CODIGO') ||
-          cell === 'COD' ||
-          cell === 'COD.' ||
-          cell.startsWith('COD ') ||
-          cell.includes('COD PROD') ||
-          cell === 'ITEM' ||
-          cell === 'SKU')
-      ) {
+      } else if (codeCol === -1 && isCodeHeaderCell(row[c])) {
         codeCol = c;
-      } else if (
-        descCol === -1 &&
-        (cell.includes('DESCRIC') ||
-          cell === 'PRODUTO' ||
-          cell.startsWith('PRODUTO') ||
-          cell === 'MATERIAL' ||
-          cell === 'ESPECIFICACAO')
-      ) {
+      } else if (descCol === -1 && isDescriptionHeaderCell(row[c])) {
         descCol = c;
       } else if (
         qtyM2Col === -1 &&
@@ -302,93 +432,148 @@ function detectHeaderColumns(rows: unknown[][], sector: PcpSector): DetectedColu
           cell === 'M²' ||
           cell.includes('M2') ||
           cell.includes('M²') ||
-          cell.includes('METROS QUAD') ||
-          cell.includes('AREA'))
+          clean.includes('METROS QUAD') ||
+          clean.includes('AREA'))
       ) {
         qtyM2Col = c;
       } else if (
-        qtyKgCol === -1 &&
-        (cell === 'KG' ||
-          cell.includes('(KG)') ||
-          cell.includes('PESO') ||
-          cell.includes('QTDE KG') ||
-          cell.includes('QTD KG') ||
-          cell.includes('QUANTIDADE KG') ||
-          cell.includes('SALDO KG') ||
-          cell.includes('PROGRAMADO KG'))
+        explicitQtyKgCol === -1 &&
+        !clean.includes('PESO UNIT') &&
+        !clean.includes('PESO BOB') &&
+        !clean.includes('PESO TUBO') &&
+        !clean.includes('PESO PALET') &&
+        !clean.includes('PESO MED') &&
+        (clean.includes('QDE KG') ||
+          clean.includes('QTDE KG') ||
+          clean.includes('QTD KG') ||
+          clean.includes('QUANTIDADE KG') ||
+          clean.includes('SALDO KG') ||
+          clean.includes('PROGRAMADO KG') ||
+          clean.includes('PESO PROG') ||
+          clean.includes('PESO TOTAL'))
       ) {
-        qtyKgCol = c;
-      } else if (
-        qtyUnitsCol === -1 &&
-        (cell === 'UN' ||
-          cell === 'UND' ||
-          cell === 'UNID' ||
-          cell.includes('UNIDADE') ||
-          cell.includes('ROLOS') ||
-          cell.includes('ROLO') ||
-          cell.includes('CAIXA') ||
-          cell.includes('CX') ||
-          cell.includes('QTDE UN') ||
-          cell.includes('QTD UN') ||
-          cell.includes('PECAS') ||
-          cell.includes('PCS'))
-      ) {
-        qtyUnitsCol = c;
+        explicitQtyKgCol = c;
       } else if (
         genericQtyCol === -1 &&
-        (cell === 'QTD' ||
-          cell === 'QTDE' ||
-          cell === 'QUANT' ||
-          cell === 'QUANT.' ||
-          cell === 'QUANTIDADE' ||
-          cell === 'PROGRAMADO' ||
-          cell === 'SALDO' ||
-          cell === 'TOTAL')
+        // Captura a PRIMEIRA coluna "Qde" / "Qtd" / "Qtde" / "Quantidade" (ex.: Col H em EXTRUSORA e CAST 2),
+        // ignorando colunas derivadas como "Qtd Tubo" e "Qtd Palets"
+        (clean === 'QDE' ||
+          clean === 'QTD' ||
+          clean === 'QTDE' ||
+          clean === 'QUANT' ||
+          clean === 'QUANTIDADE' ||
+          clean === 'PROGRAMADO' ||
+          clean === 'SALDO')
       ) {
         genericQtyCol = c;
       } else if (
-        dateCol === -1 &&
-        (cell.includes('PRONTIDAO') ||
-          cell.includes('DATA PROG') ||
-          cell.includes('DT PROG') ||
-          cell.includes('PREVISAO') ||
-          cell.includes('ENTREGA') ||
-          cell.includes('DATA') ||
-          cell === 'DT' ||
-          cell === 'PRAZO' ||
-          cell === 'INICIO')
+        loosePesoCol === -1 &&
+        !clean.includes('PESO UNIT') &&
+        !clean.includes('PESO BOB') &&
+        !clean.includes('PESO TUBO') &&
+        !clean.includes('PESO PALET') &&
+        !clean.includes('PESO MED') &&
+        (clean === 'KG' ||
+          cell.includes('(KG)') ||
+          clean === 'PESO' ||
+          clean.includes('PESO LIQ'))
       ) {
-        dateCol = c;
+        loosePesoCol = c;
+      } else if (
+        qtyUnitsCol === -1 &&
+        (clean === 'UN' ||
+          clean === 'UND' ||
+          clean === 'UNID' ||
+          clean.includes('UNIDADE') ||
+          clean.includes('ROLOS') ||
+          clean.includes('ROLO') ||
+          clean.includes('CAIXA') ||
+          clean === 'CX' ||
+          clean.includes('QDE UN') ||
+          clean.includes('QTDE UN') ||
+          clean.includes('QTD UN') ||
+          clean.includes('PECAS') ||
+          clean === 'PCS')
+      ) {
+        qtyUnitsCol = c;
+      } else if (
+        progDateCol === -1 &&
+        (clean.includes('DATA PROG') ||
+          clean.includes('DT PROG') ||
+          clean === 'PROGRAMACAO' ||
+          clean === 'DATA PROGRAMACAO' ||
+          clean === 'DATA PROGRAMADA')
+      ) {
+        progDateCol = c;
+      } else if (
+        prontDateCol === -1 &&
+        (clean.includes('PRONTIDAO') ||
+          clean.includes('DATA PRONT') ||
+          clean.includes('DT PRONT') ||
+          clean === 'PRONT')
+      ) {
+        prontDateCol = c;
+      } else if (
+        fallbackDateCol === -1 &&
+        !clean.includes('EMISSAO') &&
+        (clean.includes('PREVISAO') ||
+          clean.includes('ENTREGA') ||
+          clean.includes('SAIDA') ||
+          clean === 'DATA' ||
+          clean === 'DT' ||
+          clean === 'PRAZO' ||
+          clean === 'INICIO')
+      ) {
+        fallbackDateCol = c;
       } else if (
         machineCol === -1 &&
-        (cell.includes('MAQUINA') ||
-          cell === 'MAQ' ||
-          cell === 'MAQ.' ||
-          cell === 'LINHA' ||
-          cell === 'EQUIPAMENTO' ||
-          cell === 'SETOR')
+        (clean.includes('MAQUINA') ||
+          clean === 'MAQ' ||
+          clean === 'LINHA' ||
+          clean === 'EQUIPAMENTO' ||
+          clean === 'SETOR')
       ) {
         machineCol = c;
       }
     }
 
-    if (sector === 'extrusao' && qtyKgCol === -1 && genericQtyCol !== -1) {
-      qtyKgCol = genericQtyCol;
-    }
+    // Na extrusão, prioridade: coluna explícita "Qde/Qtd Kg" -> primeira coluna "Qde" (ex.: Col H) -> coluna "Peso/Kg"
+    const qtyKgCol =
+      sector === 'extrusao'
+        ? explicitQtyKgCol !== -1
+          ? explicitQtyKgCol
+          : genericQtyCol !== -1
+            ? genericQtyCol
+            : loosePesoCol
+        : explicitQtyKgCol !== -1
+          ? explicitQtyKgCol
+          : loosePesoCol;
+
     if (sector === 'fita' && qtyUnitsCol === -1 && genericQtyCol !== -1) {
       qtyUnitsCol = genericQtyCol;
     }
 
-    let score = 0;
-    if (opCol !== -1) score += 3;
-    if (codeCol !== -1) score += 2;
-    if (descCol !== -1) score += 3;
-    if (sector === 'extrusao' && qtyKgCol !== -1) score += 3;
-    if (sector === 'fita' && (qtyM2Col !== -1 || qtyUnitsCol !== -1)) score += 3;
-    if (dateCol !== -1) score += 2;
-    if (machineCol !== -1) score += 1;
+    const hasDate = progDateCol !== -1 || prontDateCol !== -1 || fallbackDateCol !== -1;
 
-    if (score >= 5 && score > bestScore) {
+    let score = 0;
+    if (opCol !== -1) score += 4;
+    if (descCol !== -1) score += 4;
+    // Bônus decisivo para a linha que contém OP e Descrição juntas (regra real do PCP)
+    if (opCol !== -1 && descCol !== -1) score += 10;
+    if (codeCol !== -1) score += 2;
+    if (sector === 'extrusao' && qtyKgCol !== -1) score += 4;
+    if (sector === 'fita' && (qtyM2Col !== -1 || qtyUnitsCol !== -1)) score += 4;
+    if (hasDate) score += 2;
+    if (progDateCol !== -1 || prontDateCol !== -1) score += 1;
+    if (machineCol !== -1) score += 1;
+    // Prioridade leve para linhas dentro das primeiras 10 linhas (0..9)
+    if (r < 10) score += 1;
+
+    const isValidHeader =
+      (opCol !== -1 && descCol !== -1) ||
+      (descCol !== -1 && (qtyKgCol !== -1 || qtyM2Col !== -1 || qtyUnitsCol !== -1) && score >= 9);
+
+    if (isValidHeader && score > bestScore) {
       bestScore = score;
       bestCols = {
         headerRowIdx: r,
@@ -398,7 +583,9 @@ function detectHeaderColumns(rows: unknown[][], sector: PcpSector): DetectedColu
         qtyKgCol,
         qtyUnitsCol,
         qtyM2Col,
-        dateCol,
+        progDateCol,
+        prontDateCol,
+        fallbackDateCol,
         machineCol,
       };
     }
@@ -408,17 +595,25 @@ function detectHeaderColumns(rows: unknown[][], sector: PcpSector): DetectedColu
 }
 
 function isSummaryOrFooterRow(opStr: string, descStr: string): boolean {
-  const opNorm = normalizeText(opStr);
-  const descNorm = normalizeText(descStr);
+  const opClean = normalizeHeaderToken(opStr);
+  const descClean = normalizeHeaderToken(descStr);
   if (
-    opNorm === 'TOTAL' ||
-    opNorm.startsWith('TOTAL ') ||
-    opNorm === 'SUBTOTAL' ||
-    descNorm === 'TOTAL' ||
-    descNorm.startsWith('TOTAL ') ||
-    descNorm === 'SUBTOTAL' ||
-    descNorm.startsWith('RESUMO')
+    opClean === 'TOTAL' ||
+    opClean.startsWith('TOTAL ') ||
+    opClean === 'SUBTOTAL' ||
+    opClean === 'SUB TOTAL' ||
+    opClean === 'SOMA' ||
+    descClean === 'TOTAL' ||
+    descClean.startsWith('TOTAL ') ||
+    descClean === 'SUBTOTAL' ||
+    descClean === 'SUB TOTAL' ||
+    descClean === 'SOMA' ||
+    descClean.startsWith('RESUMO')
   ) {
+    return true;
+  }
+  // Ignora linhas que repetem o próprio cabeçalho no meio da tabela
+  if (isOpHeaderCell(opStr) && isDescriptionHeaderCell(descStr)) {
     return true;
   }
   return false;
@@ -492,15 +687,21 @@ export function parsePcpWorkbook(
     const cols = detectHeaderColumns(rows, meta.sector);
     if (!cols) {
       warnings.push(
-        `Aba "${sheetName}" encontrada, mas não foi possível localizar cabeçalhos (OP, Código, Descrição, Quantidade/m², Data).`
+        `Aba "${sheetName.trim()}" encontrada (${meta.role}), mas não foi possível localizar linha de cabeçalho com OP e Descrição nas primeiras linhas.`
       );
       detectedSheets.push({
-        sheetName,
+        sheetName: sheetName.trim() || sheetName,
         role: meta.role,
         rowCount: 0,
         usedCount: 0,
       });
       continue;
+    }
+
+    if (meta.sector === 'extrusao' && cols.qtyKgCol < 0) {
+      warnings.push(
+        `Aba "${sheetName.trim()}" (${meta.role}): cabeçalho encontrado na linha ${cols.headerRowIdx + 1}, mas nenhuma coluna de quantidade (Qde / Kg) foi identificada.`
+      );
     }
 
     let rawValidCount = 0;
@@ -517,6 +718,8 @@ export function parsePcpWorkbook(
 
       if (!opRaw && !codeRaw && !descRaw) continue;
       if (isSummaryOrFooterRow(opRaw, descRaw)) continue;
+      // Em abas com coluna OP e Descrição, descarta linhas soltas sem OP nem Descrição (ex.: rodapés/notas de subtotal)
+      if (meta.sector === 'extrusao' && !opRaw && !descRaw) continue;
 
       const qtyKg = cols.qtyKgCol >= 0 ? Math.max(0, parseNumericCell(row[cols.qtyKgCol])) : 0;
       const qtyUnits = cols.qtyUnitsCol >= 0 ? Math.max(0, parseNumericCell(row[cols.qtyUnitsCol])) : 0;
@@ -536,12 +739,19 @@ export function parsePcpWorkbook(
         if (qtyM2 <= 0 && qtyUnits <= 0) continue;
       }
 
-      const rawDateCell = cols.dateCol >= 0 ? row[cols.dateCol] : undefined;
-      const scheduledDate = parseExcelDateToIso(rawDateCell, fallbackYear);
-      const scheduledDateRaw =
-        !scheduledDate && rawDateCell !== undefined && rawDateCell !== null && String(rawDateCell).trim()
-          ? String(rawDateCell).trim()
-          : undefined;
+      const rawProgDate = cols.progDateCol >= 0 ? row[cols.progDateCol] : undefined;
+      const rawProntDate = cols.prontDateCol >= 0 ? row[cols.prontDateCol] : undefined;
+      const rawFallbackDate = cols.fallbackDateCol >= 0 ? row[cols.fallbackDateCol] : undefined;
+
+      const scheduledDate =
+        parseExcelDateToIso(rawProgDate, fallbackYear) ||
+        parseExcelDateToIso(rawProntDate, fallbackYear) ||
+        parseExcelDateToIso(rawFallbackDate, fallbackYear);
+
+      const firstRawDateText = [rawProgDate, rawProntDate, rawFallbackDate]
+        .map((v) => (v !== undefined && v !== null ? String(v).trim() : ''))
+        .find((s) => Boolean(s));
+      const scheduledDateRaw = !scheduledDate && firstRawDateText ? firstRawDateText : undefined;
 
       const machine = normalizeMachineCell(
         cols.machineCol >= 0 ? row[cols.machineCol] : undefined,
@@ -564,7 +774,10 @@ export function parsePcpWorkbook(
 
       const extrusionType =
         meta.sector === 'extrusao' ? classifyExtrusionMaterialFromDescription(descRaw) : null;
+      const thickness =
+        meta.sector === 'extrusao' ? extractThicknessFromExtrusionDescription(descRaw) : undefined;
 
+      const displaySheetName = sheetName.trim() || sheetName;
       const item: PcpOrderItem = {
         id: `pcp-${normalizeText(sheetName).replace(/[^A-Z0-9]+/g, '-').toLowerCase()}-${r + 1}-${opRaw || codeRaw || usedCount + 1}`,
         op: opRaw || `S/OP-${r + 1}`,
@@ -573,12 +786,13 @@ export function parsePcpWorkbook(
         sector: meta.sector,
         machine,
         extrusionType,
+        thickness,
         qtyKg: meta.sector === 'extrusao' ? Number(qtyKg.toFixed(2)) : 0,
         qtyUnits: meta.sector === 'fita' ? Number(qtyUnits.toFixed(2)) : 0,
         qtyM2: meta.sector === 'fita' ? Number(qtyM2.toFixed(2)) : 0,
         scheduledDate,
         scheduledDateRaw,
-        sheetName,
+        sheetName: displaySheetName,
         rowIndex: r + 1,
         m2EstimatedFromDescription: m2EstimatedFromDescription || undefined,
         inferredJumboHint: meta.sector === 'fita' ? inferJumboHintFromDescription(descRaw) : undefined,
@@ -590,43 +804,44 @@ export function parsePcpWorkbook(
 
     if (estimatedM2Count > 0) {
       warnings.push(
-        `Aba "${sheetName}": ${estimatedM2Count} OP(s) sem coluna m² preenchida tiveram os m² estimados pela dimensão na descrição (largura × comprimento × unidades).`
+        `Aba "${sheetName.trim()}": ${estimatedM2Count} OP(s) sem coluna m² preenchida tiveram os m² estimados pela dimensão na descrição (largura × comprimento × unidades).`
       );
     }
 
     detectedSheets.push({
-      sheetName,
+      sheetName: sheetName.trim() || sheetName,
       role: meta.role,
       rowCount: rawValidCount,
       usedCount,
+      headerRowNumber: cols.headerRowIdx + 1,
     });
   }
 
   if (orders.length === 0) {
     throw new Error(
-      'Nenhuma OP válida com quantidade positiva foi encontrada nas abas do PCP. Verifique se o arquivo contém colunas de OP, Descrição e Quantidade (kg / m²).'
+      `Nenhuma OP válida com quantidade positiva foi encontrada nas abas do PCP. Abas no arquivo: ${sheetNames.join(', ')}. Verifique se há cabeçalho com OP, Descrição e Quantidade (Qde / kg / m²).`
     );
   }
 
   const extrusionOrders = orders.filter((o) => o.sector === 'extrusao');
   const fitaOrders = orders.filter((o) => o.sector === 'fita');
 
-  const opsCast1 = extrusionOrders.filter((o) => o.machine === 'Cast 1').length;
-  const opsCast2 = extrusionOrders.filter((o) => o.machine === 'Cast 2').length;
-  const opsFita = fitaOrders.length;
+  const cast1Orders = extrusionOrders.filter((o) => o.machine === 'Cast 1');
+  const cast2Orders = extrusionOrders.filter((o) => o.machine === 'Cast 2');
+  const atxOrders = extrusionOrders.filter((o) => o.extrusionType === 'ATX');
+  const lcOrders = extrusionOrders.filter((o) => o.extrusionType === 'LC');
 
-  const totalKgATX = Number(
-    extrusionOrders
-      .filter((o) => o.extrusionType === 'ATX')
-      .reduce((s, o) => s + o.qtyKg, 0)
-      .toFixed(2)
-  );
-  const totalKgLC = Number(
-    extrusionOrders
-      .filter((o) => o.extrusionType === 'LC')
-      .reduce((s, o) => s + o.qtyKg, 0)
-      .toFixed(2)
-  );
+  const opsCast1 = cast1Orders.length;
+  const opsCast2 = cast2Orders.length;
+  const opsFita = fitaOrders.length;
+  const opsATX = atxOrders.length;
+  const opsLC = lcOrders.length;
+
+  const totalKgCast1 = Number(cast1Orders.reduce((s, o) => s + o.qtyKg, 0).toFixed(2));
+  const totalKgCast2 = Number(cast2Orders.reduce((s, o) => s + o.qtyKg, 0).toFixed(2));
+
+  const totalKgATX = Number(atxOrders.reduce((s, o) => s + o.qtyKg, 0).toFixed(2));
+  const totalKgLC = Number(lcOrders.reduce((s, o) => s + o.qtyKg, 0).toFixed(2));
   const totalKgOutro = Number(
     extrusionOrders
       .filter((o) => o.extrusionType !== 'ATX' && o.extrusionType !== 'LC')
@@ -636,6 +851,13 @@ export function parsePcpWorkbook(
   const totalKgExtrusion = Number((totalKgATX + totalKgLC + totalKgOutro).toFixed(2));
   const totalM2Fita = Number(fitaOrders.reduce((s, o) => s + o.qtyM2, 0).toFixed(2));
   const totalUnitsFita = Number(fitaOrders.reduce((s, o) => s + o.qtyUnits, 0).toFixed(2));
+
+  const stretchMissing = extrusionOrders.length === 0 || totalKgExtrusion <= 0;
+  if (stretchMissing) {
+    warnings.unshift(
+      `ATENÇÃO: Nenhuma OP de Stretch (Cast 1 / Cast 2) foi lida neste arquivo (total 0 kg). Abas encontradas na planilha: ${sheetNames.map((s) => `"${s}"`).join(', ')}. Verifique se as abas EXTRUSORA / CAST 2 possuem cabeçalho (OP, Descrição, Qde) e quantidades preenchidas.`
+    );
+  }
 
   if (totalKgOutro > 0) {
     const countOutro = extrusionOrders.filter(
@@ -656,6 +878,10 @@ export function parsePcpWorkbook(
     opsCast1,
     opsCast2,
     opsFita,
+    opsATX,
+    opsLC,
+    totalKgCast1,
+    totalKgCast2,
     totalKgATX,
     totalKgLC,
     totalKgOutro,
@@ -663,6 +889,8 @@ export function parsePcpWorkbook(
     totalM2Fita,
     totalUnitsFita,
     detectedSheets,
+    allWorkbookSheets: sheetNames,
+    stretchMissing,
     warnings,
     earliestDate: dates[0],
     latestDate: dates[dates.length - 1],

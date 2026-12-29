@@ -21,6 +21,8 @@ export interface PcpOrderItem {
   machine: PcpMachineName;
   /** Classificação para extrusão: ATX, LC ou OUTRO. Null/undefined para Fita. */
   extrusionType?: PcpExtrusionMaterialClass | null;
+  /** Espessura em micra extraída da descrição da OP (ex.: 500X25 -> 25) */
+  thickness?: number;
   /** Quantidade programada em kg (extrusão) */
   qtyKg: number;
   /** Quantidade programada em unidades/rolos/caixas (fita) */
@@ -71,6 +73,10 @@ export interface PcpParseSummary {
   opsCast1: number;
   opsCast2: number;
   opsFita: number;
+  opsATX?: number;
+  opsLC?: number;
+  totalKgCast1?: number;
+  totalKgCast2?: number;
   totalKgATX: number;
   totalKgLC: number;
   totalKgOutro: number;
@@ -82,7 +88,10 @@ export interface PcpParseSummary {
     role: 'Cast 1' | 'Cast 2' | 'Fita PP' | 'Espelho Fita';
     rowCount: number;
     usedCount: number;
+    headerRowNumber?: number;
   }>;
+  allWorkbookSheets?: string[];
+  stretchMissing?: boolean;
   warnings: string[];
   earliestDate?: string;
   latestDate?: string;
@@ -179,12 +188,69 @@ export interface PcpDataset {
   updatedAt: string;
 }
 
+export interface PcpLinkedProductionAllocation {
+  entryId: string;
+  date: string;
+  shift: string;
+  operator: string;
+  machine: 'Cast 1' | 'Cast 2';
+  materialType: string;
+  materialFamily: 'ATX' | 'LC' | null;
+  thickness?: number;
+  /** Peso líquido (kg) atribuído a esta OP */
+  allocatedKg: number;
+  /** Volumes/pallets proporcionais atribuídos a esta OP */
+  allocatedVolumes: number;
+  /** Peso líquido total do lançamento original (kg) */
+  entryTotalNetKg: number;
+  /** Volumes/pallets totais do lançamento original */
+  entryTotalVolumes: number;
+  /** Verdadeiro quando o lançamento foi fracionado entre mais de uma OP (excedente FIFO) */
+  isSplitAllocation: boolean;
+  matchType: 'op_match' | 'fifo_machine_material_thickness';
+  explicitOpRef?: string;
+}
+
+export interface PcpUnlinkedProductionEntry {
+  entryId: string;
+  date: string;
+  shift: string;
+  operator: string;
+  machine: 'Cast 1' | 'Cast 2';
+  materialType: string;
+  materialFamily: 'ATX' | 'LC' | null;
+  thickness?: number;
+  /** Peso líquido que não casou com nenhuma OP (kg) */
+  unlinkedKg: number;
+  /** Volumes/pallets correspondentes à parcela sem vínculo */
+  unlinkedVolumes: number;
+  /** Peso líquido total do lançamento original */
+  entryTotalNetKg: number;
+  /** Quanto do lançamento chegou a ser vinculado antes do excedente (0 quando 100% sem vínculo) */
+  partiallyLinkedKg: number;
+  explicitOpRef?: string;
+  reason: string;
+}
+
 export interface PcpEvaluatedOrder {
   order: PcpOrderItem;
   programmedQty: number; // kg (extrusão) ou m² (fita)
   alreadyProducedQty: number; // kg ou m²
+  /** Volumes/pallets já produzidos vinculados a esta OP (extrusão) */
+  alreadyProducedVolumes: number;
   remainingQty: number; // kg ou m²
-  deductionSource: 'manual' | 'op_match' | 'fifo_machine' | 'none';
+  /** Espessura resolvida da OP em micra (extraída da descrição) */
+  resolvedThickness?: number;
+  /** OP com saldo zero (concluída, sai da necessidade de material) */
+  isCompleted: boolean;
+  deductionSource:
+    | 'manual'
+    | 'op_match'
+    | 'fifo_machine'
+    | 'fifo_machine_material_thickness'
+    | 'none';
+  /** Detalhamento dos apontamentos vinculados que compõem o "já produzido" */
+  linkedEntries: PcpLinkedProductionAllocation[];
   includedInPeriod: boolean;
   isPartialInPeriod: boolean;
   /** Parcela da OP que entra efetivamente no horizonte de N dias */
@@ -257,8 +323,11 @@ export interface PcpPlanningComputation {
   cast2CapacityWindowKg: number;
   evaluatedExtrusionOrders: PcpEvaluatedOrder[];
   evaluatedFitaOrders: PcpEvaluatedOrder[];
+  /** Lançamentos de extrusão (ou excedentes) que não casaram com nenhuma OP da programação */
+  unlinkedExtrusionEntries: PcpUnlinkedProductionEntry[];
   periodTotals: {
     extrusionOpsCount: number;
+    completedExtrusionOpsCount: number;
     cast1RemainingKg: number;
     cast2RemainingKg: number;
     atxRemainingKg: number;
@@ -266,8 +335,11 @@ export interface PcpPlanningComputation {
     otherRemainingKg: number;
     totalExtrusionRemainingKg: number;
     totalExtrusionAlreadyProducedKg: number;
+    totalExtrusionAlreadyProducedVolumes: number;
     cast1MatchedProductionKg: number;
     cast2MatchedProductionKg: number;
+    unlinkedExtrusionKg: number;
+    unlinkedExtrusionEntriesCount: number;
     fitaOpsCount: number;
     fitaRemainingM2: number;
     fitaAlreadyProducedM2: number;

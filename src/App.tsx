@@ -84,6 +84,13 @@ const LunchSchedule = lazyWithRetry(() => import('./components/LunchSchedule').t
 const OvertimeRequests = lazyWithRetry(() => import('./components/OvertimeRequests').then(m => ({ default: m.OvertimeRequests })));
 const OvertimeEntries = lazyWithRetry(() => import('./components/OvertimeEntries').then(m => ({ default: m.OvertimeEntries })));
 const ProjectionDashboard = lazyWithRetry(() => import('./components/ProjectionDashboard').then(m => ({ default: m.ProjectionDashboard })));
+import {
+  TvErrorBoundary,
+  TvKeepAwakeGuard,
+  TvLoadingScreen,
+  TvResilienceMonitor,
+  TvSyncHealthState,
+} from './components/TvResilienceShell';
 const ExternalOperatorExtrusion = lazyWithRetry(() => import('./components/ExternalOperatorExtrusion').then(m => ({ default: m.ExternalOperatorExtrusion })));
 const DowntimeReasonsModal = lazyWithRetry(() => import('./components/DowntimeReasonsModal').then(m => ({ default: m.DowntimeReasonsModal })));
 const DowntimeAnalyticsModal = lazyWithRetry(() => import('./components/DowntimeAnalyticsModal').then(m => ({ default: m.DowntimeAnalyticsModal })));
@@ -1426,18 +1433,25 @@ export const App: React.FC = () => {
       return false;
     }
   });
+  const [tvSyncHealth, setTvSyncHealth] = useState<TvSyncHealthState>(() => ({
+    hasValidData: tvCloudSyncReady,
+    isSyncing: true,
+    lastSuccessAt: tvCloudSyncReady ? Date.now() : null,
+    errorMessage: null,
+    isRateLimit: false,
+    nextRetryAt: null,
+    retryAttempt: 0,
+  }));
+  const tvManualRetryRef = useRef<() => void>(() => {});
 
-  // Garante que o estado de carregamento inicial nunca trave a aplicação (nem a TV em caso de limite/offline)
+  // Garante que o estado de carregamento inicial nunca trave a aplicação
+  // Na TV (/tv), se ainda não houver cache local, o controle de timeout/retry fica com tvSyncHealth (exibindo contagem regressiva em vez de tela vazia)
   useEffect(() => {
     const safetyTimer = setTimeout(() => {
       setIsInitializing(false);
     }, 1000);
-    const tvSafetyTimer = setTimeout(() => {
-      setTvCloudSyncReady(true);
-    }, 4000);
     return () => {
       clearTimeout(safetyTimer);
-      clearTimeout(tvSafetyTimer);
     };
   }, []);
 
@@ -2980,10 +2994,10 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
 
     (window as any).checkSystemUpdate = checkCloudflareUpdate;
 
-    // Checagem inicial adiada na Smart TV (60s) e tranquila no app normal (30s)
-    const initialCheckTimer = setTimeout(checkCloudflareUpdate, isTvRouteNow ? 60000 : 30000);
-    // Verifica novas versões a cada 60 min na TV e 30 min nos clientes (evita excesso de requisições)
-    const updateInterval = setInterval(checkCloudflareUpdate, isTvRouteNow ? 60 * 60 * 1000 : 30 * 60 * 1000);
+    // Checagem inicial adiada na Smart TV (45s) e tranquila no app normal (30s)
+    const initialCheckTimer = setTimeout(checkCloudflareUpdate, isTvRouteNow ? 45000 : 30000);
+    // Verifica /version.json (estático, leve) a cada 10 min na TV para pegar novas publicações sem limpar cache manual
+    const updateInterval = setInterval(checkCloudflareUpdate, isTvRouteNow ? 10 * 60 * 1000 : 30 * 60 * 1000);
 
     // Checagem ao retornar à janela com controle rígido de frequência (mínimo 30 min na TV, 15 min no app)
     let lastFocusCheck = Date.now();
@@ -4064,98 +4078,202 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
 
     // =========================================================================
     // ISOLAMENTO DEDICADO DA GESTÃO À VISTA (/tv):
-    // - Intervalo longo (5 minutos / 300s) com polling sequencial leve (delta/metadados)
-    // - ZERO canais Realtime WebSocket na TV (evita estourar limite e isola totalmente de gravações de outras telas como Estoque)
+    // - Intervalo de 5 minutos (300s) com polling sequencial leve (delta/metadados)
+    // - ZERO canais Realtime WebSocket na TV (evita estourar limite e isola totalmente de outras telas)
     // - Cache local obrigatório: sempre mantém o último dado válido exibido em caso de falha ou rate limit
-    // - Respeita integralmente o backoff progressivo (2m -> 4m -> 8m -> 15m -> 30m) sem nunca travar nem mostrar erro
+    // - Timeout por requisição (12s) + contagem regressiva visível + retry progressivo (15s -> 30s -> 60s -> 120s -> 300s)
     // =========================================================================
     const TV_POLL_INTERVAL_MS = 5 * 60 * 1000; // 5 minutos
+    const TV_REQUEST_TIMEOUT_MS = 12000; // 12s por chamada para nunca travar em socket preso na Smart TV
+    const TV_RETRY_STEPS_MS = [15000, 30000, 60000, 120000, 300000];
     let tvRefreshInFlight = false;
     let lastTvRefreshAt = Date.now();
     let tvPollCycleCount = 0;
+    let tvRetryAttemptCount = 0;
+    let tvRetryTimer: ReturnType<typeof setTimeout> | null = null;
+    let tvHasAnyValidData = tvCloudSyncReady;
 
     const sleepSafe = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-    const runTvAuthoritativeRefresh = async () => {
-      if (isDisposed || !isTvExternal || tvRefreshInFlight) return;
+    const withTvTimeout = <T,>(promise: Promise<T>, label: string): Promise<T> => {
+      return new Promise<T>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          reject(new Error(`Tempo limite (${Math.round(TV_REQUEST_TIMEOUT_MS / 1000)}s) excedido ao carregar ${label}`));
+        }, TV_REQUEST_TIMEOUT_MS);
+        promise.then(
+          (val) => {
+            clearTimeout(timer);
+            resolve(val);
+          },
+          (err) => {
+            clearTimeout(timer);
+            reject(err);
+          }
+        );
+      });
+    };
+
+    const scheduleTvRetry = (reason: string, isRateLimitErr: boolean, explicitWaitMs?: number) => {
+      if (isDisposed || !isTvExternal) return;
+      if (tvRetryTimer) {
+        clearTimeout(tvRetryTimer);
+        tvRetryTimer = null;
+      }
+      const stepIdx = Math.min(tvRetryAttemptCount, TV_RETRY_STEPS_MS.length - 1);
       const backoff = getSupabaseBackoffState();
-      if (backoff.active) return;
-      if (Date.now() - lastTvRefreshAt < TV_POLL_INTERVAL_MS) return;
+      const waitMs = Math.max(
+        explicitWaitMs || 0,
+        backoff.active ? backoff.remainingMs + 2000 : 0,
+        TV_RETRY_STEPS_MS[stepIdx]
+      );
+      const nextRetryAt = Date.now() + waitMs;
+      const attemptSnapshot = tvRetryAttemptCount;
+      tvRetryAttemptCount += 1;
+
+      setTvSyncHealth((prev) => ({
+        ...prev,
+        hasValidData: prev.hasValidData || tvHasAnyValidData,
+        isSyncing: false,
+        errorMessage: reason,
+        isRateLimit: isRateLimitErr || backoff.isRateLimit,
+        nextRetryAt,
+        retryAttempt: attemptSnapshot,
+      }));
+
+      tvRetryTimer = setTimeout(() => {
+        tvRetryTimer = null;
+        if (isDisposed || !isTvExternal) return;
+        void runTvAuthoritativeRefresh(true);
+      }, waitMs);
+    };
+
+    const runTvAuthoritativeRefresh = async (forceNow = false) => {
+      if (isDisposed || !isTvExternal || tvRefreshInFlight) return;
+
+      const backoff = getSupabaseBackoffState();
+      if (backoff.active) {
+        const msg = backoff.isRateLimit
+          ? 'Limite temporário de requisições (Rate exceeded)'
+          : 'Conexão com servidor temporariamente pausada';
+        scheduleTvRetry(msg, backoff.isRateLimit, backoff.remainingMs + 2000);
+        return;
+      }
+
+      if (!forceNow && Date.now() - lastTvRefreshAt < TV_POLL_INTERVAL_MS) return;
 
       tvRefreshInFlight = true;
       lastTvRefreshAt = Date.now();
       tvPollCycleCount += 1;
+
+      if (!isDisposed) {
+        setTvSyncHealth((prev) => ({ ...prev, isSyncing: true }));
+      }
+
+      let anySucceeded = false;
+      let firstErrorMsg: string | null = null;
+
       try {
-        // Execução sequencial enxuta (sem rajada paralela): interrompe imediatamente se entrar em backoff
-        await loadGlobalSettings(false).catch(() => {});
-        if (isDisposed || isSupabaseOfflineActive()) return;
-
-        await loadProductionAndDeleted(false).catch(() => {});
-        if (isDisposed || isSupabaseOfflineActive()) return;
-
-        await loadRibbonEntries(false).catch(() => {});
-        if (isDisposed || isSupabaseOfflineActive()) return;
-
-        await loadCompanyNotices(false).catch(() => {});
-        if (isDisposed || isSupabaseOfflineActive()) return;
-
-        // A cada 3 ciclos (15 min), valida metadados das tabelas auxiliares (quase 0 bytes quando inalteradas)
-        if (tvPollCycleCount % 3 === 0) {
-          await sleepSafe(250);
-          if (isDisposed || isSupabaseOfflineActive()) return;
-          await loadEmployees(false).catch(() => {});
-          if (isDisposed || isSupabaseOfflineActive()) return;
-          await loadCollaborators(false).catch(() => {});
-          if (isDisposed || isSupabaseOfflineActive()) return;
-          await loadShifts(false).catch(() => {});
-          if (isDisposed || isSupabaseOfflineActive()) return;
-          await loadOperatorPenalties(false).catch(() => {});
+        try {
+          await withTvTimeout(loadGlobalSettings(false), 'configurações');
+          anySucceeded = true;
+        } catch (err: any) {
+          firstErrorMsg = firstErrorMsg || (err?.message || 'Falha ao carregar configurações');
         }
-      } catch (err) {
-        // Nunca propaga erro nem limpa dados válidos já em tela
+        if (isDisposed) return;
+
+        if (!isSupabaseOfflineActive()) {
+          try {
+            const okProd = await withTvTimeout(loadProductionAndDeleted(false), 'produção');
+            if (okProd) anySucceeded = true;
+          } catch (err: any) {
+            firstErrorMsg = firstErrorMsg || (err?.message || 'Falha ao carregar produção');
+          }
+        }
+        if (isDisposed) return;
+
+        if (!isSupabaseOfflineActive()) {
+          try {
+            const okRibbon = await withTvTimeout(loadRibbonEntries(false), 'corte de fita');
+            if (okRibbon) anySucceeded = true;
+          } catch (err: any) {
+            firstErrorMsg = firstErrorMsg || (err?.message || 'Falha ao carregar corte de fita');
+          }
+        }
+        if (isDisposed) return;
+
+        if (!isSupabaseOfflineActive()) {
+          try {
+            await withTvTimeout(loadCompanyNotices(false), 'avisos');
+          } catch {}
+        }
+        if (isDisposed) return;
+
+        // A cada 3 ciclos (15 min) ou na primeira carga sem erro, atualiza tabelas auxiliares
+        if (!isSupabaseOfflineActive() && (tvPollCycleCount === 1 || tvPollCycleCount % 3 === 0)) {
+          await sleepSafe(250);
+          if (!isDisposed && !isSupabaseOfflineActive()) await withTvTimeout(loadEmployees(false), 'equipe').catch(() => {});
+          if (!isDisposed && !isSupabaseOfflineActive()) await withTvTimeout(loadCollaborators(false), 'colaboradores').catch(() => {});
+          if (!isDisposed && !isSupabaseOfflineActive()) await withTvTimeout(loadShifts(false), 'turnos').catch(() => {});
+          if (!isDisposed && !isSupabaseOfflineActive()) await withTvTimeout(loadOperatorPenalties(false), 'ocorrências').catch(() => {});
+        }
+
+        const postBackoff = getSupabaseBackoffState();
+        if (postBackoff.active) {
+          const msg = postBackoff.isRateLimit
+            ? 'Limite temporário de requisições (Rate exceeded)'
+            : (firstErrorMsg || 'Sem conexão com o servidor de dados');
+          if (tvHasAnyValidData) {
+            setTvCloudSyncReady(true);
+          }
+          scheduleTvRetry(msg, postBackoff.isRateLimit, postBackoff.remainingMs + 2000);
+          return;
+        }
+
+        if (anySucceeded) {
+          tvHasAnyValidData = true;
+          tvRetryAttemptCount = 0;
+          if (tvRetryTimer) {
+            clearTimeout(tvRetryTimer);
+            tvRetryTimer = null;
+          }
+          if (!isDisposed) {
+            setSettingsLoaded(true);
+            setIsInitializing(false);
+            setTvCloudSyncReady(true);
+            setTvSyncHealth({
+              hasValidData: true,
+              isSyncing: false,
+              lastSuccessAt: Date.now(),
+              errorMessage: null,
+              isRateLimit: false,
+              nextRetryAt: null,
+              retryAttempt: 0,
+            });
+          }
+        } else {
+          const offlineHint = typeof navigator !== 'undefined' && navigator.onLine === false
+            ? 'TV sem acesso à internet'
+            : (firstErrorMsg || 'Não foi possível atualizar os dados agora');
+          scheduleTvRetry(offlineHint, false);
+        }
+      } catch (err: any) {
         console.warn('[TV] Atualização adiada, mantendo últimos dados válidos em cache:', err);
+        scheduleTvRetry(err?.message || 'Erro de rede ao sincronizar dados da TV', false);
       } finally {
         tvRefreshInFlight = false;
       }
     };
 
+    if (isTvExternal) {
+      tvManualRetryRef.current = () => {
+        void runTvAuthoritativeRefresh(true);
+      };
+    }
+
     const runInitialSync = async () => {
       // NUNCA limpa automaticamente uma janela ativa de rate-limit (ex.: após reload da TV)
       if (isTvExternal) {
-        // Modo TV: inicialização cache-first escalonada (sem rajada de 10+ requisições simultâneas)
-        try {
-          if (!isSupabaseOfflineActive()) {
-            await loadGlobalSettings(false).catch(() => {});
-          }
-          if (!isDisposed && !isSupabaseOfflineActive()) {
-            await loadProductionAndDeleted(false).catch(() => {});
-          }
-          if (!isDisposed && !isSupabaseOfflineActive()) {
-            await loadRibbonEntries(false).catch(() => {});
-          }
-        } catch {}
-
-        if (!isDisposed) {
-          setSettingsLoaded(true);
-          setIsInitializing(false);
-          setTvCloudSyncReady(true);
-        }
-
-        // Segunda onda escalonada após 2,5s (metadados auxiliares sem rajada)
-        await sleepSafe(2500);
-        if (isDisposed || isSupabaseOfflineActive()) return;
-        const secondaryTvTasks = [
-          () => loadCompanyNotices(false),
-          () => loadEmployees(false),
-          () => loadCollaborators(false),
-          () => loadShifts(false),
-          () => loadOperatorPenalties(false),
-        ];
-        for (const task of secondaryTvTasks) {
-          if (isDisposed || isSupabaseOfflineActive()) break;
-          await task().catch(() => {});
-          await sleepSafe(250);
-        }
+        await runTvAuthoritativeRefresh(true);
         return;
       }
 
@@ -4615,17 +4733,17 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     let tvSyncInterval: ReturnType<typeof setInterval> | null = null;
     const handleTvWakeSync = () => {
       if (document.visibilityState === 'visible') {
-        runTvAuthoritativeRefresh();
+        void runTvAuthoritativeRefresh(false);
       }
     };
     const handleTvOnlineSync = () => {
-      runTvAuthoritativeRefresh();
+      void runTvAuthoritativeRefresh(true);
     };
     if (isTvExternal) {
       // Polling enxuto e isolado a cada 5 minutos (respeita backoff progressivo e mantém sempre último dado válido em cache)
       tvSyncInterval = setInterval(() => {
         if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-        runTvAuthoritativeRefresh();
+        void runTvAuthoritativeRefresh(false);
       }, TV_POLL_INTERVAL_MS);
       document.addEventListener('visibilitychange', handleTvWakeSync);
       window.addEventListener('online', handleTvOnlineSync);
@@ -4634,6 +4752,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     return () => {
       isDisposed = true;
       if (tvSyncInterval) clearInterval(tvSyncInterval);
+      if (tvRetryTimer) clearTimeout(tvRetryTimer);
       if (isTvExternal) {
         document.removeEventListener('visibilitychange', handleTvWakeSync);
         window.removeEventListener('online', handleTvOnlineSync);
@@ -16185,75 +16304,74 @@ Atenciosamente,
 
   // Acesso Externo Direto à Projeção TV (Smart TVs / Telões industriais sem login, sem popups, sem botões de controle)
   if (isExternalTvView) {
-    if (!tvCloudSyncReady) {
-      return (
-        <div className="absolute inset-0 w-full h-full bg-[#003E58] flex flex-col items-center justify-center gap-5 text-white select-none z-[99999]">
-          <div className="w-16 h-16 rounded-2xl bg-white border-2 border-[#A8D419] shadow-xl flex items-center justify-center overflow-hidden">
-            {systemLogo ? (
-              <img src={systemLogo} alt={systemName} className="w-full h-full object-cover" />
-            ) : (
-              <div className="w-8 h-8 rounded-full border-4 border-[#005A7D] border-t-[#A8D419] animate-spin" />
-            )}
-          </div>
-          <div className="text-center space-y-1.5 px-6">
-            <h1 className="text-xl md:text-2xl font-black uppercase tracking-wider text-white">
-              {systemName} <span className="text-[#C5F028]">| GESTÃO VISUAL</span>
-            </h1>
-            <p className="text-xs md:text-sm font-bold uppercase tracking-[0.2em] text-[#CBE7F2] animate-pulse">
-              Sincronizando dados em tempo real...
-            </p>
-          </div>
-          <div className="w-48 h-1.5 bg-[#00293B] rounded-full overflow-hidden border border-[#A8D419]/30">
-            <div className="h-full w-1/2 bg-gradient-to-r from-[#0086B3] to-[#A8D419] animate-pulse rounded-full" />
-          </div>
-        </div>
-      );
-    }
-
     return (
-      <div className="absolute inset-0 w-full h-full bg-[#003E58] overflow-hidden select-none z-[99999]">
-        <ErrorBoundary
-          silentAutoRecoverMs={15000}
-          fallback={<div className="absolute inset-0 w-full h-full bg-[#003E58]" />}
-        >
-          <React.Suspense fallback={null}>
-            <ProjectionDashboard
-              productionData={productionData}
-              ribbonEntries={ribbonEntries}
-              goals={goals}
-              eremaGoals={eremaGoals}
-              ribbonGoals={ribbonGoals}
-              extrusionWasteLimit={extrusionWasteLimit}
-              extrusionWasteLimits={extrusionWasteLimits}
-              dashboardMonth={dashboardMonth}
-              availableShifts={availableShifts}
-              collaborators={collaborators}
-              systemName={systemName}
-              systemLogo={systemLogo || undefined}
-              onClose={() => {
-                try {
-                  localStorage.removeItem('manupackaging_tv_mode');
-                  sessionStorage.removeItem('manupackaging_tv_mode');
-                  (window as any).__IS_TV_PROJECTION_DIRECT__ = false;
-                  window.history.pushState({}, '', '/');
-                } catch {}
-                setIsExternalTvView(false);
-              }}
-              operatorPenalties={operatorPenalties}
-              employees={employees}
-              companyNotices={companyNotices}
-              isTvMode={true}
-              isStandaloneTv={true}
-              isAdmin={false}
-              canManageRhNotices={false}
-              canManageSafetyNotices={false}
-              slideOrder={projectionSlideOrder}
-              archivedSlides={projectionArchivedSlides}
-              slideDuration={projectionSlideDuration}
-            />
-          </React.Suspense>
-        </ErrorBoundary>
-      </div>
+      <>
+        <TvKeepAwakeGuard />
+        {!tvCloudSyncReady ? (
+          <TvLoadingScreen
+            systemName={systemName}
+            systemLogo={systemLogo}
+            subtitle="Carregando Gestão à Vista..."
+            errorMessage={tvSyncHealth.errorMessage}
+            nextRetryAt={tvSyncHealth.nextRetryAt}
+            retryAttempt={tvSyncHealth.retryAttempt}
+          />
+        ) : (
+          <div className="absolute inset-0 w-full h-full bg-[#003E58] overflow-hidden select-none z-[99999]">
+            <TvErrorBoundary systemName={systemName} systemLogo={systemLogo}>
+              <TvResilienceMonitor
+                syncHealth={tvSyncHealth}
+                onRequestRetry={() => tvManualRetryRef.current()}
+              >
+            <React.Suspense
+              fallback={
+                <TvLoadingScreen
+                  systemName={systemName}
+                  systemLogo={systemLogo}
+                  subtitle="Carregando Gestão à Vista..."
+                />
+              }
+            >
+              <ProjectionDashboard
+                productionData={productionData}
+                ribbonEntries={ribbonEntries}
+                goals={goals}
+                eremaGoals={eremaGoals}
+                ribbonGoals={ribbonGoals}
+                extrusionWasteLimit={extrusionWasteLimit}
+                extrusionWasteLimits={extrusionWasteLimits}
+                dashboardMonth={dashboardMonth}
+                availableShifts={availableShifts}
+                collaborators={collaborators}
+                systemName={systemName}
+                systemLogo={systemLogo || undefined}
+                onClose={() => {
+                  try {
+                    localStorage.removeItem('manupackaging_tv_mode');
+                    sessionStorage.removeItem('manupackaging_tv_mode');
+                    (window as any).__IS_TV_PROJECTION_DIRECT__ = false;
+                    window.history.pushState({}, '', '/');
+                  } catch {}
+                  setIsExternalTvView(false);
+                }}
+                operatorPenalties={operatorPenalties}
+                employees={employees}
+                companyNotices={companyNotices}
+                isTvMode={true}
+                isStandaloneTv={true}
+                isAdmin={false}
+                canManageRhNotices={false}
+                canManageSafetyNotices={false}
+                slideOrder={projectionSlideOrder}
+                archivedSlides={projectionArchivedSlides}
+                slideDuration={projectionSlideDuration}
+              />
+            </React.Suspense>
+              </TvResilienceMonitor>
+            </TvErrorBoundary>
+          </div>
+        )}
+      </>
     );
   }
 

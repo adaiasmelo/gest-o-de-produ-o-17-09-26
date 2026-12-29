@@ -4,12 +4,14 @@ import {
   PcpEvaluatedOrder,
   PcpFitaRequirementSummary,
   PcpJumboStockItem,
+  PcpLinkedProductionAllocation,
   PcpOrderItem,
   PcpPlanningComputation,
   PcpRecipeConfig,
   PcpResinGroupKey,
   PcpResinOriginBalance,
   PcpResinRequirementRow,
+  PcpUnlinkedProductionEntry,
 } from '../types/pcpPlanning';
 import { StockManagementDataset } from '../types/stockManagement';
 import {
@@ -17,6 +19,11 @@ import {
   shiftIsoDate,
 } from './stockManagementCalculations';
 import { JUMBO_AVG_M2 } from './ribbonGoalsUtils';
+import { extractThicknessFromExtrusionDescription } from './pcpExcelParser';
+import {
+  formatMaterialWithThickness,
+  normalizeThicknessValue,
+} from './extrusionMaterialUtils';
 
 export const DEFAULT_PCP_RECIPES: PcpRecipeConfig = {
   ATX: {
@@ -61,19 +68,191 @@ function normalizeMachineToExtrusion(machine?: string): 'Cast 1' | 'Cast 2' | nu
   return null;
 }
 
-function classifyProductionEntryFamily(entry: ProductionEntry): 'ATX' | 'LC' | null {
-  const candidates: string[] = [];
-  if (entry.materialType) candidates.push(entry.materialType);
-  if (Array.isArray(entry.materials)) {
-    for (const m of entry.materials) {
-      if (m?.materialType) candidates.push(m.materialType);
+function classifyMaterialTypeFamily(materialType?: string | null): 'ATX' | 'LC' | null {
+  const text = String(materialType || '').trim().toUpperCase();
+  if (!text) return null;
+  if (text.includes('ATX') || /\bAT\b/.test(text)) return 'ATX';
+  if (text.includes('LC')) return 'LC';
+  return null;
+}
+
+function shiftSortOrder(shift?: string): number {
+  const s = String(shift || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase();
+  if (!s) return 9;
+  if (s.includes('diurno') || s.includes('manha') || s.startsWith('1')) return 0;
+  if (s.includes('tarde') || s.startsWith('2')) return 1;
+  if (s.includes('noturno') || s.includes('noite') || s.startsWith('3')) return 2;
+  return 5;
+}
+
+function extractExplicitOpRef(entry: ProductionEntry): string | undefined {
+  const ext = entry as unknown as { op?: string; orderNumber?: string };
+  if (ext.op && String(ext.op).trim()) return String(ext.op).trim();
+  if (ext.orderNumber && String(ext.orderNumber).trim()) return String(ext.orderNumber).trim();
+
+  if (Array.isArray(entry.extruderRecipes)) {
+    for (const recipe of entry.extruderRecipes) {
+      const label = String(recipe?.label || '').trim();
+      if (!label) continue;
+      const opPrefix = label.match(/\bOP\s*[-:#.]?\s*([A-Z0-9./-]+)/i);
+      if (opPrefix && opPrefix[1]) return opPrefix[1].trim();
+      if (/^\d{4,}$/.test(label)) return label;
     }
   }
-  const joined = candidates.join(' ').toUpperCase();
-  if (!joined) return null;
-  if (joined.includes('ATX') || /\bAT\b/.test(joined)) return 'ATX';
-  if (joined.includes('LC')) return 'LC';
-  return null;
+  return undefined;
+}
+
+interface ProductionSlice {
+  entryId: string;
+  date: string;
+  shift: string;
+  operator: string;
+  machine: 'Cast 1' | 'Cast 2';
+  materialType: string;
+  materialFamily: 'ATX' | 'LC' | null;
+  thickness?: number;
+  netKg: number;
+  volumes: number;
+  entryTotalNetKg: number;
+  entryTotalVolumes: number;
+  explicitOpRef?: string;
+  explicitOpKey: string;
+}
+
+/**
+ * Converte lançamentos de produção da extrusão em fatias (suportando apontamentos com 1 ou vários materiais no mesmo turno),
+ * preservando exatamente o peso líquido (netWeight) e os volumes/pallets.
+ */
+function buildChronologicalExtrusionSlices(
+  productionData: ProductionEntry[],
+  deductionBaseDate?: string
+): ProductionSlice[] {
+  const eligible = (productionData || [])
+    .filter((entry) => {
+      if (!entry) return false;
+      if (entry.isNoWorkDay || entry.isStandaloneDowntime || entry.isMaintenanceEntry) return false;
+      if (deductionBaseDate && entry.date && entry.date < deductionBaseDate) return false;
+      const mach = normalizeMachineToExtrusion(entry.machine);
+      if (!mach) return false;
+      return (Number(entry.netWeight) || 0) > 0;
+    })
+    .sort((a, b) => {
+      const dateCmp = String(a.date || '').localeCompare(String(b.date || ''));
+      if (dateCmp !== 0) return dateCmp;
+      const shiftCmp = shiftSortOrder(a.shift) - shiftSortOrder(b.shift);
+      if (shiftCmp !== 0) return shiftCmp;
+      return String(a.id || '').localeCompare(String(b.id || ''));
+    });
+
+  const slices: ProductionSlice[] = [];
+
+  for (const entry of eligible) {
+    const machine = normalizeMachineToExtrusion(entry.machine);
+    if (!machine) continue;
+
+    const entryTotalNetKg = Number(Math.max(0, Number(entry.netWeight) || 0).toFixed(2));
+    if (entryTotalNetKg <= 0) continue;
+
+    const entryTotalVolumes = Number(Math.max(0, Number(entry.volumes) || 0).toFixed(2));
+    const entryThickness = normalizeThicknessValue(entry.thickness);
+    const explicitOpRef = extractExplicitOpRef(entry);
+    const explicitOpKey = normalizeOpKey(explicitOpRef);
+
+    const validMats = Array.isArray(entry.materials)
+      ? entry.materials.filter((m) => m && String(m.materialType || '').trim().length > 0)
+      : [];
+
+    if (validMats.length === 1) {
+      const m = validMats[0];
+      const matType = String(m.materialType || entry.materialType || '').trim();
+      const thickness =
+        normalizeThicknessValue(m.thickness) ??
+        entryThickness ??
+        extractThicknessFromExtrusionDescription(matType);
+      const vols = Number(
+        Math.max(0, Number(m.volumes) > 0 ? Number(m.volumes) : entryTotalVolumes).toFixed(2)
+      );
+      slices.push({
+        entryId: entry.id,
+        date: entry.date,
+        shift: entry.shift || '—',
+        operator: entry.operator || 'Não informado',
+        machine,
+        materialType: matType,
+        materialFamily: classifyMaterialTypeFamily(matType),
+        thickness,
+        netKg: entryTotalNetKg,
+        volumes: vols,
+        entryTotalNetKg,
+        entryTotalVolumes: vols > 0 ? vols : entryTotalVolumes,
+        explicitOpRef,
+        explicitOpKey,
+      });
+    } else if (validMats.length > 1) {
+      const totalMatVols = validMats.reduce((s, m) => s + Math.max(0, Number(m.volumes) || 0), 0);
+      let remainingEntryKg = entryTotalNetKg;
+
+      validMats.forEach((m, idx) => {
+        const isLast = idx === validMats.length - 1;
+        const mVol = Math.max(0, Number(m.volumes) || 0);
+        const weightRatio = totalMatVols > 0 ? mVol / totalMatVols : 1 / validMats.length;
+        const sliceKg = isLast
+          ? Number(Math.max(0, remainingEntryKg).toFixed(2))
+          : Number(Math.min(remainingEntryKg, entryTotalNetKg * weightRatio).toFixed(2));
+        remainingEntryKg = Number(Math.max(0, remainingEntryKg - sliceKg).toFixed(2));
+
+        if (sliceKg <= 0) return;
+
+        const matType = String(m.materialType || '').trim();
+        const thickness =
+          normalizeThicknessValue(m.thickness) ??
+          (idx === 0 ? entryThickness : undefined) ??
+          extractThicknessFromExtrusionDescription(matType);
+
+        slices.push({
+          entryId: entry.id,
+          date: entry.date,
+          shift: entry.shift || '—',
+          operator: entry.operator || 'Não informado',
+          machine,
+          materialType: matType,
+          materialFamily: classifyMaterialTypeFamily(matType),
+          thickness,
+          netKg: sliceKg,
+          volumes: Number(mVol.toFixed(2)),
+          entryTotalNetKg,
+          entryTotalVolumes: totalMatVols > 0 ? Number(totalMatVols.toFixed(2)) : entryTotalVolumes,
+          explicitOpRef,
+          explicitOpKey,
+        });
+      });
+    } else {
+      const matType = String(entry.materialType || '').trim();
+      const thickness = entryThickness ?? extractThicknessFromExtrusionDescription(matType);
+      slices.push({
+        entryId: entry.id,
+        date: entry.date,
+        shift: entry.shift || '—',
+        operator: entry.operator || 'Não informado',
+        machine,
+        materialType: matType,
+        materialFamily: classifyMaterialTypeFamily(matType),
+        thickness,
+        netKg: entryTotalNetKg,
+        volumes: entryTotalVolumes,
+        entryTotalNetKg,
+        entryTotalVolumes,
+        explicitOpRef,
+        explicitOpKey,
+      });
+    }
+  }
+
+  return slices;
 }
 
 function compareOrdersByDateThenRow(a: PcpOrderItem, b: PcpOrderItem): number {
@@ -167,9 +346,13 @@ function buildRibbonProducedByOpMap(
 /**
  * Calcula o planejamento completo do PCP (Extrusão + Fita PP), cruzando:
  * - Programação importada do Excel do PCP
- * - Abatimento do já produzido (apontamentos reais do sistema + overrides manuais)
+ * - Abatimento AUTOMÁTICO do já produzido em Extrusão (peso líquido dos apontamentos):
+ *     1º pelo nº da OP quando presente no apontamento;
+ *     2º por Máquina + Material (ATX/LC) + Espessura (µm) em ordem FIFO (OP mais antiga primeiro),
+ *        limitado ao programado da OP e passando o excedente para a próxima OP compatível;
+ *     lançamentos/excedentes que não casarem com nenhuma OP são listados para conferência sem descartar.
  * - Horizonte de cobertura em dias (capacidade diária Cast 1 / Cast 2; data ou capacidade na Fita)
- * - Receitas editáveis AT / LC
+ * - Receitas editáveis ATX / LC aplicadas somente ao saldo a produzir
  * - Saldo atual MATRIZ e GALPÃO (DEP:401) lido em modo somente-leitura da Gestão de Estoque
  */
 export function computePcpPlanning(params: {
@@ -206,128 +389,293 @@ export function computePcpPlanning(params: {
   // 1. Snapshot somente-leitura dos saldos atuais da Gestão de Estoque (MATRIZ + GALPÃO DEP:401)
   const stockOverview = computeOverviewSummary(stockDataset, productionData);
 
-  // 2. Extrusão — ordenar por data programada/prontidão e abater já produzido
+  // 2. Extrusão — ordenar por data programada/prontidão (FIFO) e vincular automaticamente apontamentos
   const extrusionOrders = [...orders]
     .filter((o) => o.sector === 'extrusao')
     .sort(compareOrdersByDateThenRow);
 
-  // Acumula produção real de extrusão desde deductionBaseDate por máquina e família (ATX/LC/ANY)
-  const machinePool: Record<'Cast 1' | 'Cast 2', { ATX: number; LC: number; ANY: number; total: number }> = {
-    'Cast 1': { ATX: 0, LC: 0, ANY: 0, total: 0 },
-    'Cast 2': { ATX: 0, LC: 0, ANY: 0, total: 0 },
-  };
-  // Também tenta casar OP direta caso exista referência na receita ou campo extendido
-  const extrusionProducedByOp = new Map<string, number>();
-
-  for (const entry of productionData || []) {
-    if (entry.isNoWorkDay || entry.isStandaloneDowntime || entry.isMaintenanceEntry) continue;
-    if (deductionBaseDate && entry.date && entry.date < deductionBaseDate) continue;
-    const mach = normalizeMachineToExtrusion(entry.machine);
-    if (!mach) continue;
-
-    const producedKg = Math.max(0, Number(entry.netWeight) || 0);
-    if (producedKg <= 0) continue;
-
-    // Verifica referência explícita a OP (se presente no registro estendido ou label de receita)
-    const explicitOp =
-      (entry as unknown as { op?: string; orderNumber?: string }).op ||
-      (entry as unknown as { op?: string; orderNumber?: string }).orderNumber ||
-      (Array.isArray(entry.extruderRecipes)
-        ? entry.extruderRecipes.find((r) => r?.label && /\bOP\b|\d{4,}/i.test(r.label))?.label
-        : undefined);
-    const opKey = normalizeOpKey(explicitOp);
-    if (opKey) {
-      extrusionProducedByOp.set(opKey, Number(((extrusionProducedByOp.get(opKey) || 0) + producedKg).toFixed(2)));
-    }
-
-    const fam = classifyProductionEntryFamily(entry);
-    if (fam === 'ATX') machinePool[mach].ATX += producedKg;
-    else if (fam === 'LC') machinePool[mach].LC += producedKg;
-    else machinePool[mach].ANY += producedKg;
-    machinePool[mach].total += producedKg;
+  interface MutableExtrusionOpState {
+    order: PcpOrderItem;
+    opKey: string;
+    machine: 'Cast 1' | 'Cast 2';
+    family: 'ATX' | 'LC' | 'OUTRO';
+    resolvedThickness?: number;
+    programmedQty: number;
+    allocatedKg: number;
+    allocatedVolumes: number;
+    remainingCapKg: number;
+    linkedEntries: PcpLinkedProductionAllocation[];
+    hasOpMatch: boolean;
+    hasFifoMatch: boolean;
   }
 
-  const remainingFifoPool: Record<'Cast 1' | 'Cast 2', { ATX: number; LC: number; ANY: number }> = {
-    'Cast 1': {
-      ATX: Number(machinePool['Cast 1'].ATX.toFixed(2)),
-      LC: Number(machinePool['Cast 1'].LC.toFixed(2)),
-      ANY: Number(machinePool['Cast 1'].ANY.toFixed(2)),
-    },
-    'Cast 2': {
-      ATX: Number(machinePool['Cast 2'].ATX.toFixed(2)),
-      LC: Number(machinePool['Cast 2'].LC.toFixed(2)),
-      ANY: Number(machinePool['Cast 2'].ANY.toFixed(2)),
-    },
+  const opStates: MutableExtrusionOpState[] = extrusionOrders.map((order) => {
+    const programmedQty = Number(Math.max(0, Number(order.qtyKg) || 0).toFixed(2));
+    const machine: 'Cast 1' | 'Cast 2' = order.machine === 'Cast 2' ? 'Cast 2' : 'Cast 1';
+    const isOrderAtx =
+      order.extrusionType === 'ATX' || (order.extrusionType as unknown as string) === 'AT';
+    const family: 'ATX' | 'LC' | 'OUTRO' = isOrderAtx
+      ? 'ATX'
+      : order.extrusionType === 'LC'
+        ? 'LC'
+        : 'OUTRO';
+    const resolvedThickness =
+      normalizeThicknessValue(order.thickness) ??
+      extractThicknessFromExtrusionDescription(order.description);
+
+    return {
+      order,
+      opKey: normalizeOpKey(order.op),
+      machine,
+      family,
+      resolvedThickness,
+      programmedQty,
+      allocatedKg: 0,
+      allocatedVolumes: 0,
+      remainingCapKg: programmedQty,
+      linkedEntries: [],
+      hasOpMatch: false,
+      hasFifoMatch: false,
+    };
+  });
+
+  const slices = buildChronologicalExtrusionSlices(productionData, deductionBaseDate);
+  const explicitOpSlices = slices.filter((s) => Boolean(s.explicitOpKey));
+  const fifoSlices = slices.filter((s) => !s.explicitOpKey);
+  const unlinkedExtrusionEntries: PcpUnlinkedProductionEntry[] = [];
+
+  const allocateSliceToCandidates = (
+    slice: ProductionSlice,
+    candidates: MutableExtrusionOpState[],
+    matchType: 'op_match' | 'fifo_machine_material_thickness',
+    emptyReason: string,
+    overflowReason: string,
+    alreadyCompletedReason: string
+  ) => {
+    if (candidates.length === 0) {
+      unlinkedExtrusionEntries.push({
+        entryId: slice.entryId,
+        date: slice.date,
+        shift: slice.shift,
+        operator: slice.operator,
+        machine: slice.machine,
+        materialType: slice.materialType || slice.materialFamily || 'Não informado',
+        materialFamily: slice.materialFamily,
+        thickness: slice.thickness,
+        unlinkedKg: slice.netKg,
+        unlinkedVolumes: slice.volumes,
+        entryTotalNetKg: slice.entryTotalNetKg,
+        partiallyLinkedKg: 0,
+        explicitOpRef: slice.explicitOpRef,
+        reason: emptyReason,
+      });
+      return;
+    }
+
+    let remainingKg = slice.netKg;
+    let remainingVolumes = slice.volumes;
+    const createdAllocations: PcpLinkedProductionAllocation[] = [];
+
+    for (const opState of candidates) {
+      if (remainingKg <= 0.01) break;
+      if (opState.remainingCapKg <= 0.01) continue;
+
+      const takeKg = Number(Math.min(remainingKg, opState.remainingCapKg).toFixed(2));
+      const isConsumingAllRemaining = remainingKg - takeKg <= 0.01;
+      const takeVolumes =
+        slice.volumes <= 0
+          ? 0
+          : isConsumingAllRemaining
+            ? Number(Math.max(0, remainingVolumes).toFixed(2))
+            : Number(
+                Math.min(remainingVolumes, (takeKg / slice.netKg) * slice.volumes).toFixed(2)
+              );
+
+      const alloc: PcpLinkedProductionAllocation = {
+        entryId: slice.entryId,
+        date: slice.date,
+        shift: slice.shift,
+        operator: slice.operator,
+        machine: slice.machine,
+        materialType: slice.materialType || slice.materialFamily || '—',
+        materialFamily: slice.materialFamily,
+        thickness: slice.thickness,
+        allocatedKg: takeKg,
+        allocatedVolumes: takeVolumes,
+        entryTotalNetKg: slice.entryTotalNetKg,
+        entryTotalVolumes: slice.entryTotalVolumes,
+        isSplitAllocation: false,
+        matchType,
+        explicitOpRef: slice.explicitOpRef,
+      };
+
+      opState.allocatedKg = Number((opState.allocatedKg + takeKg).toFixed(2));
+      opState.allocatedVolumes = Number((opState.allocatedVolumes + takeVolumes).toFixed(2));
+      opState.remainingCapKg = Number(Math.max(0, opState.programmedQty - opState.allocatedKg).toFixed(2));
+      opState.linkedEntries.push(alloc);
+      if (matchType === 'op_match') opState.hasOpMatch = true;
+      else opState.hasFifoMatch = true;
+
+      createdAllocations.push(alloc);
+      remainingKg = Number(Math.max(0, remainingKg - takeKg).toFixed(2));
+      remainingVolumes = Number(Math.max(0, remainingVolumes - takeVolumes).toFixed(2));
+    }
+
+    const wasSplit = createdAllocations.length > 1 || (createdAllocations.length > 0 && remainingKg > 0.01);
+    if (wasSplit) {
+      for (const alloc of createdAllocations) {
+        alloc.isSplitAllocation = true;
+      }
+    }
+
+    if (remainingKg > 0.01) {
+      const partiallyLinkedKg = Number(Math.max(0, slice.netKg - remainingKg).toFixed(2));
+      unlinkedExtrusionEntries.push({
+        entryId: slice.entryId,
+        date: slice.date,
+        shift: slice.shift,
+        operator: slice.operator,
+        machine: slice.machine,
+        materialType: slice.materialType || slice.materialFamily || 'Não informado',
+        materialFamily: slice.materialFamily,
+        thickness: slice.thickness,
+        unlinkedKg: remainingKg,
+        unlinkedVolumes: Number(Math.max(0, remainingVolumes).toFixed(2)),
+        entryTotalNetKg: slice.entryTotalNetKg,
+        partiallyLinkedKg,
+        explicitOpRef: slice.explicitOpRef,
+        reason: partiallyLinkedKg > 0.01 ? overflowReason : alreadyCompletedReason,
+      });
+    }
   };
+
+  // Passo 1: Vínculo direto pelo nº da OP quando informado no lançamento
+  for (const slice of explicitOpSlices) {
+    const exactMachineOps = opStates.filter(
+      (op) => op.opKey === slice.explicitOpKey && op.machine === slice.machine
+    );
+    const anyMachineOps =
+      exactMachineOps.length > 0
+        ? exactMachineOps
+        : opStates.filter((op) => op.opKey === slice.explicitOpKey);
+
+    allocateSliceToCandidates(
+      slice,
+      anyMachineOps,
+      'op_match',
+      `OP ${slice.explicitOpRef} não encontrada na programação ativa`,
+      `Excedente acima do programado da OP ${slice.explicitOpRef}`,
+      `OP ${slice.explicitOpRef} já estava 100% concluída`
+    );
+  }
+
+  // Passo 2: Vínculo automático FIFO por Máquina + Tipo de Material (ATX/LC) + Espessura (µm)
+  for (const slice of fifoSlices) {
+    if (!slice.materialFamily) {
+      unlinkedExtrusionEntries.push({
+        entryId: slice.entryId,
+        date: slice.date,
+        shift: slice.shift,
+        operator: slice.operator,
+        machine: slice.machine,
+        materialType: slice.materialType || 'Não informado',
+        materialFamily: null,
+        thickness: slice.thickness,
+        unlinkedKg: slice.netKg,
+        unlinkedVolumes: slice.volumes,
+        entryTotalNetKg: slice.entryTotalNetKg,
+        partiallyLinkedKg: 0,
+        reason: `Tipo de material fora do padrão ATX/LC (${slice.materialType || 'não informado'})`,
+      });
+      continue;
+    }
+
+    const sameMachineAndFamily = opStates.filter(
+      (op) => op.machine === slice.machine && op.family === slice.materialFamily
+    );
+
+    const matLabel = formatMaterialWithThickness(slice.materialFamily, slice.thickness);
+
+    if (slice.thickness === undefined) {
+      // Não vincula lançamento sem espessura em OP que tem espessura definida (evita erro de cruzamento)
+      const opsWithoutThickness = sameMachineAndFamily.filter(
+        (op) => op.resolvedThickness === undefined
+      );
+      if (opsWithoutThickness.length === 0) {
+        unlinkedExtrusionEntries.push({
+          entryId: slice.entryId,
+          date: slice.date,
+          shift: slice.shift,
+          operator: slice.operator,
+          machine: slice.machine,
+          materialType: slice.materialType || slice.materialFamily,
+          materialFamily: slice.materialFamily,
+          thickness: undefined,
+          unlinkedKg: slice.netKg,
+          unlinkedVolumes: slice.volumes,
+          entryTotalNetKg: slice.entryTotalNetKg,
+          partiallyLinkedKg: 0,
+          reason:
+            sameMachineAndFamily.length > 0
+              ? `Espessura não informada no lançamento (OPs de ${slice.machine} · ${slice.materialFamily} exigem espessura)`
+              : `Nenhuma OP compatível (${slice.machine} · ${slice.materialFamily}) na programação`,
+        });
+        continue;
+      }
+
+      allocateSliceToCandidates(
+        slice,
+        opsWithoutThickness,
+        'fifo_machine_material_thickness',
+        `Nenhuma OP compatível (${slice.machine} · ${slice.materialFamily}) na programação`,
+        `Excedente após concluir todas as OPs compatíveis (${slice.machine} · ${slice.materialFamily})`,
+        `Todas as OPs compatíveis (${slice.machine} · ${slice.materialFamily}) já foram concluídas`
+      );
+      continue;
+    }
+
+    const compatibleOps = sameMachineAndFamily.filter(
+      (op) =>
+        op.resolvedThickness !== undefined &&
+        Math.abs(op.resolvedThickness - slice.thickness!) < 0.01
+    );
+
+    allocateSliceToCandidates(
+      slice,
+      compatibleOps,
+      'fifo_machine_material_thickness',
+      `Nenhuma OP compatível (${slice.machine} · ${matLabel}) na programação`,
+      `Excedente após concluir todas as OPs compatíveis (${slice.machine} · ${matLabel})`,
+      `Todas as OPs compatíveis (${slice.machine} · ${matLabel}) já foram concluídas`
+    );
+  }
 
   const machineAccumulatedRemaining: Record<'Cast 1' | 'Cast 2', number> = {
     'Cast 1': 0,
     'Cast 2': 0,
   };
 
-  const evaluatedExtrusionOrders: PcpEvaluatedOrder[] = extrusionOrders.map((order) => {
-    const programmedQty = Math.max(0, Number(order.qtyKg) || 0);
-    const mach: 'Cast 1' | 'Cast 2' = order.machine === 'Cast 2' ? 'Cast 2' : 'Cast 1';
-    const capacityCap = mach === 'Cast 2' ? cast2CapacityWindowKg : cast1CapacityWindowKg;
+  const evaluatedExtrusionOrders: PcpEvaluatedOrder[] = opStates.map((opState) => {
+    const { order, machine, programmedQty } = opState;
+    const capacityCap = machine === 'Cast 2' ? cast2CapacityWindowKg : cast1CapacityWindowKg;
 
-    let alreadyProducedQty = 0;
-    let deductionSource: PcpEvaluatedOrder['deductionSource'] = 'none';
-
-    const hasManual = Object.prototype.hasOwnProperty.call(manualProducedOverrides, order.id);
-    if (hasManual && Number.isFinite(manualProducedOverrides[order.id])) {
-      alreadyProducedQty = Math.max(0, Math.min(programmedQty, manualProducedOverrides[order.id]));
-      deductionSource = 'manual';
-    } else {
-      const opKey = normalizeOpKey(order.op);
-      const directOpKg = opKey ? extrusionProducedByOp.get(opKey) || 0 : 0;
-      if (directOpKg > 0) {
-        alreadyProducedQty = Math.min(programmedQty, directOpKg);
-        extrusionProducedByOp.set(opKey, Math.max(0, directOpKg - alreadyProducedQty));
-        deductionSource = 'op_match';
-      } else if (capacities.autoDeductExtrusionFifo) {
-        // Deduz FIFO da produção registrada naquela máquina desde a data base da programação
-        let need = programmedQty;
-        let taken = 0;
-        const pool = remainingFifoPool[mach];
-
-        const isOrderAtx =
-          order.extrusionType === 'ATX' || (order.extrusionType as unknown as string) === 'AT';
-
-        if (isOrderAtx && pool.ATX > 0) {
-          const take = Math.min(need, pool.ATX);
-          pool.ATX = Number((pool.ATX - take).toFixed(2));
-          taken += take;
-          need -= take;
-        } else if (order.extrusionType === 'LC' && pool.LC > 0) {
-          const take = Math.min(need, pool.LC);
-          pool.LC = Number((pool.LC - take).toFixed(2));
-          taken += take;
-          need -= take;
-        }
-
-        if (need > 0 && pool.ANY > 0) {
-          const take = Math.min(need, pool.ANY);
-          pool.ANY = Number((pool.ANY - take).toFixed(2));
-          taken += take;
-          need -= take;
-        }
-
-        if (taken > 0) {
-          alreadyProducedQty = Number(taken.toFixed(2));
-          deductionSource = 'fifo_machine';
-        }
-      }
-    }
-
+    const alreadyProducedQty = Number(opState.allocatedKg.toFixed(2));
+    const alreadyProducedVolumes = Number(opState.allocatedVolumes.toFixed(2));
     const remainingQty = Number(Math.max(0, programmedQty - alreadyProducedQty).toFixed(2));
+    const isCompleted = programmedQty > 0 && remainingQty <= 0.01;
+    const deductionSource: PcpEvaluatedOrder['deductionSource'] = opState.hasOpMatch
+      ? 'op_match'
+      : opState.hasFifoMatch
+        ? 'fifo_machine_material_thickness'
+        : 'none';
 
-    // Acumula na janela de N dias da máquina (Cast 1 / Cast 2)
-    const beforeAcc = machineAccumulatedRemaining[mach];
+    // Acumula na janela de N dias da máquina SOMENTE o saldo restante (> 0). OP concluída sai da necessidade!
+    const beforeAcc = machineAccumulatedRemaining[machine];
     let includedInPeriod = false;
     let isPartialInPeriod = false;
     let includedQtyInPeriod = 0;
 
-    if (remainingQty > 0 && beforeAcc < capacityCap) {
+    if (!isCompleted && remainingQty > 0 && beforeAcc < capacityCap) {
       const availableCapacity = Number((capacityCap - beforeAcc).toFixed(2));
       if (remainingQty <= availableCapacity + 0.01) {
         includedInPeriod = true;
@@ -339,32 +687,48 @@ export function computePcpPlanning(params: {
       }
     }
 
-    machineAccumulatedRemaining[mach] = Number((beforeAcc + remainingQty).toFixed(2));
+    machineAccumulatedRemaining[machine] = Number((beforeAcc + (isCompleted ? 0 : remainingQty)).toFixed(2));
 
     return {
       order,
       programmedQty,
-      alreadyProducedQty: Number(alreadyProducedQty.toFixed(2)),
+      alreadyProducedQty,
+      alreadyProducedVolumes,
       remainingQty,
+      resolvedThickness: opState.resolvedThickness,
+      isCompleted,
       deductionSource,
+      linkedEntries: opState.linkedEntries,
       includedInPeriod,
       isPartialInPeriod,
       includedQtyInPeriod: Number(includedQtyInPeriod.toFixed(2)),
-      cumulativeMachineQty: machineAccumulatedRemaining[mach],
+      cumulativeMachineQty: machineAccumulatedRemaining[machine],
     };
   });
 
-  // Totais de extrusão no período selecionado
+  // Totais de extrusão no período selecionado (apenas saldo a produzir)
   let cast1RemainingKg = 0;
   let cast2RemainingKg = 0;
   let atxRemainingKg = 0;
   let lcRemainingKg = 0;
   let otherRemainingKg = 0;
   let extrusionOpsCount = 0;
+  let completedExtrusionOpsCount = 0;
   let totalExtrusionAlreadyProducedKg = 0;
+  let totalExtrusionAlreadyProducedVolumes = 0;
+  let cast1MatchedProductionKg = 0;
+  let cast2MatchedProductionKg = 0;
 
   for (const ev of evaluatedExtrusionOrders) {
     totalExtrusionAlreadyProducedKg += ev.alreadyProducedQty;
+    totalExtrusionAlreadyProducedVolumes += ev.alreadyProducedVolumes;
+    if (ev.order.machine === 'Cast 2') cast2MatchedProductionKg += ev.alreadyProducedQty;
+    else cast1MatchedProductionKg += ev.alreadyProducedQty;
+
+    if (ev.isCompleted) {
+      completedExtrusionOpsCount++;
+    }
+
     if (!ev.includedInPeriod || ev.includedQtyInPeriod <= 0) continue;
     extrusionOpsCount++;
     if (ev.order.machine === 'Cast 2') cast2RemainingKg += ev.includedQtyInPeriod;
@@ -383,6 +747,9 @@ export function computePcpPlanning(params: {
   lcRemainingKg = Number(lcRemainingKg.toFixed(2));
   otherRemainingKg = Number(otherRemainingKg.toFixed(2));
   const totalExtrusionRemainingKg = Number((atxRemainingKg + lcRemainingKg + otherRemainingKg).toFixed(2));
+  const unlinkedExtrusionKg = Number(
+    unlinkedExtrusionEntries.reduce((s, u) => s + u.unlinkedKg, 0).toFixed(2)
+  );
 
   // 3. Necessidade de Resinas (Receitas ATX e LC editáveis) × Estoque MATRIZ (Nacional × Importado separados) × Galpão
   const resinOriginsByGroup: Record<PcpResinGroupKey, PcpResinOriginBalance[]> = {
@@ -528,12 +895,18 @@ export function computePcpPlanning(params: {
 
     fitaAccumulatedM2 = Number((beforeAcc + remainingQty).toFixed(2));
 
+    const isCompleted = programmedQty > 0 && remainingQty <= 0.01;
+
     return {
       order,
       programmedQty,
       alreadyProducedQty: Number(alreadyProducedQty.toFixed(2)),
+      alreadyProducedVolumes: 0,
       remainingQty,
+      resolvedThickness: undefined,
+      isCompleted,
       deductionSource,
+      linkedEntries: [],
       includedInPeriod,
       isPartialInPeriod,
       includedQtyInPeriod: Number(includedQtyInPeriod.toFixed(2)),
@@ -621,8 +994,10 @@ export function computePcpPlanning(params: {
     cast2CapacityWindowKg,
     evaluatedExtrusionOrders,
     evaluatedFitaOrders,
+    unlinkedExtrusionEntries,
     periodTotals: {
       extrusionOpsCount,
+      completedExtrusionOpsCount,
       cast1RemainingKg,
       cast2RemainingKg,
       atxRemainingKg,
@@ -630,8 +1005,11 @@ export function computePcpPlanning(params: {
       otherRemainingKg,
       totalExtrusionRemainingKg,
       totalExtrusionAlreadyProducedKg: Number(totalExtrusionAlreadyProducedKg.toFixed(2)),
-      cast1MatchedProductionKg: Number(machinePool['Cast 1'].total.toFixed(2)),
-      cast2MatchedProductionKg: Number(machinePool['Cast 2'].total.toFixed(2)),
+      totalExtrusionAlreadyProducedVolumes: Number(totalExtrusionAlreadyProducedVolumes.toFixed(2)),
+      cast1MatchedProductionKg: Number(cast1MatchedProductionKg.toFixed(2)),
+      cast2MatchedProductionKg: Number(cast2MatchedProductionKg.toFixed(2)),
+      unlinkedExtrusionKg,
+      unlinkedExtrusionEntriesCount: unlinkedExtrusionEntries.length,
       fitaOpsCount: fitaInPeriod.length,
       fitaRemainingM2: totalRemainingM2InPeriod,
       fitaAlreadyProducedM2: totalAlreadyProducedM2,
