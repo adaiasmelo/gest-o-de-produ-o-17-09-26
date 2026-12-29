@@ -28,6 +28,7 @@ import { StockInfoTooltip } from './StockInfoTooltip';
 interface StockCatalogSectionProps {
   materials: StockMaterial[];
   currentStockByMaterialId: Record<string, number>;
+  stockByLocationByMaterialId?: Record<string, { matriz: number; galpao: number; total: number }>;
   canManage: boolean;
   currentUserName: string;
   onSaveMaterial: (material: StockMaterial, isNew: boolean) => void;
@@ -74,6 +75,7 @@ const PAGE_SIZE = 50;
 export const StockCatalogSection: React.FC<StockCatalogSectionProps> = ({
   materials,
   currentStockByMaterialId,
+  stockByLocationByMaterialId,
   canManage,
   currentUserName,
   onSaveMaterial,
@@ -528,7 +530,7 @@ export const StockCatalogSection: React.FC<StockCatalogSectionProps> = ({
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse min-w-[920px]">
+          <table className="w-full text-left border-collapse min-w-[1080px]">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-black uppercase tracking-wider text-slate-500">
                 <th className="py-3 px-3 text-center w-10" title="Favorito / Acesso rápido">★</th>
@@ -537,7 +539,9 @@ export const StockCatalogSection: React.FC<StockCatalogSectionProps> = ({
                 <th className="py-3 px-3">Tipo / Categoria</th>
                 <th className="py-3 px-2.5 text-center">Un.</th>
                 <th className="py-3 px-3 text-right">Estoque Mín.</th>
-                <th className="py-3 px-3 text-right">Saldo Atual Est.</th>
+                <th className="py-3 px-3 text-right bg-emerald-50/70 text-emerald-900">Matriz</th>
+                <th className="py-3 px-3 text-right bg-indigo-50/70 text-indigo-900">Galpão (DEP:401)</th>
+                <th className="py-3 px-3 text-right bg-slate-100 text-slate-900">Total</th>
                 <th className="py-3 px-3">Lotes Vinculados</th>
                 <th className="py-3 px-2.5 text-center">Status</th>
                 <th className="py-3 px-3 text-right">Ações</th>
@@ -546,18 +550,21 @@ export const StockCatalogSection: React.FC<StockCatalogSectionProps> = ({
             <tbody className="divide-y divide-slate-100 text-xs">
               {displayedMaterials.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="py-10 text-center text-slate-500">
+                  <td colSpan={12} className="py-10 text-center text-slate-500">
                     Nenhum material encontrado com os filtros atuais.
                   </td>
                 </tr>
               ) : (
                 displayedMaterials.map((mat) => {
-                  const currentKg = currentStockByMaterialId[mat.id] ?? 0;
+                  const loc = stockByLocationByMaterialId?.[mat.id];
+                  const matrizQty = loc ? loc.matriz : (currentStockByMaterialId[mat.id] ?? 0);
+                  const galpaoQty = loc ? loc.galpao : Number((mat.galpaoQty ?? 0).toFixed(2));
+                  const totalQty = loc ? loc.total : Number((matrizQty + galpaoQty).toFixed(2));
                   const activeLots = (mat.lots || []).filter(
                     (l) => l.status === 'ativo' || l.status === 'em_uso'
                   );
-                  const belowMin = mat.minStock > 0 && currentKg < mat.minStock;
-                  const negative = currentKg < -0.01;
+                  const belowMin = mat.minStock > 0 && matrizQty < mat.minStock;
+                  const negative = matrizQty < -0.01;
 
                   return (
                     <tr
@@ -596,7 +603,14 @@ export const StockCatalogSection: React.FC<StockCatalogSectionProps> = ({
                         )}
                       </td>
                       <td className="py-2.5 px-3">
-                        <div className="font-bold text-slate-900">{mat.name}</div>
+                        <div className="font-bold text-slate-900 flex items-center gap-1.5 flex-wrap">
+                          <span>{mat.name}</span>
+                          {mat.origin === 'logistica_excel' && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-200 text-[9.5px] font-black uppercase">
+                              Logística
+                            </span>
+                          )}
+                        </div>
                         {mat.notes && (
                           <div className="text-[11px] text-slate-500 truncate max-w-xs" title={mat.notes}>
                             {mat.notes}
@@ -610,18 +624,24 @@ export const StockCatalogSection: React.FC<StockCatalogSectionProps> = ({
                       <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
                         {formatStockQty(mat.minStock, mat.unit)}
                       </td>
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums font-bold whitespace-nowrap">
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums font-bold bg-emerald-50/30 whitespace-nowrap">
                         <span
                           className={
                             negative
                               ? 'text-rose-600'
                               : belowMin
                                 ? 'text-amber-700'
-                                : 'text-slate-900'
+                                : 'text-emerald-950'
                           }
                         >
-                          {formatStockQty(currentKg, mat.unit)}
+                          {formatStockQty(matrizQty, mat.unit)}
                         </span>
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums font-bold text-indigo-900 bg-indigo-50/30 whitespace-nowrap">
+                        {formatStockQty(galpaoQty, mat.unit)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums font-black text-slate-900 bg-slate-50/60 whitespace-nowrap">
+                        {formatStockQty(totalQty, mat.unit)}
                       </td>
                       <td className="py-2.5 px-3">
                         <button

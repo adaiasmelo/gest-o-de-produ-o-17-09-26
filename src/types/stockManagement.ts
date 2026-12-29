@@ -40,13 +40,21 @@ export interface StockMaterial {
   isFavorite?: boolean;
   /** Lotes vinculados a este material */
   lots: StockMaterialLot[];
+  /** Saldo na MATRIZ (fábrica) proveniente da última carga do Excel da logística */
+  matrizQty?: number;
+  /** Saldo no GALPÃO (DEP:401) proveniente da última carga do Excel da logística */
+  galpaoQty?: number;
+  /** Data (YYYY-MM-DD) da última contagem carregada pelo Excel da logística para este item */
+  lastLogisticsDate?: string;
+  /** Origem do cadastro */
+  origin?: 'seed' | 'manual' | 'logistica_excel';
   createdAt: string;
   updatedAt: string;
   createdBy?: string;
   updatedBy?: string;
 }
 
-export type StockEntryType = 'entrada_externa' | 'retorno_erema' | 'ajuste_autorizado';
+export type StockEntryType = 'entrada_externa' | 'saida_estoque' | 'retorno_erema' | 'ajuste_autorizado';
 
 export interface StockMovementEntry {
   id: string;
@@ -60,11 +68,11 @@ export interface StockMovementEntry {
   unitSnapshot: string;
   lotId?: string;
   lotNumberSnapshot?: string;
-  quantityKg: number; // positivo em entradas/retorno; pode ser positivo ou negativo em ajuste_autorizado
+  quantityKg: number; // positivo em entradas/saídas/retorno (em saida_estoque é subtraído no saldo/teórico); pode ser positivo ou negativo em ajuste_autorizado
   supplierOrOrigin: string;
   documentNF?: string;
   responsible: string;
-  reason?: string; // obrigatório em ajuste_autorizado
+  reason?: string; // obrigatório em ajuste_autorizado e saida_estoque (destino/motivo)
   notes?: string;
   createdAt: string;
   createdBy: string;
@@ -147,6 +155,8 @@ export interface StockDailyClosingMaterialLine {
   initialKg: number;
   initialSource: 'fechamento_anterior' | 'zero_inicial' | 'saldo_inicial_oficial';
   externalEntriesKg: number;
+  /** Saídas de estoque da fábrica (ex.: transferência fábrica -> galpão ou retirada) — subtraídas no teórico */
+  stockExitsKg?: number;
   eremaReturnKg: number;
   authorizedAdjustmentsKg: number;
   /** Para resinas/reciclado = consumo máquinas; para EcoB pendente = EcoB gerado nas máquinas */
@@ -155,6 +165,8 @@ export interface StockDailyClosingMaterialLine {
   machineFlowOutKg: number;
   theoreticalFinalKg: number;
   physicalCountKg: number | null;
+  /** Saldo no GALPÃO (DEP:401) na data de conferência */
+  galpaoKg?: number;
   differenceKg: number | null;
   differencePct: number | null;
   status: StockComplianceStatus;
@@ -162,8 +174,9 @@ export interface StockDailyClosingMaterialLine {
 }
 
 export interface StockMassBalanceSummary {
-  /** Lado Esquerdo: Entradas externas + Estoque total inicial (resinas + reciclado + EcoB pendente) */
+  /** Lado Esquerdo: Entradas externas + Estoque total inicial − Saídas de estoque (galpão/retiradas) ± Ajustes */
   externalEntriesKg: number;
+  stockExitsKg?: number;
   initialTotalStockKg: number;
   authorizedAdjustmentsKg: number;
   leftSideTotalKg: number;
@@ -215,6 +228,9 @@ export interface StockAuditEntry {
     | 'entrada_criada'
     | 'entrada_editada'
     | 'entrada_excluida'
+    | 'saida_criada'
+    | 'saida_editada'
+    | 'saida_excluida'
     | 'consumo_complemento_criado'
     | 'consumo_complemento_excluido'
     | 'saida_complemento_criado'
@@ -223,7 +239,8 @@ export interface StockAuditEntry {
     | 'erema_registro_excluido'
     | 'fechamento_realizado'
     | 'fechamento_reaberto'
-    | 'config_atualizada';
+    | 'config_atualizada'
+    | 'logistica_excel_importado';
   targetId: string;
   targetLabel: string;
   details: string;
@@ -239,6 +256,25 @@ export interface StockComplianceConfig {
   updatedBy?: string;
 }
 
+export interface StockLogisticsImportRecord {
+  id: string;
+  importedAt: string; // ISO timestamp
+  importedBy: string;
+  fileName: string;
+  sheetName: string;
+  countDate: string; // YYYY-MM-DD
+  totalItemsInFile: number;
+  updatedCount: number;
+  createdCount: number;
+  totalMatrizKg: number;
+  totalGalpaoKg: number;
+  totalGeneralKg: number;
+  totalMatrizUn: number;
+  totalGalpaoUn: number;
+  totalGeneralUn: number;
+  createdItemsSample?: Array<{ code: string; name: string }>;
+}
+
 export interface StockManagementDataset {
   materials: StockMaterial[];
   entries: StockMovementEntry[];
@@ -247,6 +283,7 @@ export interface StockManagementDataset {
   eremaRecords: StockEremaProcessRecord[];
   closings: StockDailyClosing[];
   auditLogs: StockAuditEntry[];
+  logisticsImports?: StockLogisticsImportRecord[];
   config: StockComplianceConfig;
 }
 
@@ -260,13 +297,42 @@ export interface IntegratedConsumptionLine {
   materialId: string;
   materialCode: string;
   materialName: string;
+  unit?: string;
   lotNumber?: string;
   quantityKg: number;
   recipePct?: number;
   totalProducedBasisKg?: number;
+  volumesCount?: number;
+  tubeteVolumesQty?: number;
+  tubeteEcoBQty?: number;
   source: 'REAL' | 'TEORICO_RECEITA' | 'COMPLEMENTO_MANUAL';
   originEntryId?: string;
   reason?: string;
+}
+
+export interface TubeteConsumptionBreakdownItem {
+  entryId: string;
+  date: string;
+  machine: string;
+  shift: string;
+  operator: string;
+  volumesCount: number;
+  tubetesVolumes: number;
+  tubetesEcoB: number;
+  totalTubetes: number;
+  tubeteLot?: string;
+}
+
+export interface TubeteConsumptionPeriodSummary {
+  materialId: string | null;
+  materialCode: string;
+  materialName: string;
+  totalVolumes: number;
+  totalTubetesVolumes: number;
+  totalTubetesEcoB: number;
+  totalManualComplements: number;
+  totalTubetes: number;
+  entries: TubeteConsumptionBreakdownItem[];
 }
 
 export interface IntegratedOutputLine {

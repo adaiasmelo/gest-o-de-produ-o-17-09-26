@@ -4,6 +4,7 @@ import {
   fetchSettingsKeyCachedFromSupabase,
   saveSettingsToSupabase,
   subscribeSupabaseTableChanges,
+  isSupabaseOfflineActive,
 } from '../lib/supabase';
 import {
   StockMaterial,
@@ -14,6 +15,7 @@ import {
   StockDailyClosing,
   StockAuditEntry,
   StockComplianceConfig,
+  StockLogisticsImportRecord,
   StockManagementDataset,
 } from '../types/stockManagement';
 
@@ -24,6 +26,7 @@ import {
 } from '../data/stockFactoryMaterialsSeed';
 import {
   reconcileAuditedClosings,
+  reconcileOfficialMaterialLots,
   OFFICIAL_STOCK_START_DATE,
 } from '../data/stockAuditedClosingsSeed';
 
@@ -35,6 +38,7 @@ export const STOCK_STORAGE_KEYS = {
   eremaRecords: 'manupack_stock_erema_records_v2',
   closings: 'manupack_stock_daily_closings_v2',
   auditLogs: 'manupack_stock_audit_logs_v2',
+  logisticsImports: 'manupack_stock_logistics_imports_v1',
   config: 'manupack_stock_config_v1',
 } as const;
 
@@ -46,6 +50,7 @@ export const STOCK_SUPABASE_KEYS = {
   eremaRecords: 'stock_mgmt_erema_records',
   closings: 'stock_mgmt_daily_closings',
   auditLogs: 'stock_mgmt_audit_logs',
+  logisticsImports: 'stock_mgmt_logistics_imports',
   config: 'stock_mgmt_config',
 } as const;
 
@@ -94,8 +99,11 @@ export function loadLocalStockDataset(): StockManagementDataset {
       ? mergeFactorySeedMaterialsIdempotent(storedMaterials)
       : { materials: buildFactorySeedMaterials(), addedCount: 156, changed: true };
 
-  if (merged.changed) {
-    writeLocalJson(STOCK_STORAGE_KEYS.materials, merged.materials);
+  const lotsReconciled = reconcileOfficialMaterialLots(merged.materials);
+  const finalMaterials = lotsReconciled.materials;
+
+  if (merged.changed || lotsReconciled.changed) {
+    writeLocalJson(STOCK_STORAGE_KEYS.materials, finalMaterials);
   }
 
   const storedConfig = readLocalJson<Partial<StockComplianceConfig> | null>(STOCK_STORAGE_KEYS.config, null);
@@ -108,7 +116,7 @@ export function loadLocalStockDataset(): StockManagementDataset {
 
   // 1. Transfere referências de saldos/movimentações/fechamentos para os códigos/unidades oficiais do cadastro de dezembro (156)
   const migrated = migrateStockRecordsToDecemberCatalog({
-    materials: merged.materials,
+    materials: finalMaterials,
     entries: rawEntries,
     consumptionComplements: rawConsumption,
     outputComplements: rawOutputs,
@@ -119,7 +127,7 @@ export function loadLocalStockDataset(): StockManagementDataset {
   const reconciled = reconcileAuditedClosings(
     migrated.closings,
     rawAudit,
-    merged.materials,
+    finalMaterials,
     migrated.entries,
     migrated.consumptionComplements,
     migrated.outputComplements,
@@ -135,128 +143,177 @@ export function loadLocalStockDataset(): StockManagementDataset {
     writeLocalJson(STOCK_STORAGE_KEYS.eremaRecords, reconciled.eremaRecords);
   }
 
+  const rawLogisticsImports = readLocalJson<StockLogisticsImportRecord[]>(
+    STOCK_STORAGE_KEYS.logisticsImports,
+    []
+  );
+
   return {
-    materials: merged.materials,
+    materials: finalMaterials,
     entries: reconciled.entries,
     consumptionComplements: reconciled.consumptionComplements,
     outputComplements: reconciled.outputComplements,
     eremaRecords: reconciled.eremaRecords,
     closings: reconciled.closings,
     auditLogs: reconciled.auditLogs,
+    logisticsImports: Array.isArray(rawLogisticsImports) ? rawLogisticsImports : [],
     config: { ...DEFAULT_STOCK_COMPLIANCE_CONFIG, ...(storedConfig || {}) },
   };
 }
 
-export async function fetchRemoteStockDataset(): Promise<StockManagementDataset> {
+const STOCK_REMOTE_FETCH_COOLDOWN_MS = 60 * 1000;
+let lastRemoteStockFetchAt = 0;
+let inFlightRemoteStockFetch: Promise<StockManagementDataset> | null = null;
+
+export async function fetchRemoteStockDataset(force = false): Promise<StockManagementDataset> {
   const local = loadLocalStockDataset();
-  try {
-    const [
-      remoteMaterials,
-      remoteEntries,
-      remoteConsumption,
-      remoteOutputs,
-      remoteErema,
-      remoteClosings,
-      remoteAudit,
-      remoteConfig,
-    ] = await Promise.all([
-      fetchKvCollectionFromSupabase<StockMaterial>(STOCK_SUPABASE_KEYS.materials),
-      fetchKvCollectionFromSupabase<StockMovementEntry>(STOCK_SUPABASE_KEYS.entries),
-      fetchKvCollectionFromSupabase<StockConsumptionComplement>(STOCK_SUPABASE_KEYS.consumptionComplements),
-      fetchKvCollectionFromSupabase<StockOutputComplement>(STOCK_SUPABASE_KEYS.outputComplements),
-      fetchKvCollectionFromSupabase<StockEremaProcessRecord>(STOCK_SUPABASE_KEYS.eremaRecords),
-      fetchKvCollectionFromSupabase<StockDailyClosing>(STOCK_SUPABASE_KEYS.closings),
-      fetchKvCollectionFromSupabase<StockAuditEntry>(STOCK_SUPABASE_KEYS.auditLogs),
-      fetchSettingsKeyCachedFromSupabase<StockComplianceConfig>(STOCK_SUPABASE_KEYS.config),
-    ]);
 
-    const baseMaterials =
-      Array.isArray(remoteMaterials) && remoteMaterials.length > 0 ? remoteMaterials : local.materials;
-    const mergedMaterials = mergeFactorySeedMaterialsIdempotent(baseMaterials);
-
-    const baseEntries =
-      Array.isArray(remoteEntries) && remoteEntries.length > 0 ? remoteEntries : local.entries;
-    const baseConsumption =
-      Array.isArray(remoteConsumption) && remoteConsumption.length > 0
-        ? remoteConsumption
-        : local.consumptionComplements;
-    const baseOutputs =
-      Array.isArray(remoteOutputs) && remoteOutputs.length > 0 ? remoteOutputs : local.outputComplements;
-    const baseClosings =
-      Array.isArray(remoteClosings) && remoteClosings.length > 0 ? remoteClosings : local.closings;
-    const baseAudit =
-      Array.isArray(remoteAudit) && remoteAudit.length > 0 ? remoteAudit : local.auditLogs;
-
-    const baseErema =
-      Array.isArray(remoteErema) && remoteErema.length > 0 ? remoteErema : local.eremaRecords;
-
-    const migrated = migrateStockRecordsToDecemberCatalog({
-      materials: mergedMaterials.materials,
-      entries: baseEntries,
-      consumptionComplements: baseConsumption,
-      outputComplements: baseOutputs,
-      closings: baseClosings,
-    });
-
-    const reconciled = reconcileAuditedClosings(
-      migrated.closings,
-      baseAudit,
-      mergedMaterials.materials,
-      migrated.entries,
-      migrated.consumptionComplements,
-      migrated.outputComplements,
-      baseErema
-    );
-
-    const dataset: StockManagementDataset = {
-      materials: mergedMaterials.materials,
-      entries: reconciled.entries,
-      consumptionComplements: reconciled.consumptionComplements,
-      outputComplements: reconciled.outputComplements,
-      eremaRecords: reconciled.eremaRecords,
-      closings: reconciled.closings,
-      auditLogs: reconciled.auditLogs,
-      config: remoteConfig ? { ...DEFAULT_STOCK_COMPLIANCE_CONFIG, ...remoteConfig } : local.config,
-    };
-
-    // Espelha localmente para carregamento instantâneo
-    writeLocalJson(STOCK_STORAGE_KEYS.materials, dataset.materials);
-    writeLocalJson(STOCK_STORAGE_KEYS.entries, dataset.entries);
-    writeLocalJson(STOCK_STORAGE_KEYS.consumptionComplements, dataset.consumptionComplements);
-    writeLocalJson(STOCK_STORAGE_KEYS.outputComplements, dataset.outputComplements);
-    writeLocalJson(STOCK_STORAGE_KEYS.eremaRecords, dataset.eremaRecords);
-    writeLocalJson(STOCK_STORAGE_KEYS.closings, dataset.closings);
-    writeLocalJson(STOCK_STORAGE_KEYS.auditLogs, dataset.auditLogs);
-    writeLocalJson(STOCK_STORAGE_KEYS.config, dataset.config);
-
-    // Persiste cadastro atualizado (156 itens + unidade un p/ Tubete) e base oficial 28/12 no remoto quando houver alteração
-    if (!Array.isArray(remoteMaterials) || remoteMaterials.length === 0 || mergedMaterials.changed) {
-      saveKvCollectionToSupabase(STOCK_SUPABASE_KEYS.materials, dataset.materials).catch(() => {});
-    }
-
-    if (migrated.changed || reconciled.changed) {
-      saveKvCollectionToSupabase(STOCK_SUPABASE_KEYS.entries, dataset.entries).catch(() => {});
-      saveKvCollectionToSupabase(STOCK_SUPABASE_KEYS.closings, dataset.closings).catch(() => {});
-      saveKvCollectionToSupabase(STOCK_SUPABASE_KEYS.auditLogs, dataset.auditLogs).catch(() => {});
-      saveKvCollectionToSupabase(
-        STOCK_SUPABASE_KEYS.consumptionComplements,
-        dataset.consumptionComplements
-      ).catch(() => {});
-      saveKvCollectionToSupabase(
-        STOCK_SUPABASE_KEYS.outputComplements,
-        dataset.outputComplements
-      ).catch(() => {});
-      saveKvCollectionToSupabase(
-        STOCK_SUPABASE_KEYS.eremaRecords,
-        dataset.eremaRecords
-      ).catch(() => {});
-    }
-
-    return dataset;
-  } catch (err) {
-    console.warn('[Gestão de Estoque] Usando cache local:', err);
+  if (isSupabaseOfflineActive()) {
     return local;
   }
+
+  if (!force && lastRemoteStockFetchAt > 0 && Date.now() - lastRemoteStockFetchAt < STOCK_REMOTE_FETCH_COOLDOWN_MS) {
+    return local;
+  }
+
+  if (inFlightRemoteStockFetch) {
+    return inFlightRemoteStockFetch;
+  }
+
+  inFlightRemoteStockFetch = (async (): Promise<StockManagementDataset> => {
+    lastRemoteStockFetchAt = Date.now();
+    try {
+      // Leitura escalonada em dois blocos leves para nunca gerar rajada na tabela `settings` compartilhada
+      const [remoteMaterials, remoteEntries, remoteClosings, remoteConfig] = await Promise.all([
+        fetchKvCollectionFromSupabase<StockMaterial>(STOCK_SUPABASE_KEYS.materials),
+        fetchKvCollectionFromSupabase<StockMovementEntry>(STOCK_SUPABASE_KEYS.entries),
+        fetchKvCollectionFromSupabase<StockDailyClosing>(STOCK_SUPABASE_KEYS.closings),
+        fetchSettingsKeyCachedFromSupabase<StockComplianceConfig>(STOCK_SUPABASE_KEYS.config),
+      ]);
+
+      if (isSupabaseOfflineActive()) {
+        return local;
+      }
+
+      const [
+        remoteConsumption,
+        remoteOutputs,
+        remoteErema,
+        remoteAudit,
+        remoteLogisticsImports,
+      ] = await Promise.all([
+        fetchKvCollectionFromSupabase<StockConsumptionComplement>(STOCK_SUPABASE_KEYS.consumptionComplements),
+        fetchKvCollectionFromSupabase<StockOutputComplement>(STOCK_SUPABASE_KEYS.outputComplements),
+        fetchKvCollectionFromSupabase<StockEremaProcessRecord>(STOCK_SUPABASE_KEYS.eremaRecords),
+        fetchKvCollectionFromSupabase<StockAuditEntry>(STOCK_SUPABASE_KEYS.auditLogs),
+        fetchKvCollectionFromSupabase<StockLogisticsImportRecord>(STOCK_SUPABASE_KEYS.logisticsImports),
+      ]);
+
+      const baseMaterials =
+        Array.isArray(remoteMaterials) && remoteMaterials.length > 0 ? remoteMaterials : local.materials;
+      const mergedMaterials = mergeFactorySeedMaterialsIdempotent(baseMaterials);
+      const lotsReconciled = reconcileOfficialMaterialLots(mergedMaterials.materials);
+      const finalMaterials = lotsReconciled.materials;
+
+      const baseEntries =
+        Array.isArray(remoteEntries) && remoteEntries.length > 0 ? remoteEntries : local.entries;
+      const baseConsumption =
+        Array.isArray(remoteConsumption) && remoteConsumption.length > 0
+          ? remoteConsumption
+          : local.consumptionComplements;
+      const baseOutputs =
+        Array.isArray(remoteOutputs) && remoteOutputs.length > 0 ? remoteOutputs : local.outputComplements;
+      const baseClosings =
+        Array.isArray(remoteClosings) && remoteClosings.length > 0 ? remoteClosings : local.closings;
+      const baseAudit =
+        Array.isArray(remoteAudit) && remoteAudit.length > 0 ? remoteAudit : local.auditLogs;
+
+      const baseErema =
+        Array.isArray(remoteErema) && remoteErema.length > 0 ? remoteErema : local.eremaRecords;
+
+      const migrated = migrateStockRecordsToDecemberCatalog({
+        materials: finalMaterials,
+        entries: baseEntries,
+        consumptionComplements: baseConsumption,
+        outputComplements: baseOutputs,
+        closings: baseClosings,
+      });
+
+      const reconciled = reconcileAuditedClosings(
+        migrated.closings,
+        baseAudit,
+        finalMaterials,
+        migrated.entries,
+        migrated.consumptionComplements,
+        migrated.outputComplements,
+        baseErema
+      );
+
+      const baseLogisticsImports =
+        Array.isArray(remoteLogisticsImports) && remoteLogisticsImports.length > 0
+          ? remoteLogisticsImports
+          : local.logisticsImports || [];
+
+      const dataset: StockManagementDataset = {
+        materials: finalMaterials,
+        entries: reconciled.entries,
+        consumptionComplements: reconciled.consumptionComplements,
+        outputComplements: reconciled.outputComplements,
+        eremaRecords: reconciled.eremaRecords,
+        closings: reconciled.closings,
+        auditLogs: reconciled.auditLogs,
+        logisticsImports: baseLogisticsImports,
+        config: remoteConfig ? { ...DEFAULT_STOCK_COMPLIANCE_CONFIG, ...remoteConfig } : local.config,
+      };
+
+      // Espelha localmente para carregamento instantâneo
+      writeLocalJson(STOCK_STORAGE_KEYS.materials, dataset.materials);
+      writeLocalJson(STOCK_STORAGE_KEYS.entries, dataset.entries);
+      writeLocalJson(STOCK_STORAGE_KEYS.consumptionComplements, dataset.consumptionComplements);
+      writeLocalJson(STOCK_STORAGE_KEYS.outputComplements, dataset.outputComplements);
+      writeLocalJson(STOCK_STORAGE_KEYS.eremaRecords, dataset.eremaRecords);
+      writeLocalJson(STOCK_STORAGE_KEYS.closings, dataset.closings);
+      writeLocalJson(STOCK_STORAGE_KEYS.auditLogs, dataset.auditLogs);
+      writeLocalJson(STOCK_STORAGE_KEYS.logisticsImports, dataset.logisticsImports || []);
+      writeLocalJson(STOCK_STORAGE_KEYS.config, dataset.config);
+
+      // Persiste cadastro/reconciliação de forma sequencial apenas quando Supabase estiver online
+      if (!isSupabaseOfflineActive()) {
+        if (
+          !Array.isArray(remoteMaterials) ||
+          remoteMaterials.length === 0 ||
+          mergedMaterials.changed ||
+          lotsReconciled.changed
+        ) {
+          await saveKvCollectionToSupabase(STOCK_SUPABASE_KEYS.materials, dataset.materials).catch(() => {});
+        }
+
+        if ((migrated.changed || reconciled.changed) && !isSupabaseOfflineActive()) {
+          const writes: Array<() => Promise<any>> = [
+            () => saveKvCollectionToSupabase(STOCK_SUPABASE_KEYS.entries, dataset.entries),
+            () => saveKvCollectionToSupabase(STOCK_SUPABASE_KEYS.closings, dataset.closings),
+            () => saveKvCollectionToSupabase(STOCK_SUPABASE_KEYS.auditLogs, dataset.auditLogs),
+            () => saveKvCollectionToSupabase(STOCK_SUPABASE_KEYS.consumptionComplements, dataset.consumptionComplements),
+            () => saveKvCollectionToSupabase(STOCK_SUPABASE_KEYS.outputComplements, dataset.outputComplements),
+            () => saveKvCollectionToSupabase(STOCK_SUPABASE_KEYS.eremaRecords, dataset.eremaRecords),
+          ];
+          for (const writeOp of writes) {
+            if (isSupabaseOfflineActive()) break;
+            await writeOp().catch(() => {});
+          }
+        }
+      }
+
+      return dataset;
+    } catch (err) {
+      console.warn('[Gestão de Estoque] Usando cache local:', err);
+      return local;
+    } finally {
+      inFlightRemoteStockFetch = null;
+    }
+  })();
+
+  return inFlightRemoteStockFetch;
 }
 
 export async function saveStockMaterials(items: StockMaterial[]): Promise<void> {
@@ -309,6 +366,16 @@ export async function saveStockAuditLogs(items: StockAuditEntry[]): Promise<void
   });
 }
 
+export async function saveStockLogisticsImports(
+  items: StockLogisticsImportRecord[]
+): Promise<void> {
+  const trimmed = items.slice(0, 200);
+  writeLocalJson(STOCK_STORAGE_KEYS.logisticsImports, trimmed);
+  await saveKvCollectionToSupabase(STOCK_SUPABASE_KEYS.logisticsImports, trimmed).catch((err) => {
+    console.warn('[Gestão de Estoque] Falha ao salvar histórico de cargas da logística no Supabase:', err);
+  });
+}
+
 export async function saveStockConfig(config: StockComplianceConfig): Promise<void> {
   writeLocalJson(STOCK_STORAGE_KEYS.config, config);
   await saveSettingsToSupabase(STOCK_SUPABASE_KEYS.config, config).catch((err) => {
@@ -319,6 +386,13 @@ export async function saveStockConfig(config: StockComplianceConfig): Promise<vo
 export function subscribeStockRealtime(
   onRemoteUpdate: (key: keyof StockManagementDataset, payload: any) => void
 ): (() => void) | null {
+  // Defesa em profundidade: Gestão de Estoque nunca assina Realtime na rota /tv nem durante backoff
+  if (typeof window !== 'undefined') {
+    const p = (window.location.pathname || '').toLowerCase();
+    if (p === '/tv' || p.startsWith('/tv/') || p.includes('tv.html')) return null;
+  }
+  if (isSupabaseOfflineActive()) return null;
+
   const kvIdToField: Record<string, keyof StockManagementDataset> = {
     [`kv_${STOCK_SUPABASE_KEYS.materials}`]: 'materials',
     [`kv_${STOCK_SUPABASE_KEYS.entries}`]: 'entries',
@@ -327,6 +401,7 @@ export function subscribeStockRealtime(
     [`kv_${STOCK_SUPABASE_KEYS.eremaRecords}`]: 'eremaRecords',
     [`kv_${STOCK_SUPABASE_KEYS.closings}`]: 'closings',
     [`kv_${STOCK_SUPABASE_KEYS.auditLogs}`]: 'auditLogs',
+    [`kv_${STOCK_SUPABASE_KEYS.logisticsImports}`]: 'logisticsImports',
     [STOCK_SUPABASE_KEYS.config]: 'config',
   };
 
@@ -339,7 +414,8 @@ export function subscribeStockRealtime(
       onRemoteUpdate('config', { ...DEFAULT_STOCK_COMPLIANCE_CONFIG, ...row.data });
     } else if (row.data && Array.isArray(row.data.items)) {
       if (field === 'materials') {
-        onRemoteUpdate('materials', mergeFactorySeedMaterialsIdempotent(row.data.items).materials);
+        const mergedRealtime = mergeFactorySeedMaterialsIdempotent(row.data.items).materials;
+        onRemoteUpdate('materials', reconcileOfficialMaterialLots(mergedRealtime).materials);
       } else if (
         field === 'closings' ||
         field === 'entries' ||

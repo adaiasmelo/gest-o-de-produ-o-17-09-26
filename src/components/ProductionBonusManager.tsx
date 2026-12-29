@@ -23,6 +23,7 @@ import { BonusTechnicalManualModal } from './BonusTechnicalManualModal';
 import { downloadBonusTechnicalManualDocx } from '../utils/bonusManualDocx';
 import { generateConsolidatedBonusReportPDF } from '../utils/consolidatedBonusReportPdf';
 import { getRibbonShiftConfigForDate } from '../utils/ribbonStandardGoals';
+import { formatEntryMaterialSummary, formatMaterialWithThickness } from '../utils/extrusionMaterialUtils';
 import { 
   parseStopsFromField, 
   evaluateCleaningStoppages, 
@@ -4499,7 +4500,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                           <span className="text-[10px] font-bold uppercase text-slate-400 block">OP / Material</span>
                           <span className="font-black text-slate-800">
                             {rawEntry.orderNumber ? `OP #${rawEntry.orderNumber} • ` : ''}
-                            {rawEntry.materialType || (isErema ? 'Recuperado Erema' : 'Stretch')}
+                            {formatEntryMaterialSummary(rawEntry) || rawEntry.materialType || (isErema ? 'Recuperado Erema' : 'Stretch')}
                           </span>
                         </div>
                         <div className="bg-slate-50 rounded-xl p-2.5 border border-slate-200">
@@ -4531,7 +4532,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                           {extrusionMaterials.map((m: any, idx: number) => (
                             <span key={m.id || idx} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-100 border border-slate-200 text-[11px] font-bold text-slate-700">
                               <Package className="w-3.5 h-3.5 text-slate-500" />
-                              {m.materialType}: {m.volumes || 0} vol • {m.tubetes || 0} tubetes{m.tubetesEcoB ? ` (${m.tubetesEcoB} Eco B)` : ''}
+                              {formatMaterialWithThickness(m.materialType, m.thickness)}: {m.volumes || 0} vol • {m.tubetes || 0} tubetes{m.tubetesEcoB ? ` (${m.tubetesEcoB} Eco B)` : ''}
                             </span>
                           ))}
                         </div>

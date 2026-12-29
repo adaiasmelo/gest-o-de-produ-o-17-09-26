@@ -8,7 +8,7 @@ import {
   Home as HomeIcon, WifiOff, Image as ImageIcon, LayoutDashboard, BarChart3, ChevronDown,
   Eye, EyeOff, KeyRound, Lock, Calculator, Sparkles, Layers, Wrench, Award, Maximize2, Minimize2, Calendar, Utensils, Tv, Presentation, Languages, Zap,
   MoreVertical, ChevronLeft, Gauge, Check, Sliders, Shield, RefreshCw, Palmtree, UserX, UserCheck, FolderPlus, Scissors, Video, Play,
-  Camera, Pause, CalendarX, Loader2, ShoppingBag, ClipboardCheck, Boxes
+  Camera, Pause, CalendarX, Loader2, ShoppingBag, ClipboardCheck, ClipboardList, Boxes
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
@@ -50,6 +50,7 @@ const authenticateBiometrics = (credentialIdBase64: string): Promise<boolean> =>
 import { isEmployeeSilenced, isCollaboratorSilenced, getSilencedNamesSet, isOperatorNameSilenced, normalizeText, getSilencedLookup } from './utils/silenceUtils';
 import { isOperatorOnVacation, getVacationingOperatorNamesSet } from './utils/vacationUtils';
 import { isRecentCollaborator, getRecentCollaborators, getUnallocatedRecentCollaborators, formatRecentRegistrationBadge } from './utils/recentCollaborators';
+import { formatEntryMaterialSummary } from './utils/extrusionMaterialUtils';
 import { 
   getStoredCustomSectors, 
   persistCustomSectorsLocal, 
@@ -75,6 +76,7 @@ const ConfirmDialog = lazyWithRetry(() => import('./components/ConfirmDialog'));
 const MaintenanceTab = lazyWithRetry(() => import('./components/MaintenanceTab').then(m => ({ default: m.MaintenanceTab })));
 const QualityManagementTab = lazyWithRetry(() => import('./components/QualityManagementTab').then(m => ({ default: m.QualityManagementTab })));
 const StockManagementTab = lazyWithRetry(() => import('./components/StockManagementTab').then(m => ({ default: m.StockManagementTab })));
+const PcpManagementTab = lazyWithRetry(() => import('./components/PcpManagementTab').then(m => ({ default: m.PcpManagementTab })));
 const QualityLaunchModal = lazyWithRetry(() => import('./components/QualityLaunchModal').then(m => ({ default: m.QualityLaunchModal })));
 const VacationPlanning = lazyWithRetry(() => import('./components/VacationPlanning').then(m => ({ default: m.VacationPlanning })));
 const OperationalTraining = lazyWithRetry(() => import('./components/OperationalTraining').then(m => ({ default: m.OperationalTraining })));
@@ -281,6 +283,7 @@ import {
   getOfflineOutboxCount,
   flushOfflineOutboxToSupabase,
   isSupabaseOfflineActive,
+  getSupabaseBackoffState,
   readSupabaseTableCacheRows,
   fetchCollectionSmartFromSupabase,
   fetchMaintenanceIssuesFromSupabase,
@@ -1339,7 +1342,7 @@ export const App: React.FC = () => {
   }, []);
 
   const handleCommandPaletteNavigate = (
-    tab: 'home' | 'extrusion' | 'ribbon' | 'personnel' | 'evaluations' | 'maintenance' | 'quality' | 'stock' | 'projection',
+    tab: 'home' | 'extrusion' | 'ribbon' | 'personnel' | 'evaluations' | 'maintenance' | 'quality' | 'stock' | 'pcp' | 'projection',
     subTab?: string,
     subSubTab?: string
   ) => {
@@ -1412,16 +1415,26 @@ export const App: React.FC = () => {
   };
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [isInitializing, setIsInitializing] = useState(true);
-  const [tvCloudSyncReady, setTvCloudSyncReady] = useState(false);
+  const [tvCloudSyncReady, setTvCloudSyncReady] = useState<boolean>(() => {
+    try {
+      if (typeof window === 'undefined') return false;
+      const hasCachedProd = Boolean(localStorage.getItem('manupackaging_production_cache_v3') || localStorage.getItem('manupackaging_production_data'));
+      const hasCachedRibbon = Boolean(localStorage.getItem('manupackaging_ribbon_cache_v2') || localStorage.getItem('manupackaging_ribbon_entries'));
+      const hasCachedSettings = Boolean(localStorage.getItem('sb_set_cache_v1_global'));
+      return hasCachedProd || hasCachedRibbon || hasCachedSettings;
+    } catch {
+      return false;
+    }
+  });
 
-  // Garante que o estado de carregamento inicial nunca trave a aplicação
+  // Garante que o estado de carregamento inicial nunca trave a aplicação (nem a TV em caso de limite/offline)
   useEffect(() => {
     const safetyTimer = setTimeout(() => {
       setIsInitializing(false);
     }, 1000);
     const tvSafetyTimer = setTimeout(() => {
       setTvCloudSyncReady(true);
-    }, 6000);
+    }, 4000);
     return () => {
       clearTimeout(safetyTimer);
       clearTimeout(tvSafetyTimer);
@@ -1429,10 +1442,10 @@ export const App: React.FC = () => {
   }, []);
 
   const [settingsLoaded, setSettingsLoaded] = useState(false);
-  const [activeTab, setActiveTab] = useState<'home' | 'extrusion' | 'ribbon' | 'personnel' | 'evaluations' | 'maintenance' | 'quality' | 'stock' | 'projection'>(() => {
+  const [activeTab, setActiveTab] = useState<'home' | 'extrusion' | 'ribbon' | 'personnel' | 'evaluations' | 'maintenance' | 'quality' | 'stock' | 'pcp' | 'projection'>(() => {
     try {
       const savedTab = localStorage.getItem('manupack_last_active_tab');
-      if (savedTab && ['home', 'extrusion', 'ribbon', 'personnel', 'evaluations', 'maintenance', 'quality', 'stock', 'projection'].includes(savedTab)) {
+      if (savedTab && ['home', 'extrusion', 'ribbon', 'personnel', 'evaluations', 'maintenance', 'quality', 'stock', 'pcp', 'projection'].includes(savedTab)) {
         return savedTab as any;
       }
       const saved = localStorage.getItem('manupackaging_user');
@@ -1474,8 +1487,19 @@ export const App: React.FC = () => {
   const [editingQualityEntry, setEditingQualityEntry] = useState<QualityOccurrence | null>(null);
 
   useEffect(() => {
+    // Isolamento total: tela de login, preview sem login, /tv e rotas externas não consultam nem assinam Realtime de Qualidade
+    if (
+      !loggedUser ||
+      isExternalTvView ||
+      isExternalTvRoute() ||
+      isExternalCalculatorRoute() ||
+      isExternalOperatorRoute()
+    ) {
+      return;
+    }
     let isMounted = true;
     const loadQuality = async () => {
+      if (isSupabaseOfflineActive()) return;
       try {
         const remote = await fetchKvCollectionFromSupabase<QualityOccurrence>('quality_occurrences');
         if (!isMounted) return;
@@ -1513,7 +1537,7 @@ export const App: React.FC = () => {
       isMounted = false;
       if (unsubscribe) unsubscribe();
     };
-  }, []);
+  }, [loggedUser, isExternalTvView]);
 
   const handleSaveQualityOccurrence = useCallback((entry: QualityOccurrence) => {
     setQualityOccurrences((prev) => {
@@ -2891,9 +2915,16 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
 
     const isTvRouteNow = isExternalTvView || isExternalTvRoute();
 
-    // Verificação proativa e contínua de novas versões publicadas no Cloudflare
+    const isPreviewHostNow =
+      typeof window !== 'undefined' &&
+      (/^(ais-dev-|ais-pre-)/i.test(window.location.hostname || '') ||
+        window.location.hostname === 'localhost' ||
+        window.location.hostname === '127.0.0.1');
+
+    // Verificação proativa de novas versões publicadas no Cloudflare (baixa frequência na TV, desativada no preview/backoff)
     const checkCloudflareUpdate = async () => {
       try {
+        if (isPreviewHostNow || isSupabaseOfflineActive()) return;
         // Se o operador estiver na tela externa de lançamento em chão de fábrica ou com sessão/rascunho ativo, não interrompe nem exibe modal de reload
         // Na Smart TV (/tv), nunca bloqueia a verificação de novas versões por chaves antigas de localStorage
         if (!isTvRouteNow) {
@@ -2949,15 +2980,15 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
 
     (window as any).checkSystemUpdate = checkCloudflareUpdate;
 
-    // Checagem inicial rápida na Smart TV (15s) e tranquila no app normal (20s)
-    const initialCheckTimer = setTimeout(checkCloudflareUpdate, isTvRouteNow ? 15000 : 20000);
-    // Verifica novas versões a cada 15 minutos (evita excesso de requisições em TVs e clientes)
-    const updateInterval = setInterval(checkCloudflareUpdate, 15 * 60 * 1000);
+    // Checagem inicial adiada na Smart TV (60s) e tranquila no app normal (30s)
+    const initialCheckTimer = setTimeout(checkCloudflareUpdate, isTvRouteNow ? 60000 : 30000);
+    // Verifica novas versões a cada 60 min na TV e 30 min nos clientes (evita excesso de requisições)
+    const updateInterval = setInterval(checkCloudflareUpdate, isTvRouteNow ? 60 * 60 * 1000 : 30 * 60 * 1000);
 
-    // Checagem ao retornar à janela com controle rígido de frequência (mínimo 10 minutos)
+    // Checagem ao retornar à janela com controle rígido de frequência (mínimo 30 min na TV, 15 min no app)
     let lastFocusCheck = Date.now();
     const handleFocusOrVisible = () => {
-      const minFocusGap = 10 * 60 * 1000;
+      const minFocusGap = isTvRouteNow ? 30 * 60 * 1000 : 15 * 60 * 1000;
       if (document.visibilityState === 'visible' && Date.now() - lastFocusCheck > minFocusGap) {
         lastFocusCheck = Date.now();
         checkCloudflareUpdate();
@@ -2968,7 +2999,11 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
 
     const handleOnline = () => {
       setIsOnline(true);
-      checkCloudflareUpdate();
+      const minOnlineGap = isTvRouteNow ? 30 * 60 * 1000 : 10 * 60 * 1000;
+      if (Date.now() - lastFocusCheck > minOnlineGap) {
+        lastFocusCheck = Date.now();
+        checkCloudflareUpdate();
+      }
     };
     const handleOffline = () => setIsOnline(false);
     window.addEventListener('online', handleOnline);
@@ -2997,17 +3032,20 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     };
   }, []);
 
-  // Na Smart TV (/tv), aplica atualizações automaticamente para manter paridade 100% com o app
+  // Na Smart TV (/tv), aplica atualizações automaticamente apenas fora de backoff e com cooldown de 10 minutos
   useEffect(() => {
     if (!isExternalTvView || !isUpdateAvailable) return;
+    if (isSupabaseOfflineActive()) return;
     try {
       const lastAttempt = Number(sessionStorage.getItem('tv_auto_update_attempted') || '0');
-      if (Date.now() - lastAttempt < 120000) return;
+      if (Date.now() - lastAttempt < 10 * 60 * 1000) return;
       sessionStorage.setItem('tv_auto_update_attempted', String(Date.now()));
     } catch {}
     const timer = setTimeout(() => {
-      executeAppUpdate();
-    }, 2500);
+      if (!isSupabaseOfflineActive()) {
+        executeAppUpdate();
+      }
+    }, 3000);
     return () => clearTimeout(timer);
   }, [isExternalTvView, isUpdateAvailable]);
 
@@ -3085,7 +3123,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     }
     setIsFlushingOutbox(true);
     try {
-      resetSupabaseCircuitBreaker();
+      resetSupabaseCircuitBreaker(showFeedback);
       const res = await flushOfflineOutboxToSupabase();
       setPendingOutboxCount(res.remaining);
       if (res.synced > 0) {
@@ -3323,21 +3361,24 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     }
   }, []);
 
-  // Fallback de segurança em baixíssima frequência (Realtime já entrega alterações instantaneamente; TV usa ciclo próprio completo)
+  // Fallback de segurança em baixíssima frequência (somente com usuário logado; TV usa ciclo próprio isolado)
   useEffect(() => {
-    if (isExternalTvView || isExternalTvRoute()) return;
+    if (!loggedUser || isExternalTvView || isExternalTvRoute()) return;
 
     const timer = setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (isSupabaseOfflineActive()) return;
       syncProductionBetweenDevices(false);
     }, 1800000); // 30 minutos, modo delta
 
     const handleVisibility = () => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'visible' && !isSupabaseOfflineActive()) {
         syncProductionBetweenDevices(false);
       }
     };
-    const handleOnline = () => syncProductionBetweenDevices(false);
+    const handleOnline = () => {
+      if (!isSupabaseOfflineActive()) syncProductionBetweenDevices(false);
+    };
 
     document.addEventListener('visibilitychange', handleVisibility);
     window.addEventListener('online', handleOnline);
@@ -3347,10 +3388,44 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('online', handleOnline);
     };
-  }, [syncProductionBetweenDevices, isExternalTvView]);
+  }, [syncProductionBetweenDevices, isExternalTvView, loggedUser]);
+
+  // Na tela de login (sem usuário autenticado e fora de rotas externas), carrega apenas a lista de usuários em cache uma única vez (0 polling, 0 Realtime)
+  const loginUsersFetchedRef = useRef(false);
+  useEffect(() => {
+    if (
+      loggedUser ||
+      isExternalTvView ||
+      isExternalTvRoute() ||
+      isExternalCalculatorRoute() ||
+      isExternalOperatorRoute()
+    ) {
+      return;
+    }
+    if (loginUsersFetchedRef.current || isSupabaseOfflineActive()) return;
+    loginUsersFetchedRef.current = true;
+    let active = true;
+    fetchSystemUsersFromSupabase(false)
+      .then((rows) => {
+        if (!active || !Array.isArray(rows) || rows.length === 0) return;
+        const normalized = rows.map((raw: SystemUser) => {
+          const normName = (raw.name || '').trim().toLowerCase();
+          const foundKey = findManualMapKey(normName);
+          if (foundKey) {
+            const updated = MANUAL_MAP[foundKey];
+            return { ...raw, name: updated.name, registration: updated.registration };
+          }
+          return raw;
+        });
+        setSystemUsers(normalized);
+        try { localStorage.setItem('manupackaging_system_users', JSON.stringify(normalized)); } catch {}
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [loggedUser, isExternalTvView]);
 
   const hasActiveSessionOrExternal =
-    Boolean(currentUser) ||
+    Boolean(loggedUser) ||
     isExternalTvView ||
     isExternalTvRoute() ||
     isExternalCalculatorRoute() ||
@@ -3987,32 +4062,105 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     const isOperatorOnly = isExternalOperatorRoute();
     const isLightweightExternal = isTvOrCalcOnly || isOperatorOnly;
 
-    // Sincronização leve (delta incremental via updated_at) na Smart TV com trava de frequência (mínimo 5 min)
-    // Impede tempestade de requisições (rate exceeded) quando a TV entra/sai de proteção de tela ou oscila Wi-Fi
+    // =========================================================================
+    // ISOLAMENTO DEDICADO DA GESTÃO À VISTA (/tv):
+    // - Intervalo longo (5 minutos / 300s) com polling sequencial leve (delta/metadados)
+    // - ZERO canais Realtime WebSocket na TV (evita estourar limite e isola totalmente de gravações de outras telas como Estoque)
+    // - Cache local obrigatório: sempre mantém o último dado válido exibido em caso de falha ou rate limit
+    // - Respeita integralmente o backoff progressivo (2m -> 4m -> 8m -> 15m -> 30m) sem nunca travar nem mostrar erro
+    // =========================================================================
+    const TV_POLL_INTERVAL_MS = 5 * 60 * 1000; // 5 minutos
     let tvRefreshInFlight = false;
     let lastTvRefreshAt = Date.now();
+    let tvPollCycleCount = 0;
+
+    const sleepSafe = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
     const runTvAuthoritativeRefresh = async () => {
-      if (isDisposed || !isTvExternal || tvRefreshInFlight || isSupabaseOfflineActive()) return;
-      if (Date.now() - lastTvRefreshAt < 5 * 60 * 1000) return;
+      if (isDisposed || !isTvExternal || tvRefreshInFlight) return;
+      const backoff = getSupabaseBackoffState();
+      if (backoff.active) return;
+      if (Date.now() - lastTvRefreshAt < TV_POLL_INTERVAL_MS) return;
+
       tvRefreshInFlight = true;
       lastTvRefreshAt = Date.now();
+      tvPollCycleCount += 1;
       try {
-        // Apenas dados críticos em modo delta/metadados (Realtime já entrega demais alterações instantaneamente)
-        await Promise.allSettled([
-          loadGlobalSettings(false),
-          loadProductionAndDeleted(false),
-          loadRibbonEntries(false),
-          loadCompanyNotices(false)
-        ]);
+        // Execução sequencial enxuta (sem rajada paralela): interrompe imediatamente se entrar em backoff
+        await loadGlobalSettings(false).catch(() => {});
+        if (isDisposed || isSupabaseOfflineActive()) return;
+
+        await loadProductionAndDeleted(false).catch(() => {});
+        if (isDisposed || isSupabaseOfflineActive()) return;
+
+        await loadRibbonEntries(false).catch(() => {});
+        if (isDisposed || isSupabaseOfflineActive()) return;
+
+        await loadCompanyNotices(false).catch(() => {});
+        if (isDisposed || isSupabaseOfflineActive()) return;
+
+        // A cada 3 ciclos (15 min), valida metadados das tabelas auxiliares (quase 0 bytes quando inalteradas)
+        if (tvPollCycleCount % 3 === 0) {
+          await sleepSafe(250);
+          if (isDisposed || isSupabaseOfflineActive()) return;
+          await loadEmployees(false).catch(() => {});
+          if (isDisposed || isSupabaseOfflineActive()) return;
+          await loadCollaborators(false).catch(() => {});
+          if (isDisposed || isSupabaseOfflineActive()) return;
+          await loadShifts(false).catch(() => {});
+          if (isDisposed || isSupabaseOfflineActive()) return;
+          await loadOperatorPenalties(false).catch(() => {});
+        }
+      } catch (err) {
+        // Nunca propaga erro nem limpa dados válidos já em tela
+        console.warn('[TV] Atualização adiada, mantendo últimos dados válidos em cache:', err);
       } finally {
         tvRefreshInFlight = false;
       }
     };
 
     const runInitialSync = async () => {
-      resetSupabaseCircuitBreaker();
+      // NUNCA limpa automaticamente uma janela ativa de rate-limit (ex.: após reload da TV)
+      if (isTvExternal) {
+        // Modo TV: inicialização cache-first escalonada (sem rajada de 10+ requisições simultâneas)
+        try {
+          if (!isSupabaseOfflineActive()) {
+            await loadGlobalSettings(false).catch(() => {});
+          }
+          if (!isDisposed && !isSupabaseOfflineActive()) {
+            await loadProductionAndDeleted(false).catch(() => {});
+          }
+          if (!isDisposed && !isSupabaseOfflineActive()) {
+            await loadRibbonEntries(false).catch(() => {});
+          }
+        } catch {}
+
+        if (!isDisposed) {
+          setSettingsLoaded(true);
+          setIsInitializing(false);
+          setTvCloudSyncReady(true);
+        }
+
+        // Segunda onda escalonada após 2,5s (metadados auxiliares sem rajada)
+        await sleepSafe(2500);
+        if (isDisposed || isSupabaseOfflineActive()) return;
+        const secondaryTvTasks = [
+          () => loadCompanyNotices(false),
+          () => loadEmployees(false),
+          () => loadCollaborators(false),
+          () => loadShifts(false),
+          () => loadOperatorPenalties(false),
+        ];
+        for (const task of secondaryTvTasks) {
+          if (isDisposed || isSupabaseOfflineActive()) break;
+          await task().catch(() => {});
+          await sleepSafe(250);
+        }
+        return;
+      }
+
       // 1. Se houver registros salvos offline na fila local, sobe TUDO antes de baixar dados da nuvem
-      if (!isTvExternal && getOfflineOutboxCount() > 0) {
+      if (!isSupabaseOfflineActive() && getOfflineOutboxCount() > 0) {
         const flushRes = await flushOfflineOutboxToSupabase();
         if (!isDisposed) {
           setPendingOutboxCount(flushRes.remaining);
@@ -4054,7 +4202,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
 
       await Promise.allSettled(initialLoadTasks);
       if (!isDisposed) {
-        if (!isTvExternal && localStorage.getItem('manupackaging_notices_modified') === 'true') {
+        if (localStorage.getItem('manupackaging_notices_modified') === 'true') {
           mergeSettingsInSupabase('global', { noticesModified: true }).catch(() => {});
         }
         if (noticesModifiedRef.current) {
@@ -4089,16 +4237,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       : null;
 
     const subscribedTables = isTvExternal
-      ? [
-          'production_entries',
-          'ribbon_cutting_entries',
-          'settings',
-          'company_notices',
-          'shifts',
-          'operator_penalties',
-          'employees',
-          'collaborators'
-        ]
+      ? []
       : isTvOrCalcOnly
       ? ['production_entries', 'ribbon_cutting_entries', 'settings', 'company_notices']
       : [
@@ -4119,10 +4258,13 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
           'company_notices'
         ];
 
-    const unsubRealtime = subscribeSupabaseTableChanges(
-      'app_global_realtime',
-      subscribedTables,
-      (table, payload) => {
+    // TV (/tv) não abre WebSocket Realtime: evita estouro de conexões/mensagens e garante isolamento absoluto de outras telas
+    const unsubRealtime =
+      !isTvExternal && subscribedTables.length > 0
+        ? subscribeSupabaseTableChanges(
+            'app_global_realtime',
+            subscribedTables,
+            (table, payload) => {
         if (isDisposed) return;
         const ev = payload?.eventType;
         const newRow = payload?.new;
@@ -4467,7 +4609,8 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
         }
       },
       { settings: 'id=eq.global' }
-    );
+          )
+        : null;
 
     let tvSyncInterval: ReturnType<typeof setInterval> | null = null;
     const handleTvWakeSync = () => {
@@ -4479,11 +4622,11 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       runTvAuthoritativeRefresh();
     };
     if (isTvExternal) {
-      // Realtime já recebe inserções/edições em tempo real; reforço delta ultraleve a cada 30 minutos evita rate limit
+      // Polling enxuto e isolado a cada 5 minutos (respeita backoff progressivo e mantém sempre último dado válido em cache)
       tvSyncInterval = setInterval(() => {
         if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
         runTvAuthoritativeRefresh();
-      }, 30 * 60 * 1000);
+      }, TV_POLL_INTERVAL_MS);
       document.addEventListener('visibilitychange', handleTvWakeSync);
       window.addEventListener('online', handleTvOnlineSync);
     }
@@ -4500,10 +4643,22 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     };
   }, [hasActiveSessionOrExternal, isExternalTvView]);
 
-  // Auto-migrar funcionários existentes para colaboradores se não existirem (Supabase)
+  // Auto-migrar funcionários existentes para colaboradores se não existirem (somente usuário autenticado com escrita; NUNCA na TV ou login)
   const migrationRef = useRef(false);
   useEffect(() => {
-    if (!settingsLoaded || employees.length === 0 || isInitializing || migrationRef.current) return;
+    if (
+      !loggedUser ||
+      isExternalTvView ||
+      isExternalTvRoute() ||
+      isReadOnlyAccount ||
+      !settingsLoaded ||
+      employees.length === 0 ||
+      isInitializing ||
+      migrationRef.current ||
+      isSupabaseOfflineActive()
+    ) {
+      return;
+    }
 
     const migration = async () => {
       migrationRef.current = true;
@@ -4607,7 +4762,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     };
 
     migration().catch(console.error);
-  }, [settingsLoaded, employees.length > 0, isInitializing]);
+  }, [loggedUser, isExternalTvView, isReadOnlyAccount, settingsLoaded, employees.length > 0, isInitializing]);
 
   const formatDisplayName = (fullName: string) => {
     if (!fullName || fullName === 'VAGA DISPONÍVEL') return fullName;
@@ -4619,7 +4774,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
   const handleSyncLocalToCloud = async () => {
     try {
       setIsInitializing(true);
-      resetSupabaseCircuitBreaker();
+      resetSupabaseCircuitBreaker(true);
       const flushRes = await flushOfflineOutboxToSupabase();
       setPendingOutboxCount(flushRes.remaining);
       if (flushRes.blocked) {
@@ -5231,6 +5386,10 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       case 'stock':
         screen = 'Gestão de Estoque';
         subScreen = 'Ciclo Contínuo & Conformidade';
+        break;
+      case 'pcp':
+        screen = 'PCP';
+        subScreen = 'Planejamento de Materiais & Requisição';
         break;
       case 'projection':
         screen = 'Gestão Visual';
@@ -7083,6 +7242,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       (activeTab === 'maintenance' && userPerms.maintenance.enabled) ||
       (activeTab === 'quality' && (!!userPerms.quality?.enabled || !!userPerms.quality?.view || !!userPerms.quality?.newEntry || !!userPerms.quality?.editEntry || !!userPerms.quality?.deleteEntry || !!userPerms.quality?.exportExcel)) ||
       (activeTab === 'stock' && (!!userPerms.stockManagement?.enabled || !!userPerms.stockManagement?.view || !!userPerms.stockManagement?.manageCatalog || !!userPerms.stockManagement?.manageEntries || !!userPerms.stockManagement?.closeDay)) ||
+      (activeTab === 'pcp' && (!!userPerms.stockManagement?.enabled || !!userPerms.stockManagement?.view || userPerms.extrusion.enabled || userPerms.ribbon.enabled)) ||
       (activeTab === 'projection' && userPerms.projection.enabled);
 
     if (!isTabAllowed) {
@@ -11325,7 +11485,7 @@ Atenciosamente,
         e.machine || '-',
         e.shift || '-',
         e.operator || 'Sistema',
-        e.materialType || 'LC3',
+        formatEntryMaterialSummary(e) || e.materialType || 'LC3',
         formatWeight(e.netWeight || 0),
         formatWeight(e.ecoA || 0),
         formatWeight((e.ecoBP || 0) + (e.ecoBM || 0)),
@@ -16052,42 +16212,47 @@ Atenciosamente,
 
     return (
       <div className="absolute inset-0 w-full h-full bg-[#003E58] overflow-hidden select-none z-[99999]">
-        <React.Suspense fallback={null}>
-          <ProjectionDashboard
-            productionData={productionData}
-            ribbonEntries={ribbonEntries}
-            goals={goals}
-            eremaGoals={eremaGoals}
-            ribbonGoals={ribbonGoals}
-            extrusionWasteLimit={extrusionWasteLimit}
-            extrusionWasteLimits={extrusionWasteLimits}
-            dashboardMonth={dashboardMonth}
-            availableShifts={availableShifts}
-            collaborators={collaborators}
-            systemName={systemName}
-            systemLogo={systemLogo || undefined}
-            onClose={() => {
-              try {
-                localStorage.removeItem('manupackaging_tv_mode');
-                sessionStorage.removeItem('manupackaging_tv_mode');
-                (window as any).__IS_TV_PROJECTION_DIRECT__ = false;
-                window.history.pushState({}, '', '/');
-              } catch {}
-              setIsExternalTvView(false);
-            }}
-            operatorPenalties={operatorPenalties}
-            employees={employees}
-            companyNotices={companyNotices}
-            isTvMode={true}
-            isStandaloneTv={true}
-            isAdmin={false}
-            canManageRhNotices={false}
-            canManageSafetyNotices={false}
-            slideOrder={projectionSlideOrder}
-            archivedSlides={projectionArchivedSlides}
-            slideDuration={projectionSlideDuration}
-          />
-        </React.Suspense>
+        <ErrorBoundary
+          silentAutoRecoverMs={15000}
+          fallback={<div className="absolute inset-0 w-full h-full bg-[#003E58]" />}
+        >
+          <React.Suspense fallback={null}>
+            <ProjectionDashboard
+              productionData={productionData}
+              ribbonEntries={ribbonEntries}
+              goals={goals}
+              eremaGoals={eremaGoals}
+              ribbonGoals={ribbonGoals}
+              extrusionWasteLimit={extrusionWasteLimit}
+              extrusionWasteLimits={extrusionWasteLimits}
+              dashboardMonth={dashboardMonth}
+              availableShifts={availableShifts}
+              collaborators={collaborators}
+              systemName={systemName}
+              systemLogo={systemLogo || undefined}
+              onClose={() => {
+                try {
+                  localStorage.removeItem('manupackaging_tv_mode');
+                  sessionStorage.removeItem('manupackaging_tv_mode');
+                  (window as any).__IS_TV_PROJECTION_DIRECT__ = false;
+                  window.history.pushState({}, '', '/');
+                } catch {}
+                setIsExternalTvView(false);
+              }}
+              operatorPenalties={operatorPenalties}
+              employees={employees}
+              companyNotices={companyNotices}
+              isTvMode={true}
+              isStandaloneTv={true}
+              isAdmin={false}
+              canManageRhNotices={false}
+              canManageSafetyNotices={false}
+              slideOrder={projectionSlideOrder}
+              archivedSlides={projectionArchivedSlides}
+              slideDuration={projectionSlideDuration}
+            />
+          </React.Suspense>
+        </ErrorBoundary>
       </div>
     );
   }
@@ -16168,7 +16333,7 @@ Atenciosamente,
                 screen: 'Extrusão',
                 subScreen: 'Lançamentos (Mobile)',
                 action: 'Novo lançamento mobile de produção',
-                details: `${entry.machine} - ${entry.materialType || 'LC3'} (${entry.operator})`
+                details: `${entry.machine} - ${formatEntryMaterialSummary(entry) || entry.materialType || 'LC3'} (${entry.operator})`
               });
 
               addNotification(`Novo lançamento mobile realizado por ${entry.operator} na ${entry.machine}`);
@@ -17838,6 +18003,30 @@ Atenciosamente,
                       </button>
                     )}
 
+                    {/* PCP */}
+                    {(isAdmin || !!userPerms.stockManagement?.enabled || !!userPerms.stockManagement?.view || userPerms.extrusion.enabled || userPerms.ribbon.enabled) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('pcp');
+                          setIsMainMenuOpen(false);
+                        }}
+                        className={`w-full flex items-center justify-between px-3.5 py-3 rounded-2xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer ${
+                          activeTab === 'pcp'
+                            ? 'bg-[#005A7D] text-white shadow-md shadow-cyan-700/25'
+                            : 'text-slate-700 hover:bg-cyan-50 hover:text-[#005A7D]'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3">
+                          <ClipboardList size={18} className={activeTab === 'pcp' ? 'text-[#C5F028]' : 'text-[#005A7D]'} />
+                          <span>PCP</span>
+                        </div>
+                        {activeTab === 'pcp' && (
+                          <span className="text-[9px] bg-white/20 px-2 py-0.5 rounded-full uppercase font-bold">Ativo</span>
+                        )}
+                      </button>
+                    )}
+
                     {/* Gestão Visual */}
                     {(isAdmin || userPerms.projection.enabled) && (
                       <button
@@ -18420,6 +18609,9 @@ Atenciosamente,
                 }}
                 onNavigateStock={() => {
                   setActiveTab('stock');
+                }}
+                onNavigatePcp={() => {
+                  setActiveTab('pcp');
                 }}
                 onNavigateProjection={() => {
                   setActiveTab('projection');
@@ -21765,6 +21957,17 @@ Atenciosamente,
                               </th>
                               <th className="px-4 py-5 text-[9px] font-black text-slate-400 uppercase tracking-widest">
                                 <span className="flex items-center gap-1 select-none">
+                                  Material
+                                  <span className="group relative inline-block cursor-help align-middle">
+                                    <Info size={10} className="text-slate-300 hover:text-slate-500 inline" />
+                                    <span className="pointer-events-none absolute top-full left-0 mt-1.5 w-44 bg-slate-900 border border-slate-750 text-white text-[9px] font-semibold py-1.5 px-2 rounded-lg shadow-xl opacity-0 group-hover:opacity-100 transition-opacity duration-200 z-[100] text-center normal-case tracking-normal">
+                                      Tipo de material e espessura em micra lançados (ex.: ATX 30, LC3 25).
+                                    </span>
+                                  </span>
+                                </span>
+                              </th>
+                              <th className="px-4 py-5 text-[9px] font-black text-slate-400 uppercase tracking-widest">
+                                <span className="flex items-center gap-1 select-none">
                                   Turno
                                   <span className="group relative inline-block cursor-help align-middle">
                                     <Info size={10} className="text-slate-300 hover:text-slate-500 inline" />
@@ -21951,6 +22154,18 @@ Atenciosamente,
                                       )}
                                     </td>
                                     <td className="px-4 py-3 font-bold text-slate-400">{entry.machine}</td>
+                                    <td
+                                      className="px-4 py-3 font-bold text-slate-700"
+                                      title={!isStopped && !entry.machine?.toLowerCase().includes('erema') ? (formatEntryMaterialSummary(entry) || '') : ''}
+                                    >
+                                      {!isStopped && !entry.machine?.toLowerCase().includes('erema') ? (
+                                        <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700 text-[9px] font-black">
+                                          {formatEntryMaterialSummary(entry) || '—'}
+                                        </span>
+                                      ) : (
+                                        <span className="text-slate-300">—</span>
+                                      )}
+                                    </td>
                                     <td className="px-4 py-3 text-slate-500 uppercase">{entry.shift}</td>
                                     <td className="px-4 py-3 text-slate-600 font-bold max-w-[150px] truncate" title={getStoppageReason(entry)}>{getStoppageReason(entry) || '-'}</td>
                                     <td className="px-4 py-3 text-right font-medium text-slate-500">{formatWeight(entry.grossWeight)}</td>
@@ -22053,7 +22268,7 @@ Atenciosamente,
                         </tbody>
                         <tfoot className="bg-slate-800 text-white font-black text-[10px] whitespace-nowrap sticky bottom-0 border-t border-slate-700">
                             <tr>
-                              <td colSpan={6} className="px-4 py-4 text-center uppercase tracking-widest bg-slate-900 border-r border-slate-700">Somatória Total</td>
+                              <td colSpan={7} className="px-4 py-4 text-center uppercase tracking-widest bg-slate-900 border-r border-slate-700">Somatória Total</td>
                               <td className="px-4 py-4 text-right">{formatWeight(reportTotals.grossWeight)}</td>
                               <td className="px-4 py-4 text-right">{formatWeight(reportTotals.tara)}</td>
                               <td className="px-4 py-4 text-right text-blue-400 bg-slate-900/50">{formatWeight(reportTotals.netWeight)}</td>
@@ -29369,6 +29584,21 @@ Atenciosamente,
                 isAdmin={isAdmin}
                 isReadOnlyAccount={isReadOnlyAccount}
                 stockPermissions={userPerms.stockManagement}
+              />
+            </React.Suspense>
+          </ErrorBoundary>
+        )}
+
+        {activeTab === 'pcp' && (
+          <ErrorBoundary inline fallbackTitle="Módulo PCP temporariamente indisponível">
+            <React.Suspense fallback={null}>
+              <PcpManagementTab
+                productionData={productionData}
+                ribbonEntries={ribbonEntries}
+                currentUserName={loggedUser?.name || 'Usuário'}
+                isReadOnlyAccount={isReadOnlyAccount}
+                systemName={systemName}
+                systemLogo={systemLogo}
               />
             </React.Suspense>
           </ErrorBoundary>

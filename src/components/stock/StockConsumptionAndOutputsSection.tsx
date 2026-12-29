@@ -26,6 +26,9 @@ import {
   isEremaMachine,
   formatDateBR,
   formatKg,
+  formatStockQty,
+  isKgUnit,
+  normalizeUnit,
   getLocalIsoDate,
   STOCK_GLOBAL_CUTOFF_DATE,
 } from '../../utils/stockManagementCalculations';
@@ -123,20 +126,56 @@ export const StockConsumptionAndOutputsSection: React.FC<StockConsumptionAndOutp
   }, [rawConsumptionLines, machineFilter, shiftFilter, materialFilter]);
 
   const consumptionByMaterial = useMemo(() => {
-    const map: Record<string, { name: string; code: string; total: number; real: number; teorico: number; manual: number }> = {};
+    const map: Record<
+      string,
+      {
+        name: string;
+        code: string;
+        unit: string;
+        total: number;
+        real: number;
+        teorico: number;
+        manual: number;
+        volumesCount: number;
+        tubeteVolumes: number;
+        tubeteEcoB: number;
+        hasTubeteBreakdown: boolean;
+      }
+    > = {};
     filteredConsumption.forEach((l) => {
+      const mat = materials.find((m) => m.id === l.materialId);
+      const unit = normalizeUnit(l.unit || mat?.unit || 'kg');
       if (!map[l.materialId]) {
-        map[l.materialId] = { name: l.materialName, code: l.materialCode, total: 0, real: 0, teorico: 0, manual: 0 };
+        map[l.materialId] = {
+          name: l.materialName,
+          code: l.materialCode,
+          unit,
+          total: 0,
+          real: 0,
+          teorico: 0,
+          manual: 0,
+          volumesCount: 0,
+          tubeteVolumes: 0,
+          tubeteEcoB: 0,
+          hasTubeteBreakdown: false,
+        };
       }
       map[l.materialId].total += l.quantityKg;
       if (l.source === 'REAL') map[l.materialId].real += l.quantityKg;
       else if (l.source === 'TEORICO_RECEITA') map[l.materialId].teorico += l.quantityKg;
       else map[l.materialId].manual += l.quantityKg;
+
+      if (l.tubeteVolumesQty !== undefined || l.tubeteEcoBQty !== undefined) {
+        map[l.materialId].hasTubeteBreakdown = true;
+        map[l.materialId].volumesCount += l.volumesCount || 0;
+        map[l.materialId].tubeteVolumes += l.tubeteVolumesQty || 0;
+        map[l.materialId].tubeteEcoB += l.tubeteEcoBQty || 0;
+      }
     });
     return Object.entries(map)
       .map(([id, v]) => ({ id, ...v }))
-      .sort((a, b) => b.total - a.total);
-  }, [filteredConsumption]);
+      .sort((a, b) => Number(isKgUnit(b.unit)) - Number(isKgUnit(a.unit)) || b.total - a.total);
+  }, [filteredConsumption, materials]);
 
   // 2. Saídas Integradas
   const rawOutputs = useMemo(
@@ -213,7 +252,7 @@ export const StockConsumptionAndOutputsSection: React.FC<StockConsumptionAndOutp
     }
     const qty = Number(String(consQty).replace(',', '.'));
     if (!Number.isFinite(qty) || qty === 0) {
-      setConsError('Informe a quantidade em kg (positiva para adicionar, negativa para corrigir).');
+      setConsError(`Informe a quantidade em ${normalizeUnit(mat.unit)} (positiva para adicionar, negativa para corrigir).`);
       return;
     }
     if (!consReason.trim()) {
@@ -497,7 +536,9 @@ export const StockConsumptionAndOutputsSection: React.FC<StockConsumptionAndOutp
               {consumptionByMaterial.map((item) => (
                 <div
                   key={item.id}
-                  className="bg-white rounded-xl border border-slate-200 p-3.5 shadow-2xs"
+                  className={`bg-white rounded-xl border p-3.5 shadow-2xs ${
+                    item.hasTubeteBreakdown ? 'border-cyan-300 bg-cyan-50/20' : 'border-slate-200'
+                  }`}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-black text-slate-800 truncate">{item.name}</span>
@@ -507,28 +548,53 @@ export const StockConsumptionAndOutputsSection: React.FC<StockConsumptionAndOutp
                       )}
                       <StockInfoTooltip
                         title={`Consumo: ${item.name}`}
-                        description={`Massa total consumida deste material no período filtrado (${item.code || 'sem código'}).`}
-                        calculation="Soma de Consumo Real apontado + Teórico por receita de extrusão + Complementos manuais."
+                        description={
+                          item.hasTubeteBreakdown
+                            ? `Total de tubetes usados nos apontamentos de produção no período (${item.code || 'sem código'}), somando tubetes de volumes e tubetes Eco B.`
+                            : `Massa total consumida deste material no período filtrado (${item.code || 'sem código'}).`
+                        }
+                        calculation={
+                          item.hasTubeteBreakdown
+                            ? 'Soma dos tubetes usados nos volumes produzidos + tubetes destinados ao Eco B nos apontamentos.'
+                            : 'Soma de Consumo Real apontado + Teórico por receita de extrusão + Complementos manuais.'
+                        }
                         source="Apontamentos operacionais de Extrusão e Corte."
-                        interpretation="Alimenta a coluna de Consumo no balanço de massa diário."
+                        interpretation={
+                          item.hasTubeteBreakdown
+                            ? 'Descontado automaticamente do estoque teórico de Tubete (em unidades, fora do total em kg).'
+                            : 'Alimenta a coluna de Consumo no balanço de massa diário.'
+                        }
                         align="right"
                       />
                     </div>
                   </div>
                   <div className="text-xl font-mono tabular-nums font-black text-[#003E58] mt-1">
-                    {formatKg(item.total)}
+                    {formatStockQty(item.total, item.unit)}
                   </div>
                   <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-slate-500">
-                    {item.real > 0 && (
-                      <span className="text-emerald-700 font-bold">Real: {formatKg(item.real)}</span>
-                    )}
-                    {item.teorico > 0 && (
-                      <span className="text-blue-700 font-bold">Receita: {formatKg(item.teorico)}</span>
+                    {item.hasTubeteBreakdown ? (
+                      <>
+                        <span className="text-cyan-800 font-bold">
+                          Volumes: {formatStockQty(item.tubeteVolumes, item.unit)} ({item.volumesCount.toLocaleString('pt-BR')} vol)
+                        </span>
+                        <span className="text-amber-700 font-bold">
+                          Eco B: {formatStockQty(item.tubeteEcoB, item.unit)}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        {item.real > 0 && (
+                          <span className="text-emerald-700 font-bold">Real: {formatStockQty(item.real, item.unit)}</span>
+                        )}
+                        {item.teorico > 0 && (
+                          <span className="text-blue-700 font-bold">Receita: {formatStockQty(item.teorico, item.unit)}</span>
+                        )}
+                      </>
                     )}
                     {item.manual !== 0 && (
                       <span className="text-amber-700 font-bold">
                         Compl.: {item.manual > 0 ? '+' : ''}
-                        {formatKg(item.manual)}
+                        {formatStockQty(item.manual, item.unit)}
                       </span>
                     )}
                   </div>
@@ -558,7 +624,7 @@ export const StockConsumptionAndOutputsSection: React.FC<StockConsumptionAndOutp
                     <th className="py-3 px-3">Lote</th>
                     <th className="py-3 px-4">Origem do Cálculo</th>
                     <th className="py-3 px-4">Receita / Motivo</th>
-                    <th className="py-3 px-4 text-right">Consumo (kg)</th>
+                    <th className="py-3 px-4 text-right">Consumo (kg / un)</th>
                     <th className="py-3 px-3 text-right">Ação</th>
                   </tr>
                 </thead>
@@ -570,8 +636,12 @@ export const StockConsumptionAndOutputsSection: React.FC<StockConsumptionAndOutp
                       </td>
                     </tr>
                   ) : (
-                    filteredConsumption.map((line) => (
-                      <tr key={line.id} className="hover:bg-slate-50/70">
+                    filteredConsumption.map((line) => {
+                      const lineUnit = normalizeUnit(line.unit || 'kg');
+                      const isTubeteLine =
+                        line.tubeteVolumesQty !== undefined || line.tubeteEcoBQty !== undefined;
+                      return (
+                      <tr key={line.id} className={`hover:bg-slate-50/70 ${isTubeteLine ? 'bg-cyan-50/20' : ''}`}>
                         <td className="py-2.5 px-4 font-mono font-bold text-slate-800 whitespace-nowrap">
                           {formatDateBR(line.date)}
                         </td>
@@ -590,7 +660,12 @@ export const StockConsumptionAndOutputsSection: React.FC<StockConsumptionAndOutp
                           {line.lotNumber || '—'}
                         </td>
                         <td className="py-2.5 px-4 whitespace-nowrap">
-                          {line.source === 'REAL' && (
+                          {line.source === 'REAL' && isTubeteLine && (
+                            <span className="inline-block px-2 py-0.5 rounded bg-cyan-50 border border-cyan-200 text-cyan-900 text-[10px] font-black uppercase">
+                              REAL · TUBETE (APONT.)
+                            </span>
+                          )}
+                          {line.source === 'REAL' && !isTubeteLine && (
                             <span className="inline-block px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-black uppercase">
                               REAL
                             </span>
@@ -610,6 +685,13 @@ export const StockConsumptionAndOutputsSection: React.FC<StockConsumptionAndOutp
                           <div className="truncate max-w-xs" title={line.recipeLabel}>
                             {line.recipeLabel}
                           </div>
+                          {isTubeteLine && (
+                            <div className="text-[10px] font-mono text-cyan-800 font-semibold">
+                              Volumes: {(line.tubeteVolumesQty || 0).toLocaleString('pt-BR')} un (
+                              {(line.volumesCount || 0).toLocaleString('pt-BR')} vol) · Eco B:{' '}
+                              {(line.tubeteEcoBQty || 0).toLocaleString('pt-BR')} un
+                            </div>
+                          )}
                           {line.totalProducedBasisKg !== undefined && (
                             <div className="text-[10px] font-mono text-slate-400">
                               Base apontada: {formatKg(line.totalProducedBasisKg)}
@@ -617,7 +699,7 @@ export const StockConsumptionAndOutputsSection: React.FC<StockConsumptionAndOutp
                           )}
                         </td>
                         <td className="py-2.5 px-4 text-right font-mono tabular-nums font-black text-slate-900 whitespace-nowrap">
-                          {formatKg(line.quantityKg)}
+                          {formatStockQty(line.quantityKg, lineUnit)}
                         </td>
                         <td className="py-2.5 px-3 text-right">
                           {line.source === 'COMPLEMENTO_MANUAL' && canDelete ? (
@@ -637,7 +719,8 @@ export const StockConsumptionAndOutputsSection: React.FC<StockConsumptionAndOutp
                           )}
                         </td>
                       </tr>
-                    ))
+                      );
+                    })
                   )}
                 </tbody>
               </table>
@@ -1096,12 +1179,12 @@ export const StockConsumptionAndOutputsSection: React.FC<StockConsumptionAndOutp
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
                   <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                    Quantidade (kg) * (+ adiciona / − estorna)
+                    Quantidade ({normalizeUnit(materials.find((m) => m.id === consMatId)?.unit || 'kg')}) * (+ adiciona / − estorna)
                   </label>
                   <input
                     type="number"
                     required
-                    step="0.01"
+                    step={isKgUnit(materials.find((m) => m.id === consMatId)?.unit || 'kg') ? '0.01' : '1'}
                     value={consQty}
                     onChange={(e) => setConsQty(e.target.value)}
                     placeholder="Ex: 450 ou -120"

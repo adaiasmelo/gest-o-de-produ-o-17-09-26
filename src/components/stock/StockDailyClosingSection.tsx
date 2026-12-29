@@ -12,6 +12,7 @@ import {
   CopyCheck,
   Search,
   Layers,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { ProductionEntry } from '../../types';
 import {
@@ -144,6 +145,11 @@ export const StockDailyClosingSection: React.FC<StockDailyClosingSectionProps> =
   // Se o dia está fechado, exibimos o snapshot imutável gravado
   const allActiveLines = isLocked && existingClosing ? existingClosing.lines : preview.lines;
   const activeMassBalance = isLocked && existingClosing ? existingClosing.massBalance : preview.massBalance;
+  const tubeteActiveLine = useMemo(() => {
+    const tubId = preview.tubeteConsumption.materialId;
+    if (!tubId) return null;
+    return allActiveLines.find((l) => l.materialId === tubId) || null;
+  }, [allActiveLines, preview.tubeteConsumption.materialId]);
 
   // Regra de itens exigidos: considera SOMENTE produtos que tiveram lançamento / movimentação / saldo
   // Produtos sem nenhum lançamento e zerados NÃO são pendentes, NÃO bloqueiam o Fechar Dia e NÃO entram no contador de pendências.
@@ -153,6 +159,7 @@ export const StockDailyClosingSection: React.FC<StockDailyClosingSectionProps> =
       if (Math.abs(l.initialKg) > 0.001) return true;
       // 2. Movimentações ocorridas no dia de referência selecionado:
       if (Math.abs(l.externalEntriesKg) > 0.001) return true;
+      if (Math.abs(l.stockExitsKg || 0) > 0.001) return true;
       if (Math.abs(l.eremaReturnKg) > 0.001) return true;
       if (Math.abs(l.authorizedAdjustmentsKg) > 0.001) return true;
       if (Math.abs(l.machineFlowInKg) > 0.001) return true;
@@ -251,11 +258,33 @@ export const StockDailyClosingSection: React.FC<StockDailyClosingSectionProps> =
     return requiredLines.filter((l) => l.physicalCountKg !== null).length;
   }, [requiredLines]);
 
+  const logisticsMaterialsForSelectedDate = useMemo(
+    () =>
+      dataset.materials.filter(
+        (m) =>
+          (m.lastLogisticsDate || '').slice(0, 10) === selectedDate &&
+          typeof m.matrizQty === 'number' &&
+          Number.isFinite(m.matrizQty)
+      ),
+    [dataset.materials, selectedDate]
+  );
+
   const handleCopyTheoreticalToPhysical = () => {
     if (isLocked) return;
     const next: Record<string, string> = { ...physicalInputs };
     requiredLines.forEach((l) => {
       next[l.materialId] = String(Math.max(0, l.theoreticalFinalKg));
+    });
+    setPhysicalInputs(next);
+  };
+
+  const handlePullLogisticsPhysical = () => {
+    if (isLocked || logisticsMaterialsForSelectedDate.length === 0) return;
+    const next: Record<string, string> = { ...physicalInputs };
+    logisticsMaterialsForSelectedDate.forEach((m) => {
+      if (typeof m.matrizQty === 'number' && Number.isFinite(m.matrizQty)) {
+        next[m.id] = String(m.matrizQty);
+      }
     });
     setPhysicalInputs(next);
   };
@@ -292,6 +321,7 @@ export const StockDailyClosingSection: React.FC<StockDailyClosingSectionProps> =
         initialKg: 0,
         initialSource: 'zero_inicial' as const,
         externalEntriesKg: 0,
+        stockExitsKg: 0,
         eremaReturnKg: 0,
         authorizedAdjustmentsKg: 0,
         machineFlowInKg: 0,
@@ -337,36 +367,48 @@ export const StockDailyClosingSection: React.FC<StockDailyClosingSectionProps> =
       'Lote',
       'Estoque Inicial',
       'Entradas Externas',
+      'Saídas / Galpão',
       'Retorno EREMA',
       'Ajustes',
       'Consumo Produção',
       'EcoB Gerado',
-      'Teórico Final',
-      'Físico',
+      'Teórico Final (Matriz)',
+      'Físico Matriz',
+      'Galpão (DEP:401)',
+      'Total (Matriz + Galpão)',
       'Diferença',
       'Diferença (%)',
       'Status',
     ];
-    const rows = activeLines.map((l) => [
-      selectedDate,
-      isLocked ? 'FECHADO' : 'PRÉVIA',
-      l.materialCode || '',
-      l.materialName,
-      l.materialCategory,
-      normalizeUnit(l.unit),
-      l.lotNumber || '',
-      l.initialKg,
-      l.externalEntriesKg,
-      l.eremaReturnKg,
-      l.authorizedAdjustmentsKg,
-      l.machineFlowOutKg,
-      l.machineFlowInKg,
-      l.theoreticalFinalKg,
-      l.physicalCountKg ?? '',
-      l.differenceKg ?? '',
-      l.differencePct ?? '',
-      l.status.toUpperCase(),
-    ]);
+    const rows = activeLines.map((l) => {
+      const matObj = dataset.materials.find((m) => m.id === l.materialId);
+      const galpaoVal = l.galpaoKg ?? Number((matObj?.galpaoQty ?? 0).toFixed(2));
+      const matrizBase = l.physicalCountKg !== null ? l.physicalCountKg : l.theoreticalFinalKg;
+      const totalCombined = Number((matrizBase + galpaoVal).toFixed(2));
+      return [
+        selectedDate,
+        isLocked ? 'FECHADO' : 'PRÉVIA',
+        l.materialCode || '',
+        l.materialName,
+        l.materialCategory,
+        normalizeUnit(l.unit),
+        l.lotNumber || '',
+        l.initialKg,
+        l.externalEntriesKg,
+        l.stockExitsKg || 0,
+        l.eremaReturnKg,
+        l.authorizedAdjustmentsKg,
+        l.machineFlowOutKg,
+        l.machineFlowInKg,
+        l.theoreticalFinalKg,
+        l.physicalCountKg ?? '',
+        galpaoVal,
+        totalCombined,
+        l.differenceKg ?? '',
+        l.differencePct ?? '',
+        l.status.toUpperCase(),
+      ];
+    });
     const csv = [headers, ...rows]
       .map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(';'))
       .join('\n');
@@ -526,7 +568,17 @@ export const StockDailyClosingSection: React.FC<StockDailyClosingSectionProps> =
             />
           </div>
 
-          <div className="flex items-center gap-2 no-print">
+          <div className="flex flex-wrap items-center gap-2 no-print">
+            {!isLocked && canCloseDay && logisticsMaterialsForSelectedDate.length > 0 && (
+              <button
+                type="button"
+                onClick={handlePullLogisticsPhysical}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-[11px] font-black text-emerald-900 cursor-pointer"
+                title="Preenche o físico da Matriz com a contagem carregada do Excel da logística para esta data"
+              >
+                <FileSpreadsheet size={13} /> Puxar Físico da Logística ({logisticsMaterialsForSelectedDate.length})
+              </button>
+            )}
             {!isLocked && canCloseDay && (
               <button
                 type="button"
@@ -657,7 +709,7 @@ export const StockDailyClosingSection: React.FC<StockDailyClosingSectionProps> =
                 />
               </div>
               <p className="text-[11px] opacity-80">
-                Entradas externas + Estoque total inicial = Acabado + EcoA + Perda EREMA + Estoque total físico final
+                Estoque total inicial + Entradas − Saídas (Galpão/Retiradas) = Acabado + EcoA + Perda EREMA + Estoque total físico final
               </p>
             </div>
           </div>
@@ -675,10 +727,10 @@ export const StockDailyClosingSection: React.FC<StockDailyClosingSectionProps> =
               </span>
               <StockInfoTooltip
                 title="Lado A · Massa Disponível no Dia"
-                description="Massa física total de materiais que estava disponível para ser processada durante o dia."
-                calculation="Estoque Total Inicial (fechamento anterior) + Entradas Externas Recebidas ± Ajustes Autorizados."
-                source="Snapshot do dia anterior + Compras recebidas com NF."
-                interpretation="Representa a oferta total de massa a ser explicada nas saídas ou estocada ao fim do dia."
+                description="Massa física total de materiais que estava disponível na fábrica durante o dia."
+                calculation="Estoque Total Inicial (fechamento anterior) + Entradas Recebidas − Saídas / Transf. Galpão ± Ajustes Autorizados."
+                source="Snapshot do dia anterior + Movimentações (Entradas e Saídas)."
+                interpretation="Representa a oferta total de massa na fábrica a ser explicada nas saídas de produção ou estocada ao fim do dia."
                 align="left"
               />
             </div>
@@ -687,9 +739,17 @@ export const StockDailyClosingSection: React.FC<StockDailyClosingSectionProps> =
               <strong className="font-mono tabular-nums">{formatKg(activeMassBalance.initialTotalStockKg)}</strong>
             </div>
             <div className="flex justify-between text-xs">
-              <span>+ Entradas externas</span>
+              <span>+ Entradas (abastec. / retorno galpão)</span>
               <strong className="font-mono tabular-nums">{formatKg(activeMassBalance.externalEntriesKg)}</strong>
             </div>
+            {(activeMassBalance.stockExitsKg || 0) > 0 && (
+              <div className="flex justify-between text-xs text-rose-700">
+                <span>− Saídas / Transf. Galpão</span>
+                <strong className="font-mono tabular-nums">
+                  −{formatKg(activeMassBalance.stockExitsKg || 0)}
+                </strong>
+              </div>
+            )}
             {activeMassBalance.authorizedAdjustmentsKg !== 0 && (
               <div className="flex justify-between text-xs text-amber-800">
                 <span>± Ajustes autorizados</span>
@@ -869,13 +929,26 @@ export const StockDailyClosingSection: React.FC<StockDailyClosingSectionProps> =
                 </th>
                 <th className="py-3 px-2.5 text-right">
                   <div className="inline-flex items-center justify-end gap-1">
-                    <span>Abastec. / Entr.</span>
+                    <span>Entradas (+)</span>
                     <StockInfoTooltip
-                      title="Abastecimento / Entradas"
-                      description="Volume físico de matéria-prima abastecido ou recebido externamente no dia."
-                      calculation="Soma dos abastecimentos registrados com data no dia de referência (para 26/12: contagem de abastecimento do usuário)."
-                      source="Abastecimento de Estoque / Almoxarifado."
-                      interpretation="Soma ao saldo disponível a partir da data de lançamento (nunca retroage)."
+                      title="Entradas de Estoque"
+                      description="Volume físico recebido na fábrica (abastecimento novo ou retorno do galpão) no período."
+                      calculation="Soma das entradas registradas a partir do fechamento anterior até a data de referência."
+                      source="Botão ENTRADA / Entradas & Saídas."
+                      interpretation="Soma ao saldo disponível (+)."
+                      align="right"
+                    />
+                  </div>
+                </th>
+                <th className="py-3 px-2.5 text-right text-rose-700">
+                  <div className="inline-flex items-center justify-end gap-1">
+                    <span>Saídas (−)</span>
+                    <StockInfoTooltip
+                      title="Saídas / Transf. Galpão"
+                      description="Saídas físicas da fábrica registradas pelo botão SAÍDA (transferência fábrica → galpão ou retiradas)."
+                      calculation="Soma das saídas registradas no período. Subtrai do teórico final."
+                      source="Botão SAÍDA / Entradas & Saídas."
+                      interpretation="Reduz o saldo teórico esperado na fábrica (−)."
                       align="right"
                     />
                   </div>
@@ -896,7 +969,7 @@ export const StockDailyClosingSection: React.FC<StockDailyClosingSectionProps> =
                     <StockInfoTooltip
                       title="Consumo da Produção"
                       description="A partir de 29/12, utiliza a produção do dia anterior (D-1). Se houver dias sem fechamento, acumula toda a produção desde a última contagem até a contagem atual."
-                      calculation="Consumo Real apontado OU Produção Bruta × % da Receita cadastrada + Complementos no período."
+                      calculation="Resinas/Reciclado: Consumo Real apontado OU Produção Bruta × % Receita. Tubete (un): soma direta de Tubetes de Volumes + Tubetes Eco B dos apontamentos."
                       source="Apontamentos operacionais de produção."
                       interpretation="Subtrai do estoque inicial para compor o estoque teórico final."
                       align="right"
@@ -909,7 +982,7 @@ export const StockDailyClosingSection: React.FC<StockDailyClosingSectionProps> =
                     <StockInfoTooltip
                       title="Teórico Final"
                       description="Saldo que o sistema calculou que deveria existir no estoque com base nas movimentações registradas."
-                      calculation="Estoque Inicial + Entradas Externas + Retorno EREMA/Gerado ± Ajustes − Consumo da Produção."
+                      calculation="Estoque Inicial + Entradas − Saídas (Galpão/Retiradas) + Retorno EREMA/Gerado ± Ajustes − Consumo da Produção."
                       source="Cálculo matemático automático antes da contagem física."
                       interpretation="Base de comparação para a contagem física real. Divergências apontam sobras ou faltas."
                       align="right"
@@ -918,24 +991,30 @@ export const StockDailyClosingSection: React.FC<StockDailyClosingSectionProps> =
                 </th>
                 <th className="py-3 px-3 text-right bg-amber-100/50 text-amber-950 font-black w-36">
                   <div className="inline-flex items-center justify-end gap-1">
-                    <span>Físico (kg / un)</span>
+                    <span>Físico Matriz</span>
                     <StockInfoTooltip
-                      title="Físico Contado"
-                      description="Quantidade real medida fisicamente no pátio, silos, caixas ou pallets (em kg ou unidades conforme o item)."
-                      calculation="Informado manualmente pelo conferente ou importado via balança/planilha."
-                      source="Contagem física de campo realizada na conferência."
-                      interpretation="Substitui o saldo teórico e passa a ser o novo estoque inicial da próxima conferência ao fechar."
+                      title="Físico Contado (Matriz)"
+                      description="Quantidade real medida fisicamente na fábrica (Matriz) em kg ou unidades conforme o item."
+                      calculation="Informado manualmente pelo conferente ou carregado via Excel da logística."
+                      source="Contagem física de pátio / Excel da logística (coluna MATRIZ)."
+                      interpretation="Substitui o saldo teórico da Matriz e passa a ser o novo estoque inicial ao fechar."
                       align="right"
                     />
                   </div>
+                </th>
+                <th className="py-3 px-3 text-right bg-indigo-50/70 text-indigo-900 font-black">
+                  Galpão (DEP:401)
+                </th>
+                <th className="py-3 px-3 text-right bg-slate-100 text-slate-900 font-black">
+                  Total (M+G)
                 </th>
                 <th className="py-3 px-3 text-right font-black">
                   <div className="inline-flex items-center justify-end gap-1">
                     <span>Diferença</span>
                     <StockInfoTooltip
                       title="Diferença Físico vs Teórico"
-                      description="Variação entre o que foi contado fisicamente no pátio e o que o sistema calculou no teórico final."
-                      calculation="Diferença (kg) = Físico Contado − Teórico Final."
+                      description="Variação entre o que foi contado fisicamente na Matriz e o que o sistema calculou no teórico final."
+                      calculation="Diferença = Físico Matriz − Teórico Final."
                       source="Comparação direta linha a linha por material."
                       interpretation="Zero = Perfeita aderência. Negativo = Falta física ou sobra de consumo. Positivo = Sobra física ou falta de apontamento."
                       align="right"
@@ -948,7 +1027,7 @@ export const StockDailyClosingSection: React.FC<StockDailyClosingSectionProps> =
             <tbody className="divide-y divide-slate-100">
               {visibleLines.length === 0 && (
                 <tr>
-                  <td colSpan={10} className="py-8 text-center text-slate-500 text-xs">
+                  <td colSpan={13} className="py-8 text-center text-slate-500 text-xs">
                     Nenhum produto com movimentação nesta data.{' '}
                     {!showUnmovedGroup && unmovedLines.length > 0 && (
                       <button
@@ -1029,6 +1108,9 @@ export const StockDailyClosingSection: React.FC<StockDailyClosingSectionProps> =
                     <td className="py-2.5 px-2.5 text-right font-mono tabular-nums text-emerald-700 whitespace-nowrap">
                       {line.externalEntriesKg > 0 ? `+${formatStockQty(line.externalEntriesKg, line.unit)}` : '—'}
                     </td>
+                    <td className="py-2.5 px-2.5 text-right font-mono tabular-nums text-rose-700 font-semibold whitespace-nowrap">
+                      {(line.stockExitsKg || 0) > 0 ? `−${formatStockQty(line.stockExitsKg || 0, line.unit)}` : '—'}
+                    </td>
                     <td className="py-2.5 px-2.5 text-right font-mono tabular-nums text-cyan-800 whitespace-nowrap">
                       {line.systemRole === 'ecob_pendente'
                         ? line.machineFlowInKg > 0
@@ -1044,7 +1126,17 @@ export const StockDailyClosingSection: React.FC<StockDailyClosingSectionProps> =
                         : '—'}
                     </td>
                     <td className="py-2.5 px-2.5 text-right font-mono tabular-nums text-slate-800 whitespace-nowrap">
-                      {line.machineFlowOutKg > 0 ? `-${formatStockQty(line.machineFlowOutKg, line.unit)}` : '—'}
+                      <div>
+                        {line.machineFlowOutKg > 0 ? `-${formatStockQty(line.machineFlowOutKg, line.unit)}` : '—'}
+                      </div>
+                      {preview.tubeteConsumption.materialId &&
+                        line.materialId === preview.tubeteConsumption.materialId &&
+                        preview.tubeteConsumption.totalTubetes > 0 && (
+                          <div className="text-[9.5px] font-mono text-cyan-800 font-semibold mt-0.5">
+                            {preview.tubeteConsumption.totalTubetesVolumes.toLocaleString('pt-BR')} vol. +{' '}
+                            {preview.tubeteConsumption.totalTubetesEcoB.toLocaleString('pt-BR')} Eco B
+                          </div>
+                        )}
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums font-black text-[#003E58] bg-blue-50/40 whitespace-nowrap">
                       <span className={line.theoreticalFinalKg < 0 ? 'text-rose-600' : ''}>
@@ -1078,6 +1170,20 @@ export const StockDailyClosingSection: React.FC<StockDailyClosingSectionProps> =
                               : 'border-slate-200 bg-slate-50/60 focus:border-[#005A7D] focus:bg-white'
                           }`}
                         />
+                      )}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums font-bold text-indigo-900 bg-indigo-50/30 whitespace-nowrap">
+                      {formatStockQty(line.galpaoKg ?? Number((matObj?.galpaoQty ?? 0).toFixed(2)), line.unit)}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums font-black text-slate-900 bg-slate-50/70 whitespace-nowrap">
+                      {formatStockQty(
+                        Number(
+                          (
+                            (line.physicalCountKg !== null ? line.physicalCountKg : line.theoreticalFinalKg) +
+                            (line.galpaoKg ?? Number((matObj?.galpaoQty ?? 0).toFixed(2)))
+                          ).toFixed(2)
+                        ),
+                        line.unit
                       )}
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
@@ -1169,6 +1275,176 @@ export const StockDailyClosingSection: React.FC<StockDailyClosingSectionProps> =
           </div>
         </div>
       </div>
+
+      {/* CONFERÊNCIA DETALHADA DO CONSUMO DE TUBETE (VOLUMES + ECO B POR APONTAMENTO) */}
+      {selectedDate > STOCK_GLOBAL_CUTOFF_DATE &&
+        (preview.tubeteConsumption.totalTubetes > 0 || (tubeteActiveLine && tubeteActiveLine.initialKg > 0)) && (
+          <div className="bg-white rounded-2xl border border-cyan-200/90 shadow-2xs overflow-hidden">
+            <div className="px-4 py-3 bg-cyan-50/70 border-b border-cyan-200/80 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs font-black uppercase tracking-wider text-cyan-950">
+                    Conferência de Consumo de Tubete — Apontamentos do Período (Volumes + Eco B)
+                  </span>
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-mono font-black bg-cyan-900 text-white">
+                    −{formatStockQty(preview.tubeteConsumption.totalTubetes, 'un')}
+                  </span>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-mono font-bold bg-white text-cyan-900 border border-cyan-200">
+                    Volumes: {preview.tubeteConsumption.totalTubetesVolumes.toLocaleString('pt-BR')} un (
+                    {preview.tubeteConsumption.totalVolumes.toLocaleString('pt-BR')} vol) + Eco B:{' '}
+                    {preview.tubeteConsumption.totalTubetesEcoB.toLocaleString('pt-BR')} un
+                  </span>
+                  {preview.tubeteConsumption.totalManualComplements !== 0 && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-mono font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                      Compl.: {preview.tubeteConsumption.totalManualComplements > 0 ? '+' : ''}
+                      {formatStockQty(preview.tubeteConsumption.totalManualComplements, 'un')}
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] text-cyan-900/80 mt-0.5">
+                  Teórico do Tubete = Saldo inicial + Abastecimento − Total de tubete usado nos apontamentos{' '}
+                  {preview.productionPeriodFrom && preview.productionPeriodTo ? (
+                    <strong>
+                      (
+                      {preview.productionPeriodFrom === preview.productionPeriodTo
+                        ? formatDateBR(preview.productionPeriodTo)
+                        : `${formatDateBR(preview.productionPeriodFrom)} a ${formatDateBR(preview.productionPeriodTo)}`}
+                      )
+                    </strong>
+                  ) : null}
+                  . Item em unidades (<strong>un</strong>) — fora do balanço de massa em kg.
+                </p>
+              </div>
+              {tubeteActiveLine && (
+                <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono bg-white/90 border border-cyan-200 rounded-xl px-3 py-2 shrink-0">
+                  <span className="text-slate-600">
+                    Inicial: <strong className="text-slate-900">{formatStockQty(tubeteActiveLine.initialKg, 'un')}</strong>
+                  </span>
+                  <span className="text-slate-300">|</span>
+                  <span className="text-emerald-700">
+                    Entr.: <strong>+{formatStockQty(tubeteActiveLine.externalEntriesKg, 'un')}</strong>
+                  </span>
+                  {(tubeteActiveLine.stockExitsKg || 0) > 0 && (
+                    <>
+                      <span className="text-slate-300">|</span>
+                      <span className="text-rose-700">
+                        Saídas: <strong>−{formatStockQty(tubeteActiveLine.stockExitsKg || 0, 'un')}</strong>
+                      </span>
+                    </>
+                  )}
+                  <span className="text-slate-300">|</span>
+                  <span className="text-amber-700">
+                    Consumo: <strong>−{formatStockQty(tubeteActiveLine.machineFlowOutKg, 'un')}</strong>
+                  </span>
+                  <span className="text-slate-300">|</span>
+                  <span className="text-[#003E58]">
+                    Teórico: <strong className="font-black">{formatStockQty(tubeteActiveLine.theoreticalFinalKg, 'un')}</strong>
+                  </span>
+                  {tubeteActiveLine.physicalCountKg !== null && (
+                    <>
+                      <span className="text-slate-300">|</span>
+                      <span className="text-slate-900">
+                        Físico: <strong className="font-black">{formatStockQty(tubeteActiveLine.physicalCountKg, 'un')}</strong>
+                      </span>
+                    </>
+                  )}
+                  {tubeteActiveLine.differenceKg !== null && (
+                    <>
+                      <span className="text-slate-300">|</span>
+                      <span
+                        className={
+                          tubeteActiveLine.status === 'critico'
+                            ? 'text-rose-700 font-black'
+                            : tubeteActiveLine.status === 'atencao'
+                              ? 'text-amber-700 font-black'
+                              : 'text-emerald-700 font-black'
+                        }
+                      >
+                        Dif.: {tubeteActiveLine.differenceKg > 0 ? '+' : ''}
+                        {formatStockQty(tubeteActiveLine.differenceKg, 'un')}
+                      </span>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {preview.tubeteConsumption.entries.length === 0 ? (
+              <div className="p-4 text-xs text-slate-500 text-center">
+                Nenhum apontamento com consumo de tubete registrado na janela de produção deste fechamento.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse min-w-[780px] text-xs">
+                  <thead>
+                    <tr className="bg-slate-50/80 border-b border-slate-200 text-[10px] font-black uppercase tracking-wider text-slate-500">
+                      <th className="py-2.5 px-3.5">Data Prod.</th>
+                      <th className="py-2.5 px-3">Máquina / Turno</th>
+                      <th className="py-2.5 px-3">Operador</th>
+                      <th className="py-2.5 px-3">Lote Tubete</th>
+                      <th className="py-2.5 px-3 text-right">Volumes</th>
+                      <th className="py-2.5 px-3 text-right">Tubete Volumes</th>
+                      <th className="py-2.5 px-3 text-right">Tubete Eco B</th>
+                      <th className="py-2.5 px-3.5 text-right bg-cyan-50/60 text-cyan-950 font-black">
+                        Total Tubete
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {preview.tubeteConsumption.entries.map((item) => (
+                      <tr key={item.entryId} className="hover:bg-slate-50/70">
+                        <td className="py-2 px-3.5 font-mono font-bold text-slate-800 whitespace-nowrap">
+                          {formatDateBR(item.date)}
+                        </td>
+                        <td className="py-2 px-3 whitespace-nowrap">
+                          <span className="font-bold text-slate-900">{item.machine}</span>
+                          <span className="text-slate-400 mx-1">·</span>
+                          <span className="text-slate-600">{item.shift}</span>
+                        </td>
+                        <td className="py-2 px-3 text-slate-700">{item.operator}</td>
+                        <td className="py-2 px-3 font-mono text-[11px] text-slate-600 whitespace-nowrap">
+                          {item.tubeteLot || '—'}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                          {item.volumesCount.toLocaleString('pt-BR')} vol
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono tabular-nums font-semibold text-slate-800 whitespace-nowrap">
+                          {formatStockQty(item.tubetesVolumes, 'un')}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono tabular-nums font-semibold text-amber-800 whitespace-nowrap">
+                          {formatStockQty(item.tubetesEcoB, 'un')}
+                        </td>
+                        <td className="py-2 px-3.5 text-right font-mono tabular-nums font-black text-cyan-950 bg-cyan-50/40 whitespace-nowrap">
+                          {formatStockQty(item.totalTubetes, 'un')}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr className="bg-cyan-50/60 border-t-2 border-cyan-200 font-black text-cyan-950">
+                      <td colSpan={4} className="py-2.5 px-3.5 text-[11px] uppercase tracking-wider">
+                        Total Descontado ({preview.tubeteConsumption.entries.length} apontamento
+                        {preview.tubeteConsumption.entries.length > 1 ? 's' : ''})
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                        {preview.tubeteConsumption.totalVolumes.toLocaleString('pt-BR')} vol
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                        {formatStockQty(preview.tubeteConsumption.totalTubetesVolumes, 'un')}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-amber-900">
+                        {formatStockQty(preview.tubeteConsumption.totalTubetesEcoB, 'un')}
+                      </td>
+                      <td className="py-2.5 px-3.5 text-right font-mono tabular-nums text-sm">
+                        −{formatStockQty(preview.tubeteConsumption.totalTubetes, 'un')}
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
 
       {/* Histórico de Reaberturas do dia (se houver) */}
       {existingClosing && existingClosing.reopenHistory && existingClosing.reopenHistory.length > 0 && (

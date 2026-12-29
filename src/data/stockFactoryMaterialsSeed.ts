@@ -446,10 +446,13 @@ export function mergeFactorySeedMaterialsIdempotent(existing: StockMaterial[]): 
     if (codeKey) {
       existingByCode.set(codeKey, item);
     }
-    const targetCode =
-      (codeKey && LEGACY_CODE_REMAP[codeKey]) ||
-      LEGACY_ID_TO_CODE_REMAP[item.id] ||
-      undefined;
+    const isLogisticsItem =
+      item.origin === 'logistica_excel' || (item.id || '').startsWith('mat-log-');
+    const targetCode = isLogisticsItem
+      ? undefined
+      : (codeKey && LEGACY_CODE_REMAP[codeKey]) ||
+        LEGACY_ID_TO_CODE_REMAP[item.id] ||
+        undefined;
     if (targetCode) {
       const targetUpper = targetCode.toUpperCase();
       if (Array.isArray(item.lots) && item.lots.length > 0) {
@@ -562,6 +565,9 @@ function resolveTargetMaterial(
   });
 
   const cleanCode = (materialCode || '').trim().toUpperCase();
+  if (cleanCode && byCode.has(cleanCode)) {
+    return byCode.get(cleanCode);
+  }
   if (cleanCode && LEGACY_CODE_REMAP[cleanCode]) {
     const mapped = byCode.get(LEGACY_CODE_REMAP[cleanCode].toUpperCase());
     if (mapped) return mapped;
@@ -569,9 +575,6 @@ function resolveTargetMaterial(
   if (materialId && LEGACY_ID_TO_CODE_REMAP[materialId]) {
     const mapped = byCode.get(LEGACY_ID_TO_CODE_REMAP[materialId].toUpperCase());
     if (mapped) return mapped;
-  }
-  if (cleanCode && byCode.has(cleanCode)) {
-    return byCode.get(cleanCode);
   }
   if (materialId && byId.has(materialId)) {
     return byId.get(materialId);

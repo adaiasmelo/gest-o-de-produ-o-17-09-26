@@ -4,6 +4,7 @@ import {
   LayoutDashboard,
   Package,
   ArrowDownToLine,
+  ArrowUpFromLine,
   Factory,
   Split,
   Recycle,
@@ -20,6 +21,11 @@ import {
   Layers,
   X,
   Truck,
+  FileSpreadsheet,
+  Building2,
+  Warehouse,
+  Table2,
+  LayoutGrid,
 } from 'lucide-react';
 import { ProductionEntry, StockManagementPermissions } from '../types';
 import {
@@ -43,6 +49,7 @@ import {
   saveStockConsumptionComplements,
   saveStockEntries,
   saveStockEremaRecords,
+  saveStockLogisticsImports,
   saveStockMaterials,
   saveStockOutputComplements,
   subscribeStockRealtime,
@@ -54,6 +61,7 @@ import {
   formatPct,
   formatStockQty,
   getLocalIsoDate,
+  reconcileClosedDaysTubeteConsumption,
   STOCK_GLOBAL_CUTOFF_DATE,
 } from '../utils/stockManagementCalculations';
 import { StockCatalogSection } from './stock/StockCatalogSection';
@@ -63,6 +71,12 @@ import { StockConsumptionAndOutputsSection } from './stock/StockConsumptionAndOu
 import { StockDailyClosingSection } from './stock/StockDailyClosingSection';
 import { StockHistoryAndComplianceSection } from './stock/StockHistoryAndComplianceSection';
 import { StockInfoTooltip } from './stock/StockInfoTooltip';
+import { QuickMovementMode, StockQuickMovementModal } from './stock/StockQuickMovementModal';
+import { StockLogisticsExcelModal } from './stock/StockLogisticsExcelModal';
+import {
+  applyLogisticsImportToMaterials,
+  LogisticsImportPreview,
+} from '../utils/logisticsExcelParser';
 
 export type StockSubSection =
   | 'overview'
@@ -95,10 +109,17 @@ export const StockManagementTab: React.FC<StockManagementTabProps> = ({
   const [activeSub, setActiveSub] = useState<StockSubSection>('overview');
   const [isSyncing, setIsSyncing] = useState(false);
   const [closingTargetDate, setClosingTargetDate] = useState<string | undefined>(undefined);
+  const [quickMovementModal, setQuickMovementModal] = useState<{
+    open: boolean;
+    mode: QuickMovementMode;
+  }>({ open: false, mode: 'entrada' });
+  const [isLogisticsModalOpen, setIsLogisticsModalOpen] = useState(false);
+  const [logisticsFeedbackBanner, setLogisticsFeedbackBanner] = useState<string | null>(null);
 
-  // Busca e filtro na Visão Geral (297 itens)
+  // Busca, filtro e modo de exibição na Visão Geral
   const [overviewSearch, setOverviewSearch] = useState('');
   const [overviewScope, setOverviewScope] = useState<'favorites' | 'with_activity' | 'all'>('favorites');
+  const [overviewViewMode, setOverviewViewMode] = useState<'table' | 'cards'>('table');
 
   // Permissões granulares efetivas
   const canEdit = !isReadOnlyAccount && (isAdmin || stockPermissions?.manageEntries !== false);
@@ -129,6 +150,33 @@ export const StockManagementTab: React.FC<StockManagementTabProps> = ({
       if (unsub) unsub();
     };
   }, [syncRemote]);
+
+  // Reconcilia de forma idempotente apenas a linha de Tubete em fechamentos já salvos (>= 29/12)
+  // que ainda estavam com consumo zerado antes da integração dos tubetes dos apontamentos.
+  // Não altera nenhum outro material nem o balanço de massa em kg.
+  useEffect(() => {
+    if (!productionData?.length || !dataset.closings?.length || !dataset.materials?.length) return;
+    const { closings: reconciledClosings, changed } = reconcileClosedDaysTubeteConsumption(
+      dataset.closings,
+      dataset.materials,
+      productionData,
+      dataset.consumptionComplements,
+      dataset.config
+    );
+    if (changed) {
+      saveStockClosings(reconciledClosings);
+      setDataset((prev) => ({
+        ...prev,
+        closings: reconciledClosings,
+      }));
+    }
+  }, [
+    productionData,
+    dataset.closings,
+    dataset.materials,
+    dataset.consumptionComplements,
+    dataset.config,
+  ]);
 
   const appendAudit = useCallback(
     (
@@ -266,13 +314,25 @@ export const StockManagementTab: React.FC<StockManagementTabProps> = ({
         }
       }
 
+      const isSaida = entry.type === 'saida_estoque';
+      const auditAction: StockAuditEntry['action'] = isSaida
+        ? isNew
+          ? 'saida_criada'
+          : 'saida_editada'
+        : isNew
+          ? 'entrada_criada'
+          : 'entrada_editada';
+      const signedQtyLabel = isSaida
+        ? `-${formatStockQty(Math.abs(entry.quantityKg), entry.unitSnapshot)}`
+        : `${entry.quantityKg > 0 ? '+' : ''}${formatStockQty(entry.quantityKg, entry.unitSnapshot)}`;
+
       const nextLogs = appendAudit(
         prev.auditLogs,
-        isNew ? 'entrada_criada' : 'entrada_editada',
+        auditAction,
         entry.id,
         entry.materialNameSnapshot,
-        `${formatDateBR(entry.date)} · ${entry.type} · ${formatStockQty(entry.quantityKg, entry.unitSnapshot)}${
-          entry.reason ? ` · Motivo: ${entry.reason}` : ''
+        `${formatDateBR(entry.date)} · ${isSaida ? 'SAÍDA' : entry.type} · ${signedQtyLabel}${
+          entry.reason ? ` · ${isSaida ? 'Destino/Motivo' : 'Motivo'}: ${entry.reason}` : ''
         }`
       );
       return { ...prev, entries: nextEntries, materials: nextMaterials, auditLogs: nextLogs };
@@ -283,12 +343,16 @@ export const StockManagementTab: React.FC<StockManagementTabProps> = ({
     setDataset((prev) => {
       const nextEntries = prev.entries.filter((e) => e.id !== entry.id);
       saveStockEntries(nextEntries);
+      const isSaida = entry.type === 'saida_estoque';
       const nextLogs = appendAudit(
         prev.auditLogs,
-        'entrada_excluida',
+        isSaida ? 'saida_excluida' : 'entrada_excluida',
         entry.id,
         entry.materialNameSnapshot,
-        `${formatDateBR(entry.date)} · ${entry.type} · ${formatStockQty(entry.quantityKg, entry.unitSnapshot)}`
+        `${formatDateBR(entry.date)} · ${isSaida ? 'SAÍDA' : entry.type} · ${isSaida ? '-' : ''}${formatStockQty(
+          Math.abs(entry.quantityKg),
+          entry.unitSnapshot
+        )}`
       );
       return { ...prev, entries: nextEntries, auditLogs: nextLogs };
     });
@@ -303,7 +367,7 @@ export const StockManagementTab: React.FC<StockManagementTabProps> = ({
         'consumo_complemento_criado',
         item.id,
         item.materialNameSnapshot,
-        `${formatDateBR(item.date)} · ${item.machine} · ${formatKg(item.quantityKg)} · Motivo: ${item.reason}`
+        `${formatDateBR(item.date)} · ${item.machine} · ${formatStockQty(item.quantityKg, item.unitSnapshot)} · Motivo: ${item.reason}`
       );
       return { ...prev, consumptionComplements: next, auditLogs: nextLogs };
     });
@@ -318,7 +382,7 @@ export const StockManagementTab: React.FC<StockManagementTabProps> = ({
         'consumo_complemento_excluido',
         item.id,
         item.materialNameSnapshot,
-        `${formatDateBR(item.date)} · ${formatKg(item.quantityKg)}`
+        `${formatDateBR(item.date)} · ${formatStockQty(item.quantityKg, item.unitSnapshot)}`
       );
       return { ...prev, consumptionComplements: next, auditLogs: nextLogs };
     });
@@ -444,6 +508,38 @@ export const StockManagementTab: React.FC<StockManagementTabProps> = ({
     });
   };
 
+  const handleConfirmLogisticsImport = (preview: LogisticsImportPreview) => {
+    setDataset((prev) => {
+      const { materials: nextMaterials, importRecord } = applyLogisticsImportToMaterials({
+        existingMaterials: prev.materials,
+        preview,
+        currentUserName,
+      });
+      const nextImports = [importRecord, ...(prev.logisticsImports || [])].slice(0, 200);
+      saveStockMaterials(nextMaterials);
+      saveStockLogisticsImports(nextImports);
+
+      const nextLogs = appendAudit(
+        prev.auditLogs,
+        'logistica_excel_importado',
+        importRecord.id,
+        `Logística ${formatDateBR(importRecord.countDate)} (${importRecord.sheetName})`,
+        `Arquivo: ${importRecord.fileName} · ${importRecord.updatedCount} atualizados, ${importRecord.createdCount} novos · Matriz: ${formatKg(importRecord.totalMatrizKg)} · Galpão DEP:401: ${formatKg(importRecord.totalGalpaoKg)}`
+      );
+
+      return {
+        ...prev,
+        materials: nextMaterials,
+        logisticsImports: nextImports,
+        auditLogs: nextLogs,
+      };
+    });
+
+    setLogisticsFeedbackBanner(
+      `Carga da logística (${formatDateBR(preview.countDate)} · aba ${preview.sheetName}) gravada: ${preview.updatedCount} item(ns) atualizado(s), ${preview.createdCount} novo(s) cadastrado(s) · Matriz ${formatKg(preview.totalMatrizKg)} | Galpão DEP:401 ${formatKg(preview.totalGalpaoKg)}.`
+    );
+  };
+
   // =========================================================================
   // RESUMO GERAL & ESTOQUE ATUAL POR MATERIAL
   // =========================================================================
@@ -455,10 +551,23 @@ export const StockManagementTab: React.FC<StockManagementTabProps> = ({
   const currentStockByMaterialId = useMemo(() => {
     const map: Record<string, number> = {};
     overview.materialKpis.forEach((k) => {
-      map[k.material.id] = k.currentKg;
+      map[k.material.id] = k.matrizKg;
     });
     return map;
   }, [overview.materialKpis]);
+
+  const stockByLocationByMaterialId = useMemo(() => {
+    const map: Record<string, { matriz: number; galpao: number; total: number }> = {};
+    overview.materialKpis.forEach((k) => {
+      map[k.material.id] = { matriz: k.matrizKg, galpao: k.galpaoKg, total: k.totalKg };
+    });
+    return map;
+  }, [overview.materialKpis]);
+
+  const latestLogisticsImport = useMemo(() => {
+    const list = dataset.logisticsImports || [];
+    return list.length > 0 ? list[0] : null;
+  }, [dataset.logisticsImports]);
 
   const filteredOverviewCards = useMemo(() => {
     const q = overviewSearch.trim().toLowerCase();
@@ -468,14 +577,21 @@ export const StockManagementTab: React.FC<StockManagementTabProps> = ({
       }
       if (overviewScope === 'favorites') return !!k.material.isFavorite;
       if (overviewScope === 'with_activity') {
-        return Math.abs(k.currentKg) > 0.001 || k.activeLotsCount > 0 || k.belowMin || k.negative;
+        return (
+          Math.abs(k.matrizKg) > 0.001 ||
+          Math.abs(k.galpaoKg) > 0.001 ||
+          Math.abs(k.totalKg) > 0.001 ||
+          k.activeLotsCount > 0 ||
+          k.belowMin ||
+          k.negative
+        );
       }
       return true;
     });
     return [...list].sort(
       (a, b) =>
         Number(!!b.material.isFavorite) - Number(!!a.material.isFavorite) ||
-        Math.abs(b.currentKg) - Math.abs(a.currentKg) ||
+        Math.abs(b.totalKg) - Math.abs(a.totalKg) ||
         (a.material.code || '').localeCompare(b.material.code || '', 'pt-BR')
     );
   }, [overview.materialKpis, overviewSearch, overviewScope]);
@@ -487,13 +603,23 @@ export const StockManagementTab: React.FC<StockManagementTabProps> = ({
         ? { label: 'ATENÇÃO · PENDÊNCIAS', cls: 'bg-amber-500/20 text-amber-100 border-amber-300/50', icon: <AlertTriangle size={14} className="text-amber-300" /> }
         : { label: 'CRÍTICO · VERIFICAR', cls: 'bg-rose-500/25 text-rose-100 border-rose-300/60', icon: <XCircle size={14} className="text-rose-300" /> };
 
+  const activeMovementsCount = useMemo(
+    () => (dataset.entries || []).filter((e) => (e.date || '').slice(0, 10) >= STOCK_GLOBAL_CUTOFF_DATE).length,
+    [dataset.entries]
+  );
+
   const SUB_TABS: Array<{ id: StockSubSection; label: string; icon: React.ReactNode; badge?: string }> = [
     { id: 'overview', label: 'Visão Geral', icon: <LayoutDashboard size={14} /> },
     { id: 'replenishment', label: 'Abastecimento Estoque', icon: <Truck size={14} /> },
     { id: 'catalog', label: 'Cadastro', icon: <Package size={14} />, badge: String(dataset.materials.length) },
-    { id: 'entries', label: 'Entradas', icon: <ArrowDownToLine size={14} /> },
+    {
+      id: 'entries',
+      label: 'Entradas & Saídas',
+      icon: <ArrowDownToLine size={14} />,
+      badge: activeMovementsCount > 0 ? String(activeMovementsCount) : undefined,
+    },
     { id: 'consumption', label: 'Consumo Máq.', icon: <Factory size={14} /> },
-    { id: 'outputs', label: 'Saídas', icon: <Split size={14} /> },
+    { id: 'outputs', label: 'Saídas Prod.', icon: <Split size={14} /> },
     { id: 'erema', label: 'EREMA', icon: <Recycle size={14} /> },
     { id: 'closing', label: 'Contagem & Fechamento', icon: <Scale size={14} /> },
     { id: 'history', label: 'Histórico', icon: <History size={14} /> },
@@ -525,6 +651,37 @@ export const StockManagementTab: React.FC<StockManagementTabProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {canEdit && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setIsLogisticsModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#C5F028] hover:bg-[#d2f74b] text-[#003E58] border border-[#e3ff7a] text-xs font-black uppercase tracking-wider shadow-sm transition-all cursor-pointer active:scale-[0.98]"
+                  title="Carregar planilha .xlsx de contagem diária da logística (Matriz × Galpão DEP:401)"
+                >
+                  <FileSpreadsheet size={15} />
+                  <span>CARREGAR EXCEL DA LOGÍSTICA</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQuickMovementModal({ open: true, mode: 'entrada' })}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 border border-emerald-300 text-xs font-black uppercase tracking-wider shadow-sm transition-all cursor-pointer active:scale-[0.98]"
+                  title="Registrar entrada de material na fábrica (abastecimento novo ou retorno do galpão)"
+                >
+                  <ArrowDownToLine size={15} />
+                  <span>ENTRADA</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQuickMovementModal({ open: true, mode: 'saida' })}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-500 hover:bg-rose-400 text-white border border-rose-300 text-xs font-black uppercase tracking-wider shadow-sm transition-all cursor-pointer active:scale-[0.98]"
+                  title="Registrar saída de material da fábrica (transferência para o galpão ou retirada)"
+                >
+                  <ArrowUpFromLine size={15} />
+                  <span>SAÍDA</span>
+                </button>
+              </>
+            )}
             <div className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-black uppercase tracking-wider ${statusPill.cls}`}>
               {statusPill.icon}
               <span>{statusPill.label}</span>
@@ -576,11 +733,128 @@ export const StockManagementTab: React.FC<StockManagementTabProps> = ({
         </div>
       </div>
 
+      {/* BANNER DE CONFIRMAÇÃO DA CARGA DA LOGÍSTICA */}
+      {logisticsFeedbackBanner && (
+        <div className="rounded-xl bg-emerald-50 border border-emerald-300 px-4 py-3 flex items-center justify-between gap-3 text-xs text-emerald-950 shadow-2xs">
+          <div className="flex items-center gap-2 font-semibold">
+            <CheckCircle2 size={16} className="text-emerald-600 shrink-0" />
+            <span>{logisticsFeedbackBanner}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setLogisticsFeedbackBanner(null)}
+            className="p-1 rounded-lg hover:bg-emerald-100 text-emerald-700 cursor-pointer shrink-0"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
       {/* =================================================================== */}
       {/* SEÇÃO 1: VISÃO GERAL                                                */}
       {/* =================================================================== */}
       {activeSub === 'overview' && (
         <div className="space-y-4">
+          {/* RESUMO POR LOCAL: MATRIZ × GALPÃO (DEP:401) × TOTAL GERAL */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="bg-white rounded-2xl border border-emerald-200 p-4 shadow-2xs">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-black uppercase tracking-wider text-emerald-800 flex items-center gap-1.5">
+                  <Building2 size={13} /> Estoque MATRIZ — Fábrica (kg)
+                </span>
+                <StockInfoTooltip
+                  title="Estoque MATRIZ (Fábrica)"
+                  description="Saldo físico consolidado em kg armazenado dentro da fábrica (Matriz). Itens em unidade (ex.: Tubete) são exibidos separadamente."
+                  calculation="Último fechamento ou última carga Excel da logística (coluna MATRIZ) + Entradas − Saídas − Consumo D-1 + EREMA."
+                  source="Contagem física / Excel da Logística (coluna MATRIZ)"
+                  align="left"
+                />
+              </div>
+              <div className="text-2xl font-mono tabular-nums font-black text-emerald-900 mt-1">
+                {formatKg(overview.totalMatrizStockKg)}
+              </div>
+              {overview.nonKgActiveItems.some((i) => i.matrizQty > 0) && (
+                <span className="text-[11px] font-mono font-bold text-emerald-700 block mt-0.5">
+                  +{' '}
+                  {overview.nonKgActiveItems
+                    .filter((i) => i.matrizQty > 0)
+                    .map((i) => `${formatStockQty(i.matrizQty, i.unit)} (${i.name.split(' ')[0]})`)
+                    .join(' · ')}
+                </span>
+              )}
+              <span className="text-[10px] text-slate-500 block mt-0.5">
+                {latestLogisticsImport
+                  ? `Última carga logística: ${formatDateBR(latestLogisticsImport.countDate)} (${latestLogisticsImport.sheetName})`
+                  : overview.latestClosing
+                    ? `Base oficial ${formatDateBR(overview.latestClosing.date)}`
+                    : 'Aguardando contagem inicial'}
+              </span>
+            </div>
+
+            <div className="bg-white rounded-2xl border border-indigo-200 p-4 shadow-2xs">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-black uppercase tracking-wider text-indigo-800 flex items-center gap-1.5">
+                  <Warehouse size={13} /> Estoque GALPÃO — DEP:401 (kg)
+                </span>
+                <StockInfoTooltip
+                  title="Estoque GALPÃO (DEP:401)"
+                  description="Saldo consolidado em kg armazenado no depósito externo Galpão (DEP:401), atualizado a cada carga diária do Excel da logística."
+                  calculation="Soma em kg da coluna GALPÃO DEP:401 de todos os materiais controlados em massa."
+                  source="Excel diário da logística (coluna GALPÃO DEP:401)"
+                  align="center"
+                />
+              </div>
+              <div className="text-2xl font-mono tabular-nums font-black text-indigo-900 mt-1">
+                {formatKg(overview.totalGalpaoStockKg)}
+              </div>
+              {overview.nonKgActiveItems.some((i) => i.galpaoQty > 0) && (
+                <span className="text-[11px] font-mono font-bold text-indigo-700 block mt-0.5">
+                  +{' '}
+                  {overview.nonKgActiveItems
+                    .filter((i) => i.galpaoQty > 0)
+                    .map((i) => `${formatStockQty(i.galpaoQty, i.unit)} (${i.name.split(' ')[0]})`)
+                    .join(' · ')}
+                </span>
+              )}
+              <span className="text-[10px] text-slate-500 block mt-0.5">
+                {latestLogisticsImport
+                  ? `Atualizado via ${latestLogisticsImport.fileName}`
+                  : 'Carregue o Excel da logística para popular DEP:401'}
+              </span>
+            </div>
+
+            <div className="bg-gradient-to-br from-[#003E58] to-[#005A7D] text-white rounded-2xl border border-[#005A7D] p-4 shadow-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-black uppercase tracking-wider text-[#C5F028] flex items-center gap-1.5">
+                  <Boxes size={13} /> Total Geral (Matriz + Galpão)
+                </span>
+                {latestLogisticsImport && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveSub('history')}
+                    className="text-[10px] font-bold text-cyan-100 hover:text-white underline cursor-pointer"
+                  >
+                    Histórico cargas ({(dataset.logisticsImports || []).length})
+                  </button>
+                )}
+              </div>
+              <div className="text-2xl font-mono tabular-nums font-black text-white mt-1">
+                {formatKg(overview.totalCombinedStockKg)}
+              </div>
+              {overview.nonKgActiveItems.length > 0 && (
+                <span className="text-[11px] font-mono font-bold text-[#C5F028] block mt-0.5">
+                  +{' '}
+                  {overview.nonKgActiveItems
+                    .map((i) => `${formatStockQty(i.totalQty, i.unit)} (${i.name.split(' ')[0]})`)
+                    .join(' · ')}
+                </span>
+              )}
+              <span className="text-[10px] text-cyan-100/90 block mt-0.5">
+                Consolidado Matriz + Galpão DEP:401 (itens em un fora do total kg)
+              </span>
+            </div>
+          </div>
+
           {/* Alertas Ativos */}
           {overview.alerts.length > 0 && (
             <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs space-y-2">
@@ -646,32 +920,28 @@ export const StockManagementTab: React.FC<StockManagementTabProps> = ({
             <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
               <div className="flex items-center justify-between">
                 <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 block">
-                  Estoque Atual Total (kg)
+                  Estoque Matriz (kg)
                 </span>
                 <StockInfoTooltip
-                  title="Estoque Atual Total (kg)"
-                  description="Soma consolidada em kg de todas as matérias-primas e materiais controlados em massa (itens em unidade, como Tubete, são exibidos separadamente e não entram na soma em kg)."
-                  calculation="Saldo inicial oficial (28/12) / Último fechamento físico + Entradas posteriores − Consumo da produção (a partir de 29/12, usando produção do dia anterior) + Retornos EREMA."
-                  source="Último fechamento oficial auditado acrescido de movimentações e apontamentos integrados."
-                  interpretation="Representa a massa física total controlada em kg. Itens por unidade (ex.: Tubete em un) aparecem indicados à parte."
+                  title="Estoque Matriz (Fábrica)"
+                  description="Soma consolidada em kg das matérias-primas e materiais na Matriz (fábrica). Itens em unidade (ex.: Tubete) não entram na soma em kg."
+                  calculation="Saldo inicial oficial (28/12) / Último fechamento ou carga logística + Entradas − Saídas − Consumo D-1 + EREMA."
+                  source="Fechamento oficial / Excel da logística"
+                  interpretation="Para ver Matriz + Galpão DEP:401 somados, confira o card Total Geral acima."
                   align="left"
                 />
               </div>
               <div className="text-xl font-mono tabular-nums font-black text-[#003E58] mt-1">
-                {formatKg(overview.totalCurrentStockKg)}
+                {formatKg(overview.totalMatrizStockKg)}
               </div>
-              <span className="text-[10px] text-slate-500 block">
-                {overview.latestClosing
-                  ? overview.latestClosing.date === STOCK_GLOBAL_CUTOFF_DATE && getLocalIsoDate(0) <= STOCK_GLOBAL_CUTOFF_DATE
-                    ? `Saldo inicial oficial ${formatDateBR(overview.latestClosing.date)}`
-                    : `Base ${formatDateBR(overview.latestClosing.date)} + mov.`
-                  : 'Aguardando contagem inicial'}
+              <span className="text-[10px] text-indigo-700 font-semibold block">
+                Galpão DEP:401: {formatKg(overview.totalGalpaoStockKg)}
               </span>
               {overview.nonKgActiveItems.length > 0 && (
                 <span className="text-[10px] font-mono font-bold text-[#005A7D] block mt-0.5">
                   +{' '}
                   {overview.nonKgActiveItems
-                    .map((i) => `${formatStockQty(i.qty, i.unit)} (${i.name.split(' ')[0]})`)
+                    .map((i) => `${formatStockQty(i.matrizQty, i.unit)} (${i.name.split(' ')[0]})`)
                     .join(' · ')}
                 </span>
               )}
@@ -680,21 +950,27 @@ export const StockManagementTab: React.FC<StockManagementTabProps> = ({
             <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
               <div className="flex items-center justify-between">
                 <span className="text-[10px] font-black uppercase tracking-wider text-emerald-700 block">
-                  Entradas Externas (Mês)
+                  Entradas / Saídas Estoque
                 </span>
                 <StockInfoTooltip
-                  title="Entradas Externas (Mês)"
-                  description="Total acumulado em kg de matéria-prima e insumos recebidos de fornecedores externos no mês corrente."
-                  calculation="Soma de todas as entradas do tipo 'Compra Externa' registradas na aba Entradas no período."
-                  source="Aba Entradas / Notas Fiscais e Lotes recebidos"
-                  interpretation="Alimenta o Estoque Inicial nos balanços de massa e justifica o aumento do saldo disponível para as máquinas."
+                  title="Entradas e Saídas de Estoque"
+                  description="Total acumulado em kg de entradas na fábrica (abastecimento novo / retorno do galpão) e saídas (transferência fábrica → galpão / retiradas) a partir de 28/12."
+                  calculation="Entradas (+) somam no saldo/teórico; Saídas (−) subtraem do saldo/teórico no fechamento."
+                  source="Botões ENTRADA / SAÍDA e aba Entradas & Saídas"
+                  interpretation="Permite controlar tanto recebimentos quanto transferências fábrica ↔ galpão."
                   align="left"
                 />
               </div>
               <div className="text-xl font-mono tabular-nums font-black text-emerald-800 mt-1">
-                {formatKg(overview.totalExternalEntriesKg)}
+                +{formatKg(overview.totalExternalEntriesKg)}
               </div>
-              <span className="text-[10px] text-slate-500">Compras / recebimentos</span>
+              {overview.totalStockExitsKg > 0 ? (
+                <span className="text-[10px] font-mono font-bold text-rose-700 block">
+                  Saídas/Galpão: −{formatKg(overview.totalStockExitsKg)}
+                </span>
+              ) : (
+                <span className="text-[10px] text-slate-500">Abastecimento / retorno galpão</span>
+              )}
             </div>
 
             <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs">
@@ -1027,6 +1303,29 @@ export const StockManagementTab: React.FC<StockManagementTabProps> = ({
                     Todos ({overview.materialKpis.length})
                   </button>
                 </div>
+
+                <div className="inline-flex rounded-xl border border-slate-200 p-0.5 bg-slate-50 text-[11px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setOverviewViewMode('table')}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg cursor-pointer transition-colors ${
+                      overviewViewMode === 'table' ? 'bg-slate-800 text-white' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                    title="Exibir em tabela com colunas Matriz, Galpão (DEP:401) e Total"
+                  >
+                    <Table2 size={12} /> Tabela
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOverviewViewMode('cards')}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg cursor-pointer transition-colors ${
+                      overviewViewMode === 'cards' ? 'bg-slate-800 text-white' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                    title="Exibir em cartões"
+                  >
+                    <LayoutGrid size={12} /> Cards
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -1036,89 +1335,196 @@ export const StockManagementTab: React.FC<StockManagementTabProps> = ({
               </div>
             ) : (
               <>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  {filteredOverviewCards.slice(0, 48).map((kpi) => (
-                    <div
-                      key={kpi.material.id}
-                      className={`p-3.5 rounded-xl border transition-all ${
-                        kpi.negative
-                          ? 'bg-rose-50/70 border-rose-200'
-                          : kpi.belowMin
-                            ? 'bg-amber-50/70 border-amber-200'
-                            : 'bg-slate-50/60 border-slate-200/90 hover:border-[#005A7D]/40'
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1">
-                            {kpi.material.isFavorite && (
-                              <Star size={11} className="text-amber-500 fill-amber-400 shrink-0" />
-                            )}
-                            <span className="font-mono text-[10px] font-bold text-[#005A7D] truncate">
-                              {kpi.material.code || 'Sem código'}
+                {overviewViewMode === 'table' ? (
+                  <div className="rounded-xl border border-slate-200 overflow-hidden">
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-xs min-w-[780px]">
+                        <thead>
+                          <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-black uppercase tracking-wider text-slate-500">
+                            <th className="py-2.5 px-3">Código</th>
+                            <th className="py-2.5 px-3">Material / Descrição</th>
+                            <th className="py-2.5 px-3">Categoria</th>
+                            <th className="py-2.5 px-3 text-right bg-emerald-50/70 text-emerald-900">
+                              Matriz (Fábrica)
+                            </th>
+                            <th className="py-2.5 px-3 text-right bg-indigo-50/70 text-indigo-900">
+                              Galpão (DEP:401)
+                            </th>
+                            <th className="py-2.5 px-3 text-right bg-slate-100 text-slate-900">
+                              Total Geral
+                            </th>
+                            <th className="py-2.5 px-3">Origem / Base</th>
+                            <th className="py-2.5 px-3 text-center">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {filteredOverviewCards.slice(0, 80).map((kpi) => (
+                            <tr
+                              key={kpi.material.id}
+                              className={
+                                kpi.negative
+                                  ? 'bg-rose-50/50 hover:bg-rose-50'
+                                  : kpi.belowMin
+                                    ? 'bg-amber-50/40 hover:bg-amber-50'
+                                    : 'hover:bg-slate-50/80'
+                              }
+                            >
+                              <td className="py-2.5 px-3 font-mono font-bold text-[#005A7D] whitespace-nowrap">
+                                <div className="flex items-center gap-1">
+                                  {kpi.material.isFavorite && (
+                                    <Star size={11} className="text-amber-500 fill-amber-400 shrink-0" />
+                                  )}
+                                  <span>{kpi.material.code || '—'}</span>
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-3">
+                                <div className="font-bold text-slate-900">{kpi.material.name}</div>
+                                {(kpi.material.lots || []).filter((l) => l.status === 'ativo' || l.status === 'em_uso').length > 0 && (
+                                  <div className="text-[10px] font-mono text-[#005A7D] mt-0.5">
+                                    {(kpi.material.lots || [])
+                                      .filter((l) => l.status === 'ativo' || l.status === 'em_uso')
+                                      .map((l) => `${l.lotNumber}: ${formatStockQty(l.quantityKg, kpi.material.unit)}`)
+                                      .join(' · ')}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">
+                                {kpi.material.category}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono tabular-nums font-bold bg-emerald-50/30 whitespace-nowrap">
+                                <span className={kpi.negative ? 'text-rose-700' : 'text-emerald-950'}>
+                                  {formatStockQty(kpi.matrizKg, kpi.material.unit)}
+                                </span>
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono tabular-nums font-bold text-indigo-900 bg-indigo-50/30 whitespace-nowrap">
+                                {formatStockQty(kpi.galpaoKg, kpi.material.unit)}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-mono tabular-nums font-black text-slate-900 bg-slate-50/70 whitespace-nowrap">
+                                {formatStockQty(kpi.totalKg, kpi.material.unit)}
+                              </td>
+                              <td className="py-2.5 px-3 text-[11px] text-slate-500 whitespace-nowrap">
+                                {kpi.sourceLabel}
+                              </td>
+                              <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                                <span
+                                  className={`text-[9.5px] font-black uppercase px-2 py-0.5 rounded ${
+                                    kpi.negative
+                                      ? 'bg-rose-600 text-white'
+                                      : kpi.belowMin
+                                        ? 'bg-amber-500 text-white'
+                                        : 'bg-emerald-100 text-emerald-800'
+                                  }`}
+                                >
+                                  {kpi.negative ? 'Negativo' : kpi.belowMin ? 'Mínimo' : 'OK'}
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    {filteredOverviewCards.slice(0, 48).map((kpi) => (
+                      <div
+                        key={kpi.material.id}
+                        className={`p-3.5 rounded-xl border transition-all ${
+                          kpi.negative
+                            ? 'bg-rose-50/70 border-rose-200'
+                            : kpi.belowMin
+                              ? 'bg-amber-50/70 border-amber-200'
+                              : 'bg-slate-50/60 border-slate-200/90 hover:border-[#005A7D]/40'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1">
+                              {kpi.material.isFavorite && (
+                                <Star size={11} className="text-amber-500 fill-amber-400 shrink-0" />
+                              )}
+                              <span className="font-mono text-[10px] font-bold text-[#005A7D] truncate">
+                                {kpi.material.code || 'Sem código'}
+                              </span>
+                            </div>
+                            <div
+                              className="text-xs font-black text-slate-900 leading-snug mt-0.5 line-clamp-2"
+                              title={kpi.material.name}
+                            >
+                              {kpi.material.name}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <span
+                              className={`text-[9px] font-black uppercase px-1.5 py-0.5 rounded shrink-0 ${
+                                kpi.negative
+                                  ? 'bg-rose-600 text-white'
+                                  : kpi.belowMin
+                                    ? 'bg-amber-500 text-white'
+                                    : 'bg-emerald-100 text-emerald-800'
+                              }`}
+                            >
+                              {kpi.negative ? 'Negativo' : kpi.belowMin ? 'Mínimo' : 'OK'}
+                            </span>
+                            <StockInfoTooltip
+                              title={kpi.material.name}
+                              description={`Saldo separado por local do item ${kpi.material.code || ''} (${kpi.material.category}). Mínimo Matriz: ${formatStockQty(kpi.material.minStock, kpi.material.unit)}.`}
+                              calculation="Total Geral = Saldo Matriz (fábrica) + Saldo Galpão (DEP:401)."
+                              source={kpi.sourceLabel}
+                              align="right"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="mt-2.5 grid grid-cols-3 gap-1.5 text-center">
+                          <div className="rounded-lg bg-emerald-50/80 border border-emerald-200/70 px-1.5 py-1">
+                            <span className="block text-[9px] font-black uppercase text-emerald-800">Matriz</span>
+                            <span
+                              className={`block text-[11px] font-mono tabular-nums font-black ${
+                                kpi.negative ? 'text-rose-700' : 'text-emerald-950'
+                              }`}
+                            >
+                              {formatStockQty(kpi.matrizKg, kpi.material.unit)}
                             </span>
                           </div>
-                          <div
-                            className="text-xs font-black text-slate-900 leading-snug mt-0.5 line-clamp-2"
-                            title={kpi.material.name}
-                          >
-                            {kpi.material.name}
+                          <div className="rounded-lg bg-indigo-50/80 border border-indigo-200/70 px-1.5 py-1">
+                            <span className="block text-[9px] font-black uppercase text-indigo-800">Galpão</span>
+                            <span className="block text-[11px] font-mono tabular-nums font-black text-indigo-950">
+                              {formatStockQty(kpi.galpaoKg, kpi.material.unit)}
+                            </span>
+                          </div>
+                          <div className="rounded-lg bg-white border border-slate-200 px-1.5 py-1">
+                            <span className="block text-[9px] font-black uppercase text-slate-600">Total</span>
+                            <span className="block text-[11px] font-mono tabular-nums font-black text-slate-900">
+                              {formatStockQty(kpi.totalKg, kpi.material.unit)}
+                            </span>
                           </div>
                         </div>
-                        <div className="flex items-center gap-1 shrink-0">
-                          <span
-                            className={`text-[9px] font-black uppercase px-1.5 py-0.5 rounded shrink-0 ${
-                              kpi.negative
-                                ? 'bg-rose-600 text-white'
-                                : kpi.belowMin
-                                  ? 'bg-amber-500 text-white'
-                                  : 'bg-emerald-100 text-emerald-800'
-                            }`}
-                          >
-                            {kpi.negative ? 'Negativo' : kpi.belowMin ? 'Mínimo' : 'OK'}
+
+                        <div className="mt-2 pt-2 border-t border-slate-200/70 flex items-center justify-between text-[10px] text-slate-500">
+                          <span className="truncate">{kpi.sourceLabel}</span>
+                          <span className="inline-flex items-center gap-1 font-semibold text-slate-600 shrink-0">
+                            <Layers size={10} /> {kpi.activeLotsCount}
                           </span>
-                          <StockInfoTooltip
-                            title={kpi.material.name}
-                            description={`Saldo estimado do item ${kpi.material.code || ''} (${kpi.material.category}). Estoque de segurança mínimo: ${formatStockQty(kpi.material.minStock, kpi.material.unit)}.`}
-                            calculation="Saldo inicial / último fechamento físico auditado + Entradas registradas − Consumos de ordens (D-1 a partir de 29/12) e complementos."
-                            source={kpi.sourceLabel}
-                            interpretation={
-                              kpi.negative
-                                ? 'Crítico: saldo negativo detectado, indicando falta de lançamento de entrada ou divergência de apontamento.'
-                                : kpi.belowMin
-                                  ? 'Atenção: saldo abaixo do estoque de segurança mínimo cadastrado.'
-                                  : 'OK: saldo em nível operacional adequado.'
-                            }
-                            align="right"
-                          />
                         </div>
+                        {(kpi.material.lots || []).filter((l) => l.status === 'ativo' || l.status === 'em_uso').length > 0 && (
+                          <div className="mt-1 text-[10px] font-mono text-[#005A7D] truncate">
+                            {(kpi.material.lots || [])
+                              .filter((l) => l.status === 'ativo' || l.status === 'em_uso')
+                              .map((l) => `${l.lotNumber}: ${formatStockQty(l.quantityKg, kpi.material.unit)}`)
+                              .join(' · ')}
+                          </div>
+                        )}
                       </div>
+                    ))}
+                  </div>
+                )}
 
-                      <div className="mt-2.5 flex items-baseline justify-between gap-2">
-                        <span
-                          className={`text-lg font-mono tabular-nums font-black ${
-                            kpi.negative ? 'text-rose-700' : 'text-slate-900'
-                          }`}
-                        >
-                          {formatStockQty(kpi.currentKg, kpi.material.unit)}
-                        </span>
-                        <span className="text-[10px] text-slate-500 truncate">{kpi.material.category}</span>
-                      </div>
-
-                      <div className="mt-2 pt-2 border-t border-slate-200/70 flex items-center justify-between text-[10px] text-slate-500">
-                        <span className="truncate">{kpi.sourceLabel}</span>
-                        <span className="inline-flex items-center gap-1 font-semibold text-slate-600 shrink-0">
-                          <Layers size={10} /> {kpi.activeLotsCount}
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                {filteredOverviewCards.length > 48 && (
+                {filteredOverviewCards.length > (overviewViewMode === 'table' ? 80 : 48) && (
                   <div className="flex items-center justify-between pt-1 text-xs text-slate-500">
                     <span>
-                      Exibindo os primeiros 48 de <strong>{filteredOverviewCards.length}</strong> itens. Use a busca acima ou abra o menu Cadastro para ver todos.
+                      Exibindo os primeiros {overviewViewMode === 'table' ? 80 : 48} de{' '}
+                      <strong>{filteredOverviewCards.length}</strong> itens. Use a busca acima ou abra o menu Cadastro para ver todos.
                     </span>
                     <button
                       type="button"
@@ -1159,6 +1565,7 @@ export const StockManagementTab: React.FC<StockManagementTabProps> = ({
         <StockCatalogSection
           materials={dataset.materials}
           currentStockByMaterialId={currentStockByMaterialId}
+          stockByLocationByMaterialId={stockByLocationByMaterialId}
           canManage={canManageCatalog}
           currentUserName={currentUserName}
           onSaveMaterial={handleSaveMaterial}
@@ -1168,12 +1575,14 @@ export const StockManagementTab: React.FC<StockManagementTabProps> = ({
         />
       )}
 
-      {/* SEÇÃO 3: ENTRADAS DE ESTOQUE */}
+      {/* SEÇÃO 3: ENTRADAS & SAÍDAS DE ESTOQUE */}
       {activeSub === 'entries' && (
         <StockEntriesSection
           materials={dataset.materials}
           entries={dataset.entries}
+          canCreate={canEdit}
           canEdit={canEdit}
+          canDelete={canEdit}
           currentUserName={currentUserName}
           onSaveEntry={handleSaveEntry}
           onDeleteEntry={handleDeleteEntry}
@@ -1233,6 +1642,27 @@ export const StockManagementTab: React.FC<StockManagementTabProps> = ({
           }}
         />
       )}
+
+      {/* MODAL RÁPIDO DE ENTRADA / SAÍDA DE ESTOQUE (ACESSÍVEL DE QUALQUER SUB-ABA) */}
+      <StockQuickMovementModal
+        isOpen={quickMovementModal.open}
+        mode={quickMovementModal.mode}
+        materials={dataset.materials}
+        currentStockByMaterialId={currentStockByMaterialId}
+        currentUserName={currentUserName}
+        onClose={() => setQuickMovementModal((prev) => ({ ...prev, open: false }))}
+        onSwitchMode={(nextMode) => setQuickMovementModal({ open: true, mode: nextMode })}
+        onSave={(entry, syncLotToCatalog) => handleSaveEntry(entry, true, syncLotToCatalog)}
+      />
+
+      {/* MODAL DE CARGA DIÁRIA DO EXCEL DA LOGÍSTICA (MATRIZ × GALPÃO DEP:401) */}
+      <StockLogisticsExcelModal
+        isOpen={isLogisticsModalOpen}
+        materials={dataset.materials}
+        currentMatrizByMaterialId={currentStockByMaterialId}
+        onClose={() => setIsLogisticsModalOpen(false)}
+        onConfirmImport={handleConfirmLogisticsImport}
+      />
     </div>
   );
 };

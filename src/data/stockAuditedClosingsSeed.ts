@@ -1,5 +1,6 @@
 import {
   StockMaterial,
+  StockMaterialLot,
   StockDailyClosing,
   StockDailyClosingMaterialLine,
   StockMovementEntry,
@@ -10,11 +11,11 @@ import {
 } from '../types/stockManagement';
 
 export const OFFICIAL_STOCK_START_DATE = '2026-12-28';
-export const OFFICIAL_BASELINE_TAG = '[BASE_OFICIAL_20261228]';
+export const OFFICIAL_BASELINE_TAG = '[BASE_OFICIAL_20261228_R1]';
 
 /**
  * Contagem física inicial oficial de 28/12/2026 (saldo inicial oficial do controle de estoque):
- * - Buteno (20.40.10.10.0025): 76.245 kg
+ * - Buteno (20.40.10.10.0025): 81.245 kg (incl. LL318 agrupado lote final 062E = 56.495 kg após +4 big bags × 1.250 kg)
  * - Hexeno (20.40.10.40.0010): 8.475 kg
  * - Metaloceno (20.40.10.30.0011): 3.125 kg
  * - Vistamaxx (20.40.20.10.0003): 4.099 kg
@@ -23,13 +24,13 @@ export const OFFICIAL_BASELINE_TAG = '[BASE_OFICIAL_20261228]';
  * - Eco B (30.20.10.26.0113): 40.652 kg
  * - Reciclado (20.40.10.41.0003): 7.410 kg
  *
- * Total em kg (excluindo Tubete em unidades): 140.506,0 kg
+ * Total em kg (excluindo Tubete em unidades): 145.506,0 kg
  */
 export const OFFICIAL_INITIAL_STOCK_20261228: Record<
   string,
   { qty: number; unit: 'kg' | 'un'; lot?: string }
 > = {
-  '20.40.10.10.0025': { qty: 76245, unit: 'kg', lot: 'LOTE-BUT-2026' },
+  '20.40.10.10.0025': { qty: 81245, unit: 'kg', lot: 'LL318 062E (56.495 kg)' },
   '20.40.10.40.0010': { qty: 8475, unit: 'kg', lot: 'LOTE-HEX-2026' },
   '20.40.10.30.0011': { qty: 3125, unit: 'kg', lot: 'LOTE-MET-2026' },
   '20.40.20.10.0003': { qty: 4099, unit: 'kg', lot: 'LOTE-VIST-2026' },
@@ -38,6 +39,79 @@ export const OFFICIAL_INITIAL_STOCK_20261228: Record<
   '30.20.10.26.0113': { qty: 40652, unit: 'kg', lot: 'LOTE-ECOB-2026' },
   '20.40.10.41.0003': { qty: 7410, unit: 'kg', lot: 'LOTE-REC-2026' },
 };
+
+/**
+ * Lotes oficiais vinculados à contagem inicial de 28/12/2026.
+ * Buteno LL318 agrupado lote final 062E: 51.495 -> 56.495 kg (+4 big bags × 1.250 kg = +5.000 kg).
+ */
+export const OFFICIAL_INITIAL_LOTS_20261228: Record<string, StockMaterialLot[]> = {
+  '20.40.10.10.0025': [
+    {
+      id: 'lot-init-20261228-buteno-ll318-062e',
+      lotNumber: 'LL318 · 062E',
+      supplier: 'Buteno Importado (LL318)',
+      entryDate: OFFICIAL_STOCK_START_DATE,
+      quantityKg: 56495,
+      status: 'em_uso',
+      notes:
+        'Contagem inicial oficial 28/12/2026 — lote agrupado final 062E ajustado com +4 big bags × 1.250 kg (+5.000 kg): 51.495 → 56.495 kg (Buteno total: 81.245 kg).',
+      createdAt: '2026-12-28T08:00:00.000Z',
+      updatedAt: '2026-12-28T12:00:00.000Z',
+    },
+  ],
+};
+
+/**
+ * Reconcilia de forma idempotente os lotes oficiais da contagem inicial de 28/12/2026
+ * (garante Buteno LL318 · 062E = 56.495 kg sem apagar nem duplicar lotes adicionados pelo usuário).
+ */
+export function reconcileOfficialMaterialLots(materials: StockMaterial[]): {
+  materials: StockMaterial[];
+  changed: boolean;
+} {
+  let changed = false;
+  const nextMaterials = (materials || []).map((mat) => {
+    const codeKey = (mat.code || '').trim().toUpperCase();
+    const officialLots = OFFICIAL_INITIAL_LOTS_20261228[codeKey];
+    if (!officialLots || officialLots.length === 0) return mat;
+
+    const currentLots = Array.isArray(mat.lots) ? [...mat.lots] : [];
+    let matChanged = false;
+
+    for (const offLot of officialLots) {
+      const idx = currentLots.findIndex(
+        (l) =>
+          l.id === offLot.id ||
+          (l.lotNumber || '').trim().toUpperCase() === offLot.lotNumber.trim().toUpperCase()
+      );
+      if (idx < 0) {
+        currentLots.unshift(offLot);
+        matChanged = true;
+      } else {
+        const cur = currentLots[idx];
+        const needsUpdate =
+          cur.id === offLot.id &&
+          (cur.quantityKg !== offLot.quantityKg ||
+            cur.lotNumber !== offLot.lotNumber ||
+            cur.notes !== offLot.notes);
+        if (needsUpdate) {
+          currentLots[idx] = { ...cur, ...offLot };
+          matChanged = true;
+        }
+      }
+    }
+
+    if (!matChanged) return mat;
+    changed = true;
+    return {
+      ...mat,
+      lots: currentLots,
+      updatedAt: '2026-12-28T12:00:00.000Z',
+    };
+  });
+
+  return { materials: nextMaterials, changed };
+}
 
 /**
  * Constrói o snapshot oficial de saldo inicial em 28/12/2026 (BATEU · 0,0 kg de divergência).
@@ -101,7 +175,7 @@ export function buildOfficialBaselineClosing20261228(materials: StockMaterial[])
       unexplainedDiffPct: 0,
       verdict: 'BATEU',
     },
-    notes: `Saldo inicial oficial do controle de estoque (contagem física 28/12/2026). Histórico anterior zerado/ignorado. ${OFFICIAL_BASELINE_TAG}`,
+    notes: `Saldo inicial oficial do controle de estoque (contagem física 28/12/2026 corrigida com +4 big bags de Buteno LL318 final 062E = +5.000 kg; Buteno total 81.245 kg, LL318 062E 56.495 kg). Histórico anterior zerado/ignorado. ${OFFICIAL_BASELINE_TAG}`,
     closedAt: '2026-12-28T08:00:00.000Z',
     closedBy: 'Contagem Inicial Oficial',
     reopenHistory: [],
@@ -112,14 +186,14 @@ export function buildOfficialBaselineClosing20261228(materials: StockMaterial[])
 export function buildOfficialStartAuditLogs(): StockAuditEntry[] {
   return [
     {
-      id: 'audit-official-start-20261228',
+      id: 'audit-official-start-20261228-r1',
       timestamp: '2026-12-28T08:00:00.000Z',
       user: 'Sistema / Auditoria',
       action: 'fechamento_realizado',
       targetId: `closing_${OFFICIAL_STOCK_START_DATE}`,
       targetLabel: 'Saldo Inicial 28/12/2026',
       details:
-        'Data inicial oficial definida em 28/12/2026 (histórico anterior zerado/ignorado sem alterar produção): Buteno 76.245 kg, Hexeno 8.475 kg, Metaloceno 3.125 kg, Vistamaxx 4.099 kg, Aux. Fluxo 500 kg, Tubete 6.410 un, Eco B 40.652 kg, Reciclado 7.410 kg.',
+        'Contagem inicial oficial de 28/12/2026 (histórico anterior zerado/ignorado sem alterar produção): Buteno 81.245 kg (LL318 final 062E = 56.495 kg com +4 big bags × 1.250 kg), Hexeno 8.475 kg, Metaloceno 3.125 kg, Vistamaxx 4.099 kg, Aux. Fluxo 500 kg, Tubete 6.410 un, Eco B 40.652 kg, Reciclado 7.410 kg. Divergência inicial: 0,0 kg.',
     },
   ];
 }
@@ -129,8 +203,8 @@ export function buildOfficialStartAuditLogs(): StockAuditEntry[] {
  * - Zera/remove histórico de estoque anterior a 28/12/2026 (fechamentos, entradas, complementos e EREMA de estoque),
  *   sem tocar em nenhum apontamento de produção.
  * - Garante o fechamento oficial de saldo inicial em 28/12/2026 (BATEU, sem divergência) com os 8 saldos exatos
- *   e Tubete em unidades ('un'), preservando qualquer fechamento posterior (>= 29/12) ou reabertura intencional
- *   após a aplicação da base oficial.
+ *   (Buteno 81.245 kg incl. LL318 062E = 56.495 kg) e Tubete em unidades ('un'), preservando qualquer fechamento
+ *   posterior (>= 29/12) ou reabertura intencional após a aplicação da base oficial.
  */
 export function reconcileAuditedClosings(
   existingClosings: StockDailyClosing[],
@@ -158,7 +232,7 @@ export function reconcileAuditedClosings(
     return keep;
   });
 
-  // Garante o saldo inicial oficial de 28/12/2026 (substitui fechamento antigo de 28/12 que tinha NAO_BATEU / base 26/12)
+  // Garante o saldo inicial oficial atualizado de 28/12/2026 (tag R1 com Buteno 81.245 kg / LL318 062E 56.495 kg)
   const existing28Idx = validClosings.findIndex((c) => c.date === OFFICIAL_STOCK_START_DATE);
   const existing28 = existing28Idx >= 0 ? validClosings[existing28Idx] : null;
   const hasOfficialBaseline28 = Boolean(
@@ -206,8 +280,12 @@ export function reconcileAuditedClosings(
     return keep;
   });
 
-  // 4. Limpa logs de seed antigos (26/12) e registra o marco oficial de 28/12/2026
-  const LEGACY_AUDIT_IDS = new Set(['audit-reset-history-20261226', 'audit-abast-init-20261226']);
+  // 4. Limpa logs de seed antigos (26/12 e versão anterior de 28/12) e registra o marco oficial atualizado
+  const LEGACY_AUDIT_IDS = new Set([
+    'audit-reset-history-20261226',
+    'audit-abast-init-20261226',
+    'audit-official-start-20261228',
+  ]);
   let auditLogs = (existingAuditLogs || []).filter((l) => {
     const isLegacy =
       LEGACY_AUDIT_IDS.has(l.id) ||

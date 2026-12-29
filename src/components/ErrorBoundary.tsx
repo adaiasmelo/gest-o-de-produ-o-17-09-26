@@ -29,6 +29,7 @@ interface Props {
   inline?: boolean;
   onReset?: () => void;
   onClose?: () => void;
+  silentAutoRecoverMs?: number;
 }
 
 interface State {
@@ -50,9 +51,25 @@ export class ErrorBoundary extends React.Component<Props, State> {
     return { hasError: true, error };
   }
 
+  private autoRecoverTimer: ReturnType<typeof setTimeout> | null = null;
+
   componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error('ErrorBoundary capturou erro:', error, errorInfo);
     this.setState({ errorInfo });
+    if (this.props.silentAutoRecoverMs && this.props.silentAutoRecoverMs > 0) {
+      if (this.autoRecoverTimer) clearTimeout(this.autoRecoverTimer);
+      this.autoRecoverTimer = setTimeout(() => {
+        this.autoRecoverTimer = null;
+        this.handleReset();
+      }, this.props.silentAutoRecoverMs);
+    }
+  }
+
+  componentWillUnmount() {
+    if (this.autoRecoverTimer) {
+      clearTimeout(this.autoRecoverTimer);
+      this.autoRecoverTimer = null;
+    }
   }
 
   handleReset = () => {

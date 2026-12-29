@@ -6,18 +6,98 @@ import { createClient, SupabaseClient, RealtimeChannel } from '@supabase/supabas
 // Em falhas momentâneas de rede, gravações pendentes ficam na fila offline
 // local (outbox) e são reenviadas automaticamente ao Supabase.
 // =========================================================================
+const SB_BACKOFF_STORAGE_KEY = 'sb_rate_limit_backoff_v2';
+const RATE_LIMIT_BACKOFF_STEPS_MS = [
+  120 * 1000,   // 2 min
+  240 * 1000,   // 4 min
+  480 * 1000,   // 8 min
+  900 * 1000,   // 15 min
+  1800 * 1000,  // 30 min (teto)
+];
+const TRANSIENT_BACKOFF_STEPS_MS = [
+  30 * 1000,    // 30s
+  60 * 1000,    // 1 min
+  120 * 1000,   // 2 min
+  300 * 1000,   // 5 min (teto)
+];
+
 let supabaseOfflineUntil = 0;
 let supabaseUnavailableReason = '';
+let supabaseBackoffStreak = 0;
+let supabaseBackoffIsRateLimit = false;
+let supabaseBackoffHydrated = false;
+
+function hydrateBackoffFromStorage(): void {
+  if (supabaseBackoffHydrated) return;
+  supabaseBackoffHydrated = true;
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    const raw = localStorage.getItem(SB_BACKOFF_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return;
+    const until = Number(parsed.until || 0);
+    if (until > Date.now()) {
+      supabaseOfflineUntil = until;
+      supabaseBackoffStreak = Math.max(1, Number(parsed.streak || 1));
+      supabaseUnavailableReason = String(parsed.reason || '');
+      supabaseBackoffIsRateLimit = Boolean(parsed.isRateLimit);
+    } else if (Number(parsed.streak || 0) > 0 && Date.now() - until < 30 * 60 * 1000) {
+      // Mantém streak recente por 30 min caso nova tentativa também falhe imediatamente
+      supabaseBackoffStreak = Number(parsed.streak || 0);
+      supabaseBackoffIsRateLimit = Boolean(parsed.isRateLimit);
+    } else {
+      localStorage.removeItem(SB_BACKOFF_STORAGE_KEY);
+    }
+  } catch {}
+}
+
+function persistBackoffToStorage(): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    if (supabaseOfflineUntil <= 0 && supabaseBackoffStreak <= 0) {
+      localStorage.removeItem(SB_BACKOFF_STORAGE_KEY);
+      return;
+    }
+    localStorage.setItem(
+      SB_BACKOFF_STORAGE_KEY,
+      JSON.stringify({
+        until: supabaseOfflineUntil,
+        streak: supabaseBackoffStreak,
+        reason: supabaseUnavailableReason,
+        isRateLimit: supabaseBackoffIsRateLimit,
+      })
+    );
+  } catch {}
+}
+
+export function isSupabaseRateLimitError(errOrMessage: any): boolean {
+  if (!errOrMessage) return false;
+  const status = Number(errOrMessage?.status || errOrMessage?.statusCode || 0);
+  if (status === 429 || status === 402) return true;
+  const msg = String(
+    typeof errOrMessage === 'string'
+      ? errOrMessage
+      : errOrMessage?.message || errOrMessage?.error_description || errOrMessage?.details || errOrMessage || ''
+  ).toLowerCase();
+  return (
+    msg.includes('429') ||
+    msg.includes('rate') ||
+    msg.includes('too many requests') ||
+    msg.includes('throttl') ||
+    msg.includes('exceed') ||
+    msg.includes('quota')
+  );
+}
 
 export function isSupabaseBlockedError(err: any): boolean {
   if (!err) return false;
+  if (isSupabaseRateLimitError(err)) return true;
   const status = Number(err?.status || err?.statusCode || 0);
   if (status === 402 || status === 403 || status === 429 || status >= 500) return true;
   const msg = String(err?.message || err?.error_description || err?.details || err || '').toLowerCase();
   return (
     msg.includes('402') ||
-    msg.includes('quota') ||
-    msg.includes('exceed') ||
     msg.includes('payment') ||
     msg.includes('restricted') ||
     msg.includes('suspend') ||
@@ -31,42 +111,101 @@ export function isSupabaseBlockedError(err: any): boolean {
 }
 
 export function isSupabaseOfflineActive(): boolean {
+  hydrateBackoffFromStorage();
   return Date.now() < supabaseOfflineUntil;
 }
 
+export function getSupabaseBackoffState(): {
+  active: boolean;
+  remainingMs: number;
+  until: number;
+  streak: number;
+  reason: string;
+  isRateLimit: boolean;
+} {
+  hydrateBackoffFromStorage();
+  const remainingMs = Math.max(0, supabaseOfflineUntil - Date.now());
+  return {
+    active: remainingMs > 0,
+    remainingMs,
+    until: supabaseOfflineUntil,
+    streak: supabaseBackoffStreak,
+    reason: supabaseUnavailableReason,
+    isRateLimit: supabaseBackoffIsRateLimit,
+  };
+}
+
 export function markSupabaseUnavailable(reason = 'Supabase temporariamente inacessível (usando cache local)'): void {
-  const wasActive = isSupabaseOfflineActive();
-  const lower = String(reason || '').toLowerCase();
-  const isRateLimit = lower.includes('429') || lower.includes('rate') || lower.includes('exceed') || lower.includes('quota');
-  // Em erro de rate limit / quota, aguarda 2 minutos completos antes de tentar novamente para não agravar o bloqueio
-  const backoffMs = isRateLimit ? 120 * 1000 : 30 * 1000;
-  supabaseOfflineUntil = Math.max(supabaseOfflineUntil, Date.now() + backoffMs);
-  supabaseUnavailableReason = reason;
+  hydrateBackoffFromStorage();
+  const now = Date.now();
+  const wasActive = now < supabaseOfflineUntil;
+  const isRateLimit = isSupabaseRateLimitError(reason);
+
+  // Só incrementa o degrau de backoff uma vez por janela (ou ao escalar de erro transitório para rate limit)
+  if (!wasActive) {
+    supabaseBackoffStreak = Math.min(supabaseBackoffStreak + 1, 10);
+  } else if (isRateLimit && !supabaseBackoffIsRateLimit) {
+    supabaseBackoffStreak = Math.max(1, supabaseBackoffStreak);
+  }
+
+  supabaseBackoffIsRateLimit = supabaseBackoffIsRateLimit || isRateLimit;
+  const steps = supabaseBackoffIsRateLimit ? RATE_LIMIT_BACKOFF_STEPS_MS : TRANSIENT_BACKOFF_STEPS_MS;
+  const stepIdx = Math.min(Math.max(0, supabaseBackoffStreak - 1), steps.length - 1);
+  const backoffMs = steps[stepIdx];
+
+  supabaseOfflineUntil = Math.max(supabaseOfflineUntil, now + backoffMs);
+  supabaseUnavailableReason = String(reason || 'Supabase temporariamente indisponível');
+  persistBackoffToStorage();
+
   if (!wasActive && typeof window !== 'undefined') {
     window.dispatchEvent(
       new CustomEvent('supabase_status_changed', {
-        detail: { offline: true, reason },
+        detail: {
+          offline: true,
+          reason: supabaseUnavailableReason,
+          retryInMs: Math.max(0, supabaseOfflineUntil - now),
+          streak: supabaseBackoffStreak,
+          isRateLimit: supabaseBackoffIsRateLimit,
+        },
       })
     );
   }
 }
 
 export function markSupabaseAvailable(): void {
-  const wasActive = isSupabaseOfflineActive();
+  hydrateBackoffFromStorage();
+  const wasActive = Date.now() < supabaseOfflineUntil;
+  const hadStreak = supabaseBackoffStreak > 0;
   supabaseOfflineUntil = 0;
   supabaseUnavailableReason = '';
+  supabaseBackoffStreak = 0;
+  supabaseBackoffIsRateLimit = false;
+  if (wasActive || hadStreak) {
+    persistBackoffToStorage();
+  }
   if (wasActive && typeof window !== 'undefined') {
     window.dispatchEvent(
       new CustomEvent('supabase_status_changed', {
-        detail: { offline: false, reason: '' },
+        detail: { offline: false, reason: '', retryInMs: 0, streak: 0, isRateLimit: false },
       })
     );
   }
 }
 
-export function resetSupabaseCircuitBreaker(): void {
+export function resetSupabaseCircuitBreaker(force = false): void {
+  hydrateBackoffFromStorage();
+  // Nunca limpa automaticamente uma janela ativa de rate limit (ex.: em reload da TV);
+  // exige force=true (clique manual do operador).
+  if (!force && Date.now() < supabaseOfflineUntil && supabaseBackoffIsRateLimit) {
+    return;
+  }
   supabaseOfflineUntil = 0;
   supabaseUnavailableReason = '';
+  if (force) {
+    supabaseBackoffStreak = 0;
+    supabaseBackoffIsRateLimit = false;
+  }
+  persistBackoffToStorage();
 }
 
 // Obtenção flexível das chaves: Suporta variáveis Vite (.env) ou configuração dinâmica salva pelo usuário no navegador
@@ -368,6 +507,10 @@ export async function flushOfflineOutboxToSupabase(): Promise<{
       return { synced: 0, remaining: 0, blocked: false };
     }
 
+    if (isSupabaseOfflineActive()) {
+      return { synced: 0, remaining: queue.length, blocked: true };
+    }
+
     const client = getSupabaseClient();
     if (!client) {
       return { synced: 0, remaining: queue.length, blocked: true };
@@ -417,7 +560,7 @@ export async function flushOfflineOutboxToSupabase(): Promise<{
 export async function saveProductionEntryToSupabase(entry: any): Promise<boolean> {
   const row = mapProductionEntryToSupabaseRow(entry);
   const client = getSupabaseClient();
-  if (!client) {
+  if (!client || isSupabaseOfflineActive()) {
     enqueueOfflineOutboxOp({ table: 'production_entries', action: 'upsert', row });
     return false;
   }
@@ -445,7 +588,7 @@ export async function saveProductionEntriesBatchToSupabase(entries: any[]): Prom
   if (!entries || entries.length === 0) return true;
   const rows = entries.map(mapProductionEntryToSupabaseRow);
   const client = getSupabaseClient();
-  if (!client) {
+  if (!client || isSupabaseOfflineActive()) {
     rows.forEach((row) => enqueueOfflineOutboxOp({ table: 'production_entries', action: 'upsert', row }));
     return false;
   }
@@ -481,7 +624,7 @@ export async function deleteProductionEntryFromSupabase(id: string): Promise<boo
 export async function deleteProductionEntriesFromSupabase(ids: string[]): Promise<boolean> {
   if (!ids || ids.length === 0) return false;
   const client = getSupabaseClient();
-  if (!client) {
+  if (!client || isSupabaseOfflineActive()) {
     ids.forEach((id) => enqueueOfflineOutboxOp({ table: 'production_entries', action: 'delete', id: String(id) }));
     return false;
   }
@@ -515,6 +658,7 @@ export async function fetchAllProductionWithStatusFromSupabase(options?: {
   sinceUpdatedAt?: string | null;
   recentDays?: number | null;
 }): Promise<{ ok: boolean; entries: any[] }> {
+  if (isSupabaseOfflineActive()) return { ok: false, entries: [] };
   const client = getSupabaseClient();
   if (!client) return { ok: false, entries: [] };
 
@@ -590,6 +734,7 @@ export async function fetchAllProductionFromSupabase(options?: {
 export async function fetchAllRibbonWithStatusFromSupabase(options?: {
   sinceUpdatedAt?: string | null;
 }): Promise<{ ok: boolean; entries: any[] }> {
+  if (isSupabaseOfflineActive()) return { ok: false, entries: [] };
   const client = getSupabaseClient();
   if (!client) return { ok: false, entries: [] };
 
@@ -720,6 +865,8 @@ const reasonsMemoryCache = new Map<string, { ts: number; items: Array<{ id: stri
 // Impede que QuotaExceededError force downloads completos repetidos do banco
 const memoryTableCache = new Map<string, CachedTableEnvelope>();
 const memorySettingsCache = new Map<string, { updatedAt: string | null; data: any }>();
+const inFlightTableFetches = new Map<string, Promise<any[]>>();
+const inFlightSettingsFetches = new Map<string, Promise<any>>();
 
 interface CachedTableEnvelope {
   cachedAt: number;
@@ -827,112 +974,125 @@ export async function fetchTableSmartCachedFromSupabase(
     return cached.rows;
   }
 
-  // Proteção contra rate limit: durante janela de backoff, serve imediatamente o cache sem disparar novas requisições
-  if (isSupabaseOfflineActive() && cached && cached.rows.length > 0) {
-    return cached.rows;
+  // Proteção contra rate limit: durante janela de backoff, serve imediatamente o cache (ou vazio) sem disparar rede
+  if (isSupabaseOfflineActive()) {
+    return cached?.rows || [];
   }
 
   if (!client) {
     return cached?.rows || [];
   }
 
-  try {
-    if (cached && cached.rows.length > 0 && !options?.forceRefresh) {
-      if (hasUpdatedAt) {
-        // Consulta ultraleve (~60 bytes): verifica apenas quantidade de registros e último updated_at
-        const { data: metaRows, count: remoteCount, error: metaErr } = await client
-          .from(table)
-          .select('updated_at', { count: 'exact' })
-          .order('updated_at', { ascending: false })
-          .limit(1);
+  const dedupKey = `${table}|${orderBy}|${ascending ? '1' : '0'}|${selectColumns}|${options?.forceRefresh ? 'F' : 'C'}`;
+  const existingInFlight = inFlightTableFetches.get(dedupKey);
+  if (existingInFlight) {
+    return existingInFlight;
+  }
 
-        if (metaErr) {
-          if (isSupabaseBlockedError(metaErr)) markSupabaseUnavailable(metaErr.message);
-          return cached.rows;
-        }
+  const fetchPromise = (async (): Promise<any[]> => {
+    try {
+      if (cached && cached.rows.length > 0 && !options?.forceRefresh) {
+        if (hasUpdatedAt) {
+          // Consulta ultraleve (~60 bytes): verifica apenas quantidade de registros e último updated_at
+          const { data: metaRows, count: remoteCount, error: metaErr } = await client
+            .from(table)
+            .select('updated_at', { count: 'exact' })
+            .order('updated_at', { ascending: false })
+            .limit(1);
 
-        if (typeof remoteCount === 'number') {
-          markSupabaseAvailable();
-          const remoteMaxUpd = metaRows && metaRows[0]?.updated_at ? String(metaRows[0].updated_at) : null;
-
-          // 100% inalterado -> 0 bytes de linhas baixadas!
-          if (remoteCount === cached.count && remoteMaxUpd === cached.maxUpdatedAt) {
+          if (metaErr) {
+            if (isSupabaseBlockedError(metaErr)) markSupabaseUnavailable(metaErr.message);
             return cached.rows;
           }
 
-          // Apenas inserções/atualizações (sem exclusões) -> baixa SOMENTE o delta alterado!
-          if (cached.maxUpdatedAt && remoteCount >= cached.count && remoteMaxUpd && remoteMaxUpd >= cached.maxUpdatedAt) {
-            const { data: deltaRows, error: deltaErr } = await client
-              .from(table)
-              .select(selectColumns)
-              .gte('updated_at', cached.maxUpdatedAt);
+          if (typeof remoteCount === 'number') {
+            markSupabaseAvailable();
+            const remoteMaxUpd = metaRows && metaRows[0]?.updated_at ? String(metaRows[0].updated_at) : null;
 
-            if (!deltaErr && Array.isArray(deltaRows)) {
-              const map = new Map<string, any>();
-              cached.rows.forEach((r) => {
-                if (r && r.id) map.set(r.id, r);
-              });
-              deltaRows.forEach((r: any) => {
-                if (r && r.id) map.set(r.id, r);
-              });
-              const merged = Array.from(map.values());
-              if (merged.length === remoteCount) {
-                writeTableCache(table, {
-                  cachedAt: Date.now(),
-                  count: remoteCount,
-                  maxUpdatedAt: remoteMaxUpd,
-                  rows: merged,
+            // 100% inalterado -> 0 bytes de linhas baixadas!
+            if (remoteCount === cached.count && remoteMaxUpd === cached.maxUpdatedAt) {
+              return cached.rows;
+            }
+
+            // Apenas inserções/atualizações (sem exclusões) -> baixa SOMENTE o delta alterado!
+            if (cached.maxUpdatedAt && remoteCount >= cached.count && remoteMaxUpd && remoteMaxUpd >= cached.maxUpdatedAt) {
+              const { data: deltaRows, error: deltaErr } = await client
+                .from(table)
+                .select(selectColumns)
+                .gte('updated_at', cached.maxUpdatedAt);
+
+              if (!deltaErr && Array.isArray(deltaRows)) {
+                const map = new Map<string, any>();
+                cached.rows.forEach((r) => {
+                  if (r && r.id) map.set(r.id, r);
                 });
-                return merged;
+                deltaRows.forEach((r: any) => {
+                  if (r && r.id) map.set(r.id, r);
+                });
+                const merged = Array.from(map.values());
+                if (merged.length === remoteCount) {
+                  writeTableCache(table, {
+                    cachedAt: Date.now(),
+                    count: remoteCount,
+                    maxUpdatedAt: remoteMaxUpd,
+                    rows: merged,
+                  });
+                  return merged;
+                }
               }
             }
           }
-        }
-      } else {
-        // Tabelas sem coluna updated_at: verifica contagem (head-only ~40 bytes) + TTL
-        const ageMs = Date.now() - cached.cachedAt;
-        if (ageMs < ttlMs) {
-          const { count: remoteCount, error: countErr } = await client
-            .from(table)
-            .select('id', { count: 'exact', head: true });
-          if (countErr) {
-            if (isSupabaseBlockedError(countErr)) markSupabaseUnavailable(countErr.message);
-            return cached.rows;
-          }
-          if (typeof remoteCount === 'number' && remoteCount === cached.count) {
-            markSupabaseAvailable();
-            return cached.rows;
+        } else {
+          // Tabelas sem coluna updated_at: verifica contagem (head-only ~40 bytes) + TTL
+          const ageMs = Date.now() - cached.cachedAt;
+          if (ageMs < ttlMs) {
+            const { count: remoteCount, error: countErr } = await client
+              .from(table)
+              .select('id', { count: 'exact', head: true });
+            if (countErr) {
+              if (isSupabaseBlockedError(countErr)) markSupabaseUnavailable(countErr.message);
+              return cached.rows;
+            }
+            if (typeof remoteCount === 'number' && remoteCount === cached.count) {
+              markSupabaseAvailable();
+              return cached.rows;
+            }
           }
         }
       }
-    }
 
-    // Download enxuto com detecção explícita de erro (nunca apaga cache quando Supabase falha!)
-    const { rows, failed } = await fetchAllFromSupabaseInternal(table, orderBy, ascending, selectColumns);
-    if (failed) {
+      // Download enxuto com detecção explícita de erro (nunca apaga cache quando Supabase falha!)
+      const { rows, failed } = await fetchAllFromSupabaseInternal(table, orderBy, ascending, selectColumns);
+      if (failed) {
+        return cached?.rows || [];
+      }
+
+      let maxUpdatedAt: string | null = null;
+      if (hasUpdatedAt) {
+        for (const r of rows) {
+          if (r?.updated_at && (!maxUpdatedAt || String(r.updated_at) > maxUpdatedAt)) {
+            maxUpdatedAt = String(r.updated_at);
+          }
+        }
+      }
+      writeTableCache(table, {
+        cachedAt: Date.now(),
+        count: rows.length,
+        maxUpdatedAt,
+        rows,
+      });
+      return rows;
+    } catch (err: any) {
+      if (isSupabaseBlockedError(err)) markSupabaseUnavailable(err?.message);
+      console.warn(`[Supabase] Usando cache local em ${table}:`, err?.message);
       return cached?.rows || [];
+    } finally {
+      inFlightTableFetches.delete(dedupKey);
     }
+  })();
 
-    let maxUpdatedAt: string | null = null;
-    if (hasUpdatedAt) {
-      for (const r of rows) {
-        if (r?.updated_at && (!maxUpdatedAt || String(r.updated_at) > maxUpdatedAt)) {
-          maxUpdatedAt = String(r.updated_at);
-        }
-      }
-    }
-    writeTableCache(table, {
-      cachedAt: Date.now(),
-      count: rows.length,
-      maxUpdatedAt,
-      rows,
-    });
-    return rows;
-  } catch (err: any) {
-    if (isSupabaseBlockedError(err)) markSupabaseUnavailable(err?.message);
-    console.warn(`[Supabase] Usando cache local em ${table}:`, err?.message);
-    return cached?.rows || [];
-  }
+  inFlightTableFetches.set(dedupKey, fetchPromise);
+  return fetchPromise;
 }
 
 export async function checkSupabaseConnection(): Promise<{ connected: boolean; count: number; error?: string }> {
@@ -990,7 +1150,7 @@ export async function upsertToSupabase(table: string, row: any): Promise<boolean
   }
 
   const client = getSupabaseClient();
-  if (!client) {
+  if (!client || isSupabaseOfflineActive()) {
     enqueueOfflineOutboxOp({ table, action: 'upsert', row });
     return false;
   }
@@ -1020,7 +1180,7 @@ export async function deleteFromSupabase(table: string, id: string): Promise<boo
   }
 
   const client = getSupabaseClient();
-  if (!client) {
+  if (!client || isSupabaseOfflineActive()) {
     enqueueOfflineOutboxOp({ table, action: 'delete', id: String(id) });
     return false;
   }
@@ -1049,6 +1209,9 @@ async function fetchAllFromSupabaseInternal(
   ascending: boolean = true,
   selectColumns: string = '*'
 ): Promise<{ rows: any[]; failed: boolean }> {
+  if (isSupabaseOfflineActive()) {
+    return { rows: [], failed: true };
+  }
   const client = getSupabaseClient();
   if (!client) {
     return { rows: [], failed: true };
@@ -1108,6 +1271,9 @@ export async function fetchAllFromSupabase(
 // =========================================================================
 
 export async function fetchSettingsKeyFromSupabase<T = any>(key: string): Promise<T | null> {
+  if (isSupabaseOfflineActive()) {
+    return null;
+  }
   const client = getSupabaseClient();
   if (!client) {
     return null;
@@ -1163,9 +1329,9 @@ export async function fetchSettingsKeyCachedFromSupabase<T = any>(key: string, f
     return cached.data;
   }
 
-  // Proteção contra rate limit: serve o cache em RAM/localStorage durante backoff
-  if (cached && isSupabaseOfflineActive()) {
-    return cached.data;
+  // Proteção contra rate limit: serve imediatamente o cache (ou null) durante backoff sem bater no servidor
+  if (isSupabaseOfflineActive()) {
+    return cached?.data ?? null;
   }
 
   const client = getSupabaseClient();
@@ -1173,32 +1339,45 @@ export async function fetchSettingsKeyCachedFromSupabase<T = any>(key: string, f
     return cached?.data ?? null;
   }
 
-  try {
-    if (!forceRefresh && cached && cached.updatedAt) {
-      // Consulta de ~40 bytes: só baixa o JSON (com logos/capa/metas) se updated_at mudou!
-      const { data: meta, error: metaErr } = await client
-        .from('settings')
-        .select('updated_at')
-        .eq('id', key)
-        .maybeSingle();
-
-      if (metaErr) {
-        if (isSupabaseBlockedError(metaErr)) markSupabaseUnavailable(metaErr.message);
-        return cached.data;
-      }
-
-      if (meta && meta.updated_at === cached.updatedAt) {
-        markSupabaseAvailable();
-        return cached.data;
-      }
-    }
-
-    const fresh = await fetchSettingsKeyFromSupabase<T>(key);
-    return fresh ?? cached?.data ?? null;
-  } catch (err: any) {
-    if (isSupabaseBlockedError(err)) markSupabaseUnavailable(err?.message);
-    return cached?.data ?? null;
+  const dedupKey = `${key}|${forceRefresh ? 'F' : 'C'}`;
+  const existing = inFlightSettingsFetches.get(dedupKey);
+  if (existing) {
+    return existing as Promise<T | null>;
   }
+
+  const fetchPromise = (async (): Promise<T | null> => {
+    try {
+      if (!forceRefresh && cached && cached.updatedAt) {
+        // Consulta de ~40 bytes: só baixa o JSON (com logos/capa/metas) se updated_at mudou!
+        const { data: meta, error: metaErr } = await client
+          .from('settings')
+          .select('updated_at')
+          .eq('id', key)
+          .maybeSingle();
+
+        if (metaErr) {
+          if (isSupabaseBlockedError(metaErr)) markSupabaseUnavailable(metaErr.message);
+          return cached.data;
+        }
+
+        if (meta && meta.updated_at === cached.updatedAt) {
+          markSupabaseAvailable();
+          return cached.data;
+        }
+      }
+
+      const fresh = await fetchSettingsKeyFromSupabase<T>(key);
+      return fresh ?? cached?.data ?? null;
+    } catch (err: any) {
+      if (isSupabaseBlockedError(err)) markSupabaseUnavailable(err?.message);
+      return cached?.data ?? null;
+    } finally {
+      inFlightSettingsFetches.delete(dedupKey);
+    }
+  })();
+
+  inFlightSettingsFetches.set(dedupKey, fetchPromise);
+  return fetchPromise;
 }
 
 export function updateSettingsLocalCache(key: string, data: any, updatedAt?: string): void {
@@ -1602,7 +1781,7 @@ export async function saveRibbonEntriesBatchToSupabase(entries: any[]): Promise<
     updated_at: r.updatedAt || new Date().toISOString()
   }));
   const client = getSupabaseClient();
-  if (!client) {
+  if (!client || isSupabaseOfflineActive()) {
     rows.forEach((row) => enqueueOfflineOutboxOp({ table: 'ribbon_cutting_entries', action: 'upsert', row }));
     return false;
   }
@@ -1636,7 +1815,7 @@ export async function deleteRibbonEntryFromSupabase(id: string): Promise<boolean
 export async function deleteRibbonEntriesBatchFromSupabase(ids: string[]): Promise<boolean> {
   if (!ids || ids.length === 0) return true;
   const client = getSupabaseClient();
-  if (!client) {
+  if (!client || isSupabaseOfflineActive()) {
     ids.forEach((id) => enqueueOfflineOutboxOp({ table: 'ribbon_cutting_entries', action: 'delete', id: String(id) }));
     return false;
   }
@@ -2112,6 +2291,9 @@ export async function fetchReasonsByCategoryFromSupabase(
     return [];
   };
 
+  if (isSupabaseOfflineActive()) {
+    return readReasonsCache();
+  }
   const client = getSupabaseClient();
   if (!client) {
     return readReasonsCache();
@@ -2178,6 +2360,7 @@ export async function deleteReasonFromSupabase(id: string): Promise<boolean> {
 
 // Audit Trail (`audit_trail`)
 export async function fetchAuditLogsFromSupabase(maxEntries = 100): Promise<any[]> {
+  if (isSupabaseOfflineActive()) return [];
   const client = getSupabaseClient();
   if (!client) return [];
   try {
@@ -2235,6 +2418,9 @@ export async function saveAuditLogToSupabase(entry: any): Promise<boolean> {
 // Generic helper for optional collections (tries dedicated table if created, falls back cleanly to `settings` KV store)
 export async function fetchCollectionSmartFromSupabase<T = any>(tableName: string): Promise<T[]> {
   if (KV_ONLY_COLLECTIONS.has(tableName) || missingOptionalTables.has(tableName)) {
+    return fetchKvCollectionFromSupabase<T>(tableName);
+  }
+  if (isSupabaseOfflineActive()) {
     return fetchKvCollectionFromSupabase<T>(tableName);
   }
   const client = getSupabaseClient();
@@ -2312,6 +2498,7 @@ export function subscribeSupabaseTableChanges(
   onChange: (table: string, payload: any) => void,
   tableFilters?: Record<string, string>
 ): (() => void) | null {
+  if (isSupabaseOfflineActive()) return null;
   const client = getSupabaseClient();
   if (!client || tables.length === 0) return null;
 
@@ -2324,10 +2511,16 @@ export function subscribeSupabaseTableChanges(
       }
       channel = channel.on('postgres_changes', cfg, (payload) => onChange(tbl, payload));
     });
-    channel.subscribe();
+    channel.subscribe((status, err) => {
+      if (err && isSupabaseBlockedError(err)) {
+        markSupabaseUnavailable(err?.message || `Realtime ${status}`);
+      }
+    });
 
     return () => {
-      client.removeChannel(channel);
+      try {
+        client.removeChannel(channel);
+      } catch {}
     };
   } catch (err) {
     console.warn(`[Supabase Realtime] Erro ao assinar canal ${channelName}:`, err);

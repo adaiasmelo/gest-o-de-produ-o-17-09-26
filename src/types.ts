@@ -48,11 +48,15 @@ export interface ProductionEntry {
   borraTotalMotivo?: string;
   borraCategory?: string;
   materialType?: 'LC3' | 'LC2' | 'ATX' | 'ATX Plus' | string;
+  /** Espessura do filme em micra (µm), ex.: 17, 19, 23, 25, 30, 40 */
+  thickness?: number;
   kgPerHour?: number;
   lossTolerancePercent?: number;
   materials?: Array<{
     id: string;
     materialType: string;
+    /** Espessura do filme em micra (µm) deste item */
+    thickness?: number;
     volumes: number;
     tubetes: number;
     tubetesEcoB: number;

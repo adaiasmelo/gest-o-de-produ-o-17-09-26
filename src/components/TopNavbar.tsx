@@ -27,6 +27,7 @@ import {
   Package,
   ShoppingBag,
   ClipboardCheck,
+  ClipboardList,
   Boxes
 } from 'lucide-react';
 import { UserPermissions } from '../types';
@@ -46,6 +47,7 @@ export interface TopNavbarProps {
   onNavigateMaintenance: (subTab: string) => void;
   onNavigateQuality?: () => void;
   onNavigateStock?: () => void;
+  onNavigatePcp?: () => void;
   onNavigateProjection: () => void;
   onOpenRibbonGoals?: () => void;
   onExportRibbonPDF?: () => void;
@@ -73,6 +75,7 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
   onNavigateMaintenance,
   onNavigateQuality,
   onNavigateStock,
+  onNavigatePcp,
   onNavigateProjection,
   onOpenRibbonGoals,
   onExportRibbonPDF,
@@ -361,6 +364,7 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
   const hasMaintenanceAccess = isAdmin || !!userPerms.maintenance?.enabled || !!userPerms.maintenance?.requests || !!userPerms.maintenance?.analytics || !!userPerms.maintenance?.inventory || !!userPerms.maintenance?.counter || !!userPerms.maintenance?.newRequest || !!userPerms.maintenance?.machineStops || !!userPerms.maintenance?.exportPdf || !!userPerms.maintenance?.sendOutlook;
   const hasQualityAccess = isAdmin || !!userPerms.quality?.enabled || !!userPerms.quality?.view || !!userPerms.quality?.newEntry || !!userPerms.quality?.editEntry || !!userPerms.quality?.deleteEntry || !!userPerms.quality?.exportExcel;
   const hasStockAccess = isAdmin || !!userPerms.stockManagement?.enabled || !!userPerms.stockManagement?.view || !!userPerms.stockManagement?.manageCatalog || !!userPerms.stockManagement?.manageEntries || !!userPerms.stockManagement?.closeDay;
+  const hasPcpAccess = hasStockAccess || hasExtrusionAccess || hasRibbonAccess;
   const hasProjectionAccess = isAdmin || !!userPerms.projection?.enabled;
 
   return (
@@ -612,6 +616,35 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
                   <Boxes size={15} />
                 </div>
                 <span>Gestão de Estoque</span>
+              </button>
+            </div>
+          )}
+
+          {/* 5C. PCP */}
+          {hasPcpAccess && onNavigatePcp && (
+            <div className="shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenDropdown(null);
+                  setAnchorRect(null);
+                  onNavigatePcp();
+                }}
+                className={`group flex items-center gap-2 sm:gap-2.5 px-3 py-2 sm:px-3.5 sm:py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all duration-200 cursor-pointer active:scale-95 whitespace-nowrap ${
+                  activeTab === 'pcp'
+                    ? 'bg-gradient-to-r from-[#003E58] via-[#005A7D] to-sky-700 text-white shadow-lg shadow-cyan-700/30 border border-cyan-400/50 scale-[1.02]'
+                    : 'bg-white hover:bg-slate-50 text-slate-700 hover:text-[#005A7D] border border-slate-200/90 hover:border-[#005A7D] hover:shadow-lg hover:shadow-cyan-700/15 hover:-translate-y-0.5'
+                }`}
+                title="PCP — Planejamento de Materiais e Requisição à Logística"
+              >
+                <div className={`p-1 rounded-lg transition-colors ${
+                  activeTab === 'pcp'
+                    ? 'bg-white/20 text-[#C5F028]'
+                    : 'bg-cyan-50 text-[#005A7D] group-hover:bg-[#005A7D] group-hover:text-white'
+                }`}>
+                  <ClipboardList size={15} />
+                </div>
+                <span>PCP</span>
               </button>
             </div>
           )}

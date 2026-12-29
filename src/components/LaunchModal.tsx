@@ -25,6 +25,11 @@ import {
   isNewBonusRulesDate,
   getDefaultIncidentPenaltyPercent
 } from '../utils/bonusRuleHelpers';
+import {
+  EXTRUSION_THICKNESS_PRESETS,
+  formatMaterialWithThickness,
+  normalizeThicknessValue,
+} from '../utils/extrusionMaterialUtils';
 
 
 interface EcoBReasonCardProps {
@@ -367,6 +372,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
     recycledUsed: 0,
     recycledBags: 0,
     materialType: 'LC3',
+    thickness: undefined as number | undefined,
     kgPerHour: 0,
     lossTolerancePercent: 8,
     hasPenalty: false,
@@ -390,6 +396,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
   const [materials, setMaterials] = useState<Array<{
     id: string;
     materialType: string;
+    thickness?: number;
     volumes: number;
     tubetes: number;
     tubetesEcoB: number;
@@ -403,6 +410,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
       {
         id: `mat-${Date.now()}-${Math.random()}`,
         materialType: 'LC3',
+        thickness: undefined,
         volumes: 0,
         tubetes: 0,
         tubetesEcoB: 0,
@@ -410,10 +418,11 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
     ]);
   };
 
-  const handleUpdateMaterial = (id: string, field: 'materialType' | 'volumes' | 'tubetes' | 'tubetesEcoB', value: any) => {
+  const handleUpdateMaterial = (id: string, field: 'materialType' | 'thickness' | 'volumes' | 'tubetes' | 'tubetesEcoB', value: any) => {
     setMaterials(prev => prev.map(m => {
       if (m.id === id) {
-        const updated = { ...m, [field]: value };
+        const nextVal = field === 'thickness' ? normalizeThicknessValue(value) : value;
+        const updated = { ...m, [field]: nextVal };
         if (field === 'volumes') {
           const numVal = Number(value) || 0;
           // Sugere automaticamente tubetes = volumes * 16 apenas se o campo tubetes ainda não tiver sido preenchido manualmente
@@ -708,17 +717,27 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
       setOutrosStops(parseMotivo(currentEntry.outrosMotivo, currentEntry.outrosMin));
 
       const initMats = currentEntry.materials && currentEntry.materials.length > 0 
-        ? currentEntry.materials 
+        ? currentEntry.materials.map((m: any) => ({
+            ...m,
+            thickness:
+              normalizeThicknessValue(m.thickness) ??
+              (currentEntry.materials.length === 1 ? normalizeThicknessValue(currentEntry.thickness) : undefined),
+          }))
         : [{
             id: `mat-init-${Date.now()}-${Math.random()}`,
             materialType: currentEntry.materialType || 'LC3',
+            thickness: normalizeThicknessValue(currentEntry.thickness),
             volumes: currentEntry.volumes || 0,
             tubetes: currentEntry.tubetes || 0,
             tubetesEcoB: currentEntry.tubetesEcoB || 0,
           }];
       setMaterials(initMats);
       setExtruderRecipes(normalizeExtruderRecipes(currentEntry.extruderRecipes));
-      setFormData(prev => ({ ...prev, ...currentEntry }));
+      setFormData(prev => ({
+        ...prev,
+        ...currentEntry,
+        thickness: normalizeThicknessValue(currentEntry.thickness),
+      }));
     }
   }, [isOpen, currentIndex, pendingEntries]);
 
@@ -747,7 +766,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
         (formData.ecoBM > 0) || 
         ecoBPItems.some(i => (i.weightKg || 0) > 0 || Boolean(i.motivo)) ||
         (formData.borraTotal > 0) || 
-        materials.some(m => (m.volumes || 0) > 0 || (m.tubetes || 0) > 0) ||
+        materials.some(m => (m.volumes || 0) > 0 || (m.tubetes || 0) > 0 || normalizeThicknessValue(m.thickness) !== undefined) ||
         manutencaoStops.length > 0 ||
         processoStops.length > 0 ||
         outrosStops.length > 0 ||
@@ -863,10 +882,18 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
       }
 
       const initMats = initialData.materials && initialData.materials.length > 0 
-        ? initialData.materials 
+        ? initialData.materials.map(m => ({
+            ...m,
+            thickness:
+              normalizeThicknessValue(m.thickness) ??
+              (initialData.materials && initialData.materials.length === 1
+                ? normalizeThicknessValue(initialData.thickness)
+                : undefined),
+          }))
         : [{
             id: `mat-init-${Date.now()}-${Math.random()}`,
             materialType: initialData.materialType || 'LC3',
+            thickness: normalizeThicknessValue(initialData.thickness),
             volumes: initialData.volumes || 0,
             tubetes: initialData.tubetes || 0,
             tubetesEcoB: initialData.tubetesEcoB || 0,
@@ -916,6 +943,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
         recycledUsed: initialData.recycledUsed ?? 0,
         recycledBags: initialData.recycledBags ?? (initialData.recycledUsed ? Number((initialData.recycledUsed / 1100).toFixed(2)) : 0),
         materialType: initialData.materialType || 'LC3',
+        thickness: normalizeThicknessValue(initialData.thickness),
         kgPerHour: initialData.kgPerHour ?? (initialData.machine?.toLowerCase().includes('cast 2') ? 850 : initialData.machine?.toLowerCase().includes('cast 1') ? 1000 : 0),
         lossTolerancePercent: initialData.lossTolerancePercent ?? 8,
         hasPenalty: initialData.hasPenalty || false,
@@ -978,6 +1006,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
       setMaterials([{
         id: `mat-init-${Date.now()}`,
         materialType: 'LC3',
+        thickness: undefined,
         volumes: 0,
         tubetes: 0,
         tubetesEcoB: 0,
@@ -1024,6 +1053,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
           recycledUsed: 0,
           recycledBags: 0,
           materialType: 'LC3',
+          thickness: undefined,
           kgPerHour: (initialMachine?.toLowerCase().includes('cast 2') ? 850 : initialMachine?.toLowerCase().includes('cast 1') ? 1000 : 0),
           lossTolerancePercent: 8,
           hasPenalty: false,
@@ -1071,7 +1101,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
       Boolean((formData.bonusOccurrenceReason || '').trim()) ||
       Boolean((formData.operator || '').trim()) ||
       ecoBPItems.some(i => (i.weightKg || 0) > 0 || Boolean((i.motivo || '').trim())) ||
-      materials.some(m => (m.volumes || 0) > 0 || (m.tubetes || 0) > 0) ||
+      materials.some(m => (m.volumes || 0) > 0 || (m.tubetes || 0) > 0 || normalizeThicknessValue(m.thickness) !== undefined) ||
       manutencaoStops.length > 0 ||
       processoStops.length > 0 ||
       outrosStops.length > 0 ||
@@ -1141,20 +1171,25 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
       const sumTubetesEcoB = materials.reduce((acc, current) => acc + (Number(current.tubetesEcoB) || 0), 0);
       const uniqueTypes = Array.from(new Set(materials.map(m => m.materialType).filter(Boolean)));
       const primaryType = uniqueTypes.join(', ') || 'LC3';
+      const primaryThickness = materials
+        .map(m => normalizeThicknessValue(m.thickness))
+        .find((t): t is number => t !== undefined);
 
       setFormData(prev => {
         if (
           prev.volumes !== sumVolumes ||
           prev.tubetes !== sumTubetes ||
           prev.tubetesEcoB !== sumTubetesEcoB ||
-          prev.materialType !== primaryType
+          prev.materialType !== primaryType ||
+          prev.thickness !== primaryThickness
         ) {
           return {
             ...prev,
             volumes: sumVolumes,
             tubetes: sumTubetes,
             tubetesEcoB: sumTubetesEcoB,
-            materialType: primaryType
+            materialType: primaryType,
+            thickness: primaryThickness,
           };
         }
         return prev;
@@ -1265,8 +1300,20 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
           })
         : null;
 
+      const rawMaterials = isCurrent ? materials : ((data as any).materials || []);
+      const sanitizedMaterials = Array.isArray(rawMaterials)
+        ? rawMaterials.map((m: any) => ({
+            ...m,
+            thickness: normalizeThicknessValue(m?.thickness),
+          }))
+        : [];
+      const resolvedThickness =
+        normalizeThicknessValue(data.thickness) ??
+        sanitizedMaterials.find((m: any) => m.thickness !== undefined)?.thickness;
+
       const baseWithStops = {
         ...data,
+        thickness: !isErema ? resolvedThickness : undefined,
         kgPerHour: Number(data.kgPerHour) || 0,
         lossTolerancePercent: Number(data.lossTolerancePercent) || 8,
         ecoACountForBonusDiscount: data.ecoACountForBonusDiscount !== undefined ? data.ecoACountForBonusDiscount : true,
@@ -1284,7 +1331,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
         manutencaoMotivo: finalManutencaoMotivo,
         processoMotivo: finalProcessoMotivo,
         outrosMotivo: finalOutrosMotivo,
-        materials: isCurrent ? materials : (data as any).materials || [],
+        materials: sanitizedMaterials,
         extruderRecipes: !isErema
           ? sanitizeExtruderRecipesForSave(isCurrent ? extruderRecipes : ((data as any).extruderRecipes || []))
           : undefined,
@@ -1310,6 +1357,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
 
       return data.isNoWorkDay ? {
         ...baseWithStops,
+        thickness: undefined,
         grossWeight: 0,
         tara: 0,
         netWeight: 0,
@@ -1338,6 +1386,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
         extruderRecipes: undefined,
       } : isStandaloneOrMaintenance ? {
         ...baseWithStops,
+        thickness: undefined,
         grossWeight: 0,
         tara: 0,
         netWeight: 0,
@@ -1366,6 +1415,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
         extruderRecipes: undefined,
       } : (isErema ? {
         ...baseWithStops,
+        thickness: undefined,
         grossWeight: 0,
         tara: 0,
         ecoA: 0,
@@ -1417,6 +1467,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
       setMaterials([{
         id: `mat-init-${Date.now()}`,
         materialType: 'LC3',
+        thickness: undefined,
         volumes: 0,
         tubetes: 0,
         tubetesEcoB: 0,
@@ -1461,9 +1512,11 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
         eremaWeight2: 0,
         eremaWeight3: 0,
         eremaWeight4: 0,
+        eremaDailyGoal: getEremaStandardGoal() || DEFAULT_EREMA_STANDARD_GOAL,
         recycledUsed: 0,
         recycledBags: 0,
         materialType: 'LC3',
+        thickness: undefined,
         kgPerHour: (initialMachine?.toLowerCase().includes('cast 2') ? 850 : initialMachine?.toLowerCase().includes('cast 1') ? 1000 : 0),
         lossTolerancePercent: 8,
         hasPenalty: false,
@@ -1471,6 +1524,10 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
         penaltyType: 'deduction_kg',
         deductionValue: 500,
         penaltyReason: '',
+        hasBonusOccurrence: false,
+        bonusOccurrenceType: 'informacao_falsa',
+        bonusOccurrenceDiscount: 100,
+        bonusOccurrenceReason: '',
       });
       triggerHaptic('light');
     }
@@ -2936,10 +2993,17 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                             <div className="space-y-1.5">
                               {materials.map((item, idx) => {
                                 const showDeleteConfirm = confirmDeleteMatId === item.id;
+                                const combinedLabel = formatMaterialWithThickness(item.materialType, item.thickness);
+                                const datalistId = `ext-thickness-presets-${item.id}`;
                                 return (
-                                  <div key={item.id} className="p-1.5 bg-white border border-blue-100 rounded-lg space-y-1 shadow-2xs">
+                                  <div key={item.id} className="p-1.5 bg-white border border-blue-100 rounded-lg space-y-1.5 shadow-2xs">
                                     <div className="flex justify-between items-center border-b border-dashed border-blue-50 pb-1">
-                                      <span className="text-[8px] font-black text-blue-500 uppercase">Item #{idx + 1}</span>
+                                      <div className="flex items-center gap-1.5">
+                                        <span className="text-[8px] font-black text-blue-500 uppercase">Item #{idx + 1}</span>
+                                        <span className="text-[9px] font-black text-slate-700 bg-blue-50 border border-blue-100 px-1.5 py-0.5 rounded">
+                                          {combinedLabel}
+                                        </span>
+                                      </div>
                                       {materials.length > 1 && (
                                         <div className="flex items-center gap-1">
                                           {showDeleteConfirm ? (
@@ -2988,6 +3052,25 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                                       </div>
 
                                       <div className="col-span-3">
+                                        <label className="text-[7px] font-black text-blue-500 uppercase block">Espessura (µm)</label>
+                                        <input
+                                          type="number"
+                                          min="1"
+                                          step="any"
+                                          list={datalistId}
+                                          value={item.thickness ?? ''}
+                                          onChange={(e) => handleUpdateMaterial(item.id, 'thickness', e.target.value)}
+                                          placeholder="Ex: 25"
+                                          className="w-full bg-blue-50/40 border border-blue-200 rounded px-1 py-0.5 text-[10px] font-bold text-center text-slate-800 h-6 focus:outline-none focus:ring-1 focus:ring-blue-400"
+                                        />
+                                        <datalist id={datalistId}>
+                                          {EXTRUSION_THICKNESS_PRESETS.map(preset => (
+                                            <option key={preset} value={preset} />
+                                          ))}
+                                        </datalist>
+                                      </div>
+
+                                      <div className="col-span-2">
                                         <label className="text-[7px] font-black text-slate-400 uppercase block">Vols</label>
                                         <input
                                           type="number"
@@ -2998,7 +3081,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                                         />
                                       </div>
 
-                                      <div className="col-span-3">
+                                      <div className="col-span-2">
                                         <label className="text-[7px] font-black text-slate-400 uppercase block">TubUsados</label>
                                         <input
                                           type="number"
@@ -3009,7 +3092,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                                         />
                                       </div>
 
-                                      <div className="col-span-3">
+                                      <div className="col-span-2">
                                         <label className="text-[7px] font-black text-slate-400 uppercase block">TubEcoB</label>
                                         <input
                                           type="number"
@@ -3019,6 +3102,27 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                                           className="w-full bg-slate-50 border border-slate-200 rounded px-1 py-0.5 text-[10px] font-bold text-center h-6"
                                         />
                                       </div>
+                                    </div>
+
+                                    <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                                      <span className="text-[7px] font-black text-slate-400 uppercase mr-0.5">Micra:</span>
+                                      {EXTRUSION_THICKNESS_PRESETS.map(preset => {
+                                        const isSelected = item.thickness === preset;
+                                        return (
+                                          <button
+                                            key={preset}
+                                            type="button"
+                                            onClick={() => handleUpdateMaterial(item.id, 'thickness', isSelected ? '' : preset)}
+                                            className={`px-1.5 py-0.5 rounded text-[9px] font-black border transition-colors cursor-pointer ${
+                                              isSelected
+                                                ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
+                                                : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-blue-50 hover:text-blue-700 hover:border-blue-200'
+                                            }`}
+                                          >
+                                            {preset}
+                                          </button>
+                                        );
+                                      })}
                                     </div>
                                   </div>
                                 );

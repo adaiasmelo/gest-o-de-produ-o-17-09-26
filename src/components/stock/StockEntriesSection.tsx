@@ -1,11 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Plus,
   Pencil,
   Trash2,
   Save,
   X,
   ArrowDownToLine,
+  ArrowUpFromLine,
   Recycle,
   SlidersHorizontal,
   AlertTriangle,
@@ -45,10 +45,16 @@ const ENTRY_TYPE_META: Record<
   { label: string; shortLabel: string; badgeClass: string; icon: React.ReactNode }
 > = {
   entrada_externa: {
-    label: 'Entrada Externa (Compra / Recebimento)',
-    shortLabel: 'Entrada Externa',
+    label: 'Entrada (Abastecimento / Retorno Galpão)',
+    shortLabel: 'Entrada (+)',
     badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
     icon: <ArrowDownToLine size={13} />,
+  },
+  saida_estoque: {
+    label: 'Saída (Transf. Fábrica → Galpão / Retirada)',
+    shortLabel: 'Saída (−)',
+    badgeClass: 'bg-rose-50 text-rose-800 border-rose-200',
+    icon: <ArrowUpFromLine size={13} />,
   },
   retorno_erema: {
     label: 'Retorno EREMA (Manual / Complemento)',
@@ -113,6 +119,7 @@ export const StockEntriesSection: React.FC<StockEntriesSectionProps> = ({
 
   const totals = useMemo(() => {
     let ext = 0;
+    let exits = 0;
     let ret = 0;
     let adj = 0;
     filteredEntries.forEach((e) => {
@@ -120,10 +127,11 @@ export const StockEntriesSection: React.FC<StockEntriesSectionProps> = ({
       const unit = liveMat?.unit || e.unitSnapshot || 'kg';
       if (!isKgUnit(unit)) return;
       if (e.type === 'entrada_externa') ext += e.quantityKg;
+      else if (e.type === 'saida_estoque') exits += Math.abs(e.quantityKg);
       else if (e.type === 'retorno_erema') ret += e.quantityKg;
       else if (e.type === 'ajuste_autorizado') adj += e.quantityKg;
     });
-    return { ext, ret, adj };
+    return { ext, exits, ret, adj };
   }, [filteredEntries, materials]);
 
   const selectedFormMaterial = useMemo(
@@ -133,7 +141,7 @@ export const StockEntriesSection: React.FC<StockEntriesSectionProps> = ({
   const selectedFormUnit = normalizeUnit(selectedFormMaterial?.unit);
 
   const openNewModal = (presetType: StockEntryType = 'entrada_externa') => {
-    const firstActive = materials.find((m) => m.active);
+    const firstActive = materials.find((m) => m.active && m.isFavorite) || materials.find((m) => m.active);
     setEditingEntry(null);
     setFormDate(initialToday);
     setFormType(presetType);
@@ -141,12 +149,18 @@ export const StockEntriesSection: React.FC<StockEntriesSectionProps> = ({
     setFormLotId('');
     setFormLotNumber('');
     setFormQuantity('');
-    setFormSupplier(presetType === 'retorno_erema' ? 'EREMA (Reciclagem Interna)' : '');
+    setFormSupplier(
+      presetType === 'retorno_erema'
+        ? 'EREMA (Reciclagem Interna)'
+        : presetType === 'saida_estoque'
+          ? 'Transferência Fábrica → Galpão'
+          : ''
+    );
     setFormDocNF('');
     setFormResponsible(currentUserName);
-    setFormReason('');
+    setFormReason(presetType === 'saida_estoque' ? 'Transferência Fábrica → Galpão' : '');
     setFormNotes('');
-    setSyncLotToCatalog(true);
+    setSyncLotToCatalog(presetType === 'entrada_externa');
     setFormError('');
     setIsModalOpen(true);
   };
@@ -203,7 +217,11 @@ export const StockEntriesSection: React.FC<StockEntriesSectionProps> = ({
       return;
     }
     if (formType !== 'ajuste_autorizado' && qty < 0) {
-      setFormError('Entradas externas e retornos EREMA devem ter quantidade positiva.');
+      setFormError('Informe um valor positivo (o sistema aplica + nas entradas e − automaticamente nas saídas).');
+      return;
+    }
+    if (formType === 'saida_estoque' && !formReason.trim()) {
+      setFormError('Destino / Motivo obrigatório para Saída de Estoque (ex.: Transferência Fábrica → Galpão).');
       return;
     }
     if (formType === 'ajuste_autorizado' && !formReason.trim()) {
@@ -254,7 +272,11 @@ export const StockEntriesSection: React.FC<StockEntriesSectionProps> = ({
           createdBy: currentUserName,
         };
 
-    onSaveEntry(payload, !editingEntry, syncLotToCatalog && !!formLotNumber.trim() && !formLotId);
+    onSaveEntry(
+      payload,
+      !editingEntry,
+      formType !== 'saida_estoque' && syncLotToCatalog && !!formLotNumber.trim() && !formLotId
+    );
     setIsModalOpen(false);
   };
 
@@ -266,19 +288,19 @@ export const StockEntriesSection: React.FC<StockEntriesSectionProps> = ({
           <div>
             <div className="flex items-center gap-2 flex-wrap">
               <h2 className="text-base sm:text-lg font-black text-slate-900">
-                Entradas de Estoque, Retornos EREMA &amp; Ajustes Autorizados
+                Entradas &amp; Saídas de Estoque, Retornos EREMA &amp; Ajustes
               </h2>
               <StockInfoTooltip
-                title="Entradas de Estoque & Retornos"
-                description="Registro auditado de matérias-primas e insumos que ingressam no estoque da fábrica, sejam compras de fornecedores, retornos da recicladora EREMA ou acertos autorizados."
-                calculation="Alimenta a coluna de Entradas no balanço de massa diário e incrementa o saldo físico disponível por lote."
-                source="Notas Fiscais de entrada, laudos de recebimento e registros internos EREMA."
-                interpretation="Entradas registradas no dia do fechamento aumentam o Lado A (Massa Disponível) do balanço de massa."
+                title="Movimentações de Estoque (Entradas & Saídas)"
+                description="Histórico completo e auditado de entradas na fábrica (abastecimento novo ou retorno do galpão), saídas (transferência fábrica → galpão ou retiradas), retornos EREMA e ajustes autorizados."
+                calculation="Teórico do fechamento = Saldo Inicial + Entradas − Saídas + Retorno EREMA ± Ajustes − Consumo Produção."
+                source="Notas fiscais, transferências fábrica ↔ galpão e auditoria interna."
+                interpretation="Entradas somam (+) no saldo e no teórico; Saídas subtraem (−) do saldo e do teórico."
                 align="left"
               />
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
-              Registre recebimentos de fornecedores (NF/lote), retornos adicionais da EREMA e ajustes com motivo obrigatório e trilha de auditoria.
+              Registre entradas (abastecimento novo / retorno do galpão), saídas (transferência fábrica → galpão / retiradas), retornos EREMA e ajustes com trilha de auditoria.
             </p>
           </div>
           {canCreate && (
@@ -286,10 +308,18 @@ export const StockEntriesSection: React.FC<StockEntriesSectionProps> = ({
               <button
                 type="button"
                 onClick={() => openNewModal('entrada_externa')}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black uppercase tracking-wider cursor-pointer transition-all"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black uppercase tracking-wider shadow-xs cursor-pointer transition-all"
               >
-                <Plus size={15} />
-                <span>Entrada Externa</span>
+                <ArrowDownToLine size={15} />
+                <span>ENTRADA</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => openNewModal('saida_estoque')}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-black uppercase tracking-wider shadow-xs cursor-pointer transition-all"
+              >
+                <ArrowUpFromLine size={15} />
+                <span>SAÍDA</span>
               </button>
               <button
                 type="button"
@@ -312,23 +342,41 @@ export const StockEntriesSection: React.FC<StockEntriesSectionProps> = ({
         </div>
 
         {/* Resumo do período filtrado */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200/80">
             <div className="flex items-center justify-between">
               <span className="text-[10px] font-black uppercase tracking-wider text-emerald-700 block">
-                Entradas Externas (Período)
+                Entradas (Período)
               </span>
               <StockInfoTooltip
-                title="Entradas Externas (Período)"
-                description="Total em kg de matéria-prima e insumos recebidos de compras externas no período filtrado."
-                calculation="Soma das quantidades em kg de todos os lançamentos do tipo 'Entrada Externa'."
-                source="Notas fiscais e conferências de recebimento de fornecedores."
-                interpretation="Representa o suprimento externo recebido de petroquímicas (Braskem, Exxon, Dow, etc.)."
+                title="Entradas de Estoque (Período)"
+                description="Total em kg de abastecimentos novos e retornos do galpão registrados no período filtrado."
+                calculation="Soma das quantidades em kg dos lançamentos de Entrada (+)."
+                source="Notas fiscais, recebimentos e retornos do galpão."
+                interpretation="Soma no saldo e no teórico do fechamento."
                 align="right"
               />
             </div>
             <span className="text-lg font-mono tabular-nums font-black text-emerald-900 mt-0.5 block">
-              {formatKg(totals.ext)}
+              +{formatKg(totals.ext)}
+            </span>
+          </div>
+          <div className="p-3 rounded-xl bg-rose-50/70 border border-rose-200/80">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-black uppercase tracking-wider text-rose-700 block">
+                Saídas / Galpão (Período)
+              </span>
+              <StockInfoTooltip
+                title="Saídas / Transferências para o Galpão"
+                description="Total em kg de materiais transferidos da fábrica para o galpão ou retirados do estoque no período filtrado."
+                calculation="Soma das quantidades em kg dos lançamentos de Saída (−)."
+                source="Transferências fábrica → galpão e retiradas registradas."
+                interpretation="Subtrai do saldo e do teórico do fechamento (inicial + entradas − saídas − consumo)."
+                align="right"
+              />
+            </div>
+            <span className="text-lg font-mono tabular-nums font-black text-rose-800 mt-0.5 block">
+              −{formatKg(totals.exits)}
             </span>
           </div>
           <div className="p-3 rounded-xl bg-cyan-50/70 border border-cyan-200/80">
@@ -416,7 +464,8 @@ export const StockEntriesSection: React.FC<StockEntriesSectionProps> = ({
               className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-800 outline-none focus:border-[#005A7D]"
             >
               <option value="ALL">Todos os tipos</option>
-              <option value="entrada_externa">Entrada Externa</option>
+              <option value="entrada_externa">Entrada (+)</option>
+              <option value="saida_estoque">Saída / Transf. Galpão (−)</option>
               <option value="retorno_erema">Retorno EREMA</option>
               <option value="ajuste_autorizado">Ajuste Autorizado</option>
             </select>
@@ -435,8 +484,8 @@ export const StockEntriesSection: React.FC<StockEntriesSectionProps> = ({
                 <th className="py-3 px-4">Material (Vínculo Histórico)</th>
                 <th className="py-3 px-3">Lote</th>
                 <th className="py-3 px-4 text-right">Qtd.</th>
-                <th className="py-3 px-4">Origem / Fornecedor / NF</th>
-                <th className="py-3 px-4">Responsável / Motivo</th>
+                <th className="py-3 px-4">Origem / Destino / Doc</th>
+                <th className="py-3 px-4">Responsável / Motivo / Obs.</th>
                 <th className="py-3 px-4 text-right">Ações</th>
               </tr>
             </thead>
@@ -444,13 +493,16 @@ export const StockEntriesSection: React.FC<StockEntriesSectionProps> = ({
               {filteredEntries.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="py-10 text-center text-slate-500">
-                    Nenhuma entrada ou ajuste registrado no período selecionado.
+                    Nenhuma entrada, saída ou ajuste registrado no período selecionado.
                   </td>
                 </tr>
               ) : (
                 filteredEntries.map((entry) => {
                   const meta = ENTRY_TYPE_META[entry.type];
                   const liveMat = materials.find((m) => m.id === entry.materialId);
+                  const isSaida = entry.type === 'saida_estoque';
+                  const isNegativeDisplay = isSaida || entry.quantityKg < 0;
+                  const absQty = Math.abs(entry.quantityKg);
                   return (
                     <tr key={entry.id} className="hover:bg-slate-50/70">
                       <td className="py-3 px-4 font-mono font-bold text-slate-800 whitespace-nowrap">
@@ -479,21 +531,29 @@ export const StockEntriesSection: React.FC<StockEntriesSectionProps> = ({
                         {entry.lotNumberSnapshot || '—'}
                       </td>
                       <td className="py-3 px-4 text-right font-mono tabular-nums font-black whitespace-nowrap">
-                        <span className={entry.quantityKg < 0 ? 'text-rose-600' : 'text-emerald-700'}>
-                          {entry.quantityKg > 0 ? '+' : ''}
-                          {formatStockQty(entry.quantityKg, liveMat?.unit || entry.unitSnapshot)}
+                        <span className={isNegativeDisplay ? 'text-rose-600' : 'text-emerald-700'}>
+                          {isNegativeDisplay ? '−' : '+'}
+                          {formatStockQty(absQty, liveMat?.unit || entry.unitSnapshot)}
                         </span>
                       </td>
                       <td className="py-3 px-4">
-                        <div className="font-semibold text-slate-800">{entry.supplierOrOrigin || '—'}</div>
+                        <div className={`font-semibold ${isSaida ? 'text-rose-800' : 'text-slate-800'}`}>
+                          {entry.supplierOrOrigin || entry.reason || '—'}
+                        </div>
                         {entry.documentNF && (
-                          <div className="text-[11px] font-mono text-slate-500">NF/Doc: {entry.documentNF}</div>
+                          <div className="text-[11px] font-mono text-slate-500">Doc/NF: {entry.documentNF}</div>
                         )}
                       </td>
                       <td className="py-3 px-4">
                         <div className="font-semibold text-slate-700">{entry.responsible}</div>
                         {entry.reason && (
-                          <div className="text-[11px] text-amber-800 font-medium">Motivo: {entry.reason}</div>
+                          <div
+                            className={`text-[11px] font-medium ${
+                              isSaida ? 'text-rose-700' : 'text-amber-800'
+                            }`}
+                          >
+                            {isSaida ? 'Destino/Motivo:' : 'Motivo:'} {entry.reason}
+                          </div>
                         )}
                         {entry.notes && (
                           <div className="text-[11px] text-slate-500 truncate max-w-xs">{entry.notes}</div>
@@ -534,13 +594,29 @@ export const StockEntriesSection: React.FC<StockEntriesSectionProps> = ({
       {isModalOpen && (
         <div className="fixed inset-0 z-[120] bg-slate-950/55 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-2xl overflow-hidden">
-            <div className="px-5 py-4 bg-[#003E58] text-white flex items-center justify-between">
+            <div
+              className={`px-5 py-4 text-white flex items-center justify-between ${
+                formType === 'saida_estoque'
+                  ? 'bg-rose-700'
+                  : formType === 'entrada_externa'
+                    ? 'bg-emerald-700'
+                    : 'bg-[#003E58]'
+              }`}
+            >
               <div>
                 <h3 className="text-sm font-black uppercase tracking-wider">
-                  {editingEntry ? 'Editar Lançamento de Estoque' : 'Novo Lançamento de Entrada / Ajuste'}
+                  {editingEntry
+                    ? 'Editar Movimentação de Estoque'
+                    : formType === 'saida_estoque'
+                      ? 'Nova SAÍDA de Estoque (Transf. Galpão / Retirada)'
+                      : formType === 'entrada_externa'
+                        ? 'Nova ENTRADA de Estoque (Abastecimento / Retorno Galpão)'
+                        : 'Novo Lançamento de Estoque'}
                 </h3>
-                <p className="text-[11px] text-cyan-100 mt-0.5">
-                  Ao selecionar o material cadastrado, código, tipo, unidade e lotes vinculados são carregados automaticamente.
+                <p className="text-[11px] text-white/90 mt-0.5">
+                  {formType === 'saida_estoque'
+                    ? 'Subtrai do saldo e do teórico do fechamento (transferência fábrica → galpão ou retirada).'
+                    : 'Ao selecionar o material cadastrado, código, tipo, unidade e lotes vinculados são carregados automaticamente.'}
                 </p>
               </div>
               <button
@@ -567,10 +643,19 @@ export const StockEntriesSection: React.FC<StockEntriesSectionProps> = ({
                   </label>
                   <select
                     value={formType}
-                    onChange={(e) => setFormType(e.target.value as StockEntryType)}
+                    onChange={(e) => {
+                      const next = e.target.value as StockEntryType;
+                      setFormType(next);
+                      if (next === 'saida_estoque') {
+                        setSyncLotToCatalog(false);
+                        if (!formReason) setFormReason('Transferência Fábrica → Galpão');
+                        if (!formSupplier) setFormSupplier('Transferência Fábrica → Galpão');
+                      }
+                    }}
                     className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-900 outline-none focus:border-[#005A7D]"
                   >
-                    <option value="entrada_externa">Entrada Externa (Compra / Recebimento)</option>
+                    <option value="entrada_externa">Entrada (+) — Abastecimento / Retorno Galpão</option>
+                    <option value="saida_estoque">Saída (−) — Transf. Fábrica → Galpão / Retirada</option>
                     <option value="retorno_erema">Retorno EREMA (Complemento Manual)</option>
                     <option value="ajuste_autorizado">Ajuste Autorizado (Motivo Obrigatório)</option>
                   </select>
@@ -600,7 +685,7 @@ export const StockEntriesSection: React.FC<StockEntriesSectionProps> = ({
                 onSelectLot={handleSelectLot}
               />
 
-              {!editingEntry && formLotNumber.trim() && !formLotId && (
+              {!editingEntry && formType !== 'saida_estoque' && formLotNumber.trim() && !formLotId && (
                 <label className="flex items-center gap-2 text-xs font-semibold text-[#005A7D] bg-[#005A7D]/5 border border-[#005A7D]/20 rounded-xl px-3 py-2 cursor-pointer">
                   <input
                     type="checkbox"
@@ -622,34 +707,46 @@ export const StockEntriesSection: React.FC<StockEntriesSectionProps> = ({
                   <input
                     type="number"
                     required
-                    step="0.01"
+                    min={formType === 'ajuste_autorizado' ? undefined : '0'}
+                    step={isKgUnit(selectedFormUnit) ? '0.01' : '1'}
+                    inputMode={isKgUnit(selectedFormUnit) ? 'decimal' : 'numeric'}
                     value={formQuantity}
                     onChange={(e) => setFormQuantity(e.target.value)}
-                    placeholder={formType === 'ajuste_autorizado' ? 'Ex: +150 ou -80' : 'Ex: 1250'}
+                    placeholder={
+                      formType === 'ajuste_autorizado'
+                        ? 'Ex: +150 ou -80'
+                        : isKgUnit(selectedFormUnit)
+                          ? 'Ex: 38469,7'
+                          : 'Ex: 777'
+                    }
                     className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm font-mono font-black text-slate-900 outline-none focus:border-[#005A7D]"
                   />
                 </div>
                 <div>
                   <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
-                    Origem / Fornecedor
+                    {formType === 'saida_estoque' ? 'Destino / Local' : 'Origem / Fornecedor'}
                   </label>
                   <input
                     type="text"
                     value={formSupplier}
                     onChange={(e) => setFormSupplier(e.target.value)}
-                    placeholder="Ex: Braskem, Distribuidora..."
+                    placeholder={
+                      formType === 'saida_estoque'
+                        ? 'Ex: Galpão, Expedição...'
+                        : 'Ex: Braskem, Retorno do Galpão...'
+                    }
                     className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-xs text-slate-800 outline-none focus:border-[#005A7D]"
                   />
                 </div>
                 <div>
                   <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
-                    Documento / NF
+                    Documento / NF / Romaneio
                   </label>
                   <input
                     type="text"
                     value={formDocNF}
                     onChange={(e) => setFormDocNF(e.target.value)}
-                    placeholder="Ex: NF 12458"
+                    placeholder="Ex: NF 12458 ou ROM-01"
                     className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-xs font-mono text-slate-800 outline-none focus:border-[#005A7D]"
                   />
                 </div>
@@ -670,17 +767,21 @@ export const StockEntriesSection: React.FC<StockEntriesSectionProps> = ({
                 </div>
                 <div>
                   <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
-                    Motivo {formType === 'ajuste_autorizado' ? '* (Obrigatório)' : '(opcional)'}
+                    {formType === 'saida_estoque'
+                      ? 'Destino / Motivo * (Obrigatório)'
+                      : `Motivo ${formType === 'ajuste_autorizado' ? '* (Obrigatório)' : '(opcional)'}`}
                   </label>
                   <input
                     type="text"
-                    required={formType === 'ajuste_autorizado'}
+                    required={formType === 'ajuste_autorizado' || formType === 'saida_estoque'}
                     value={formReason}
                     onChange={(e) => setFormReason(e.target.value)}
                     placeholder={
-                      formType === 'ajuste_autorizado'
-                        ? 'Justifique o ajuste autorizado...'
-                        : 'Motivo ou referência adicional'
+                      formType === 'saida_estoque'
+                        ? 'Ex: Transferência Fábrica → Galpão, Retirada...'
+                        : formType === 'ajuste_autorizado'
+                          ? 'Justifique o ajuste autorizado...'
+                          : 'Motivo ou referência adicional'
                     }
                     className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-xs text-slate-800 outline-none focus:border-[#005A7D]"
                   />

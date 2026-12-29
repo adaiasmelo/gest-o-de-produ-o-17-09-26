@@ -189,10 +189,8 @@ if (!import.meta.env.DEV && !isAiStudioPreviewHost()) {
         if (r) {
           (window as any).__swRegistration = r;
 
-          // Na Smart TV, dispara uma verificação imediata do SW ao abrir para garantir versão mais recente
-          if (isSmartTvRoute()) {
-            r.update().catch(() => {});
-          }
+          // Na Smart TV, não dispara verificação imediata no boot para evitar rajada de rede/reload;
+          // o ciclo periódico (60 min) cuida das atualizações sem interromper o painel.
 
           // 1. Se já há um Service Worker em waiting pronto para assumir
           if (r.waiting) {
@@ -225,10 +223,24 @@ if (!import.meta.env.DEV && !isAiStudioPreviewHost()) {
             }
           });
 
-          // 3. Checa periodicamente por nova versão do Service Worker a cada 15 minutos (evita excesso de requisições na TV e nos clientes)
+          // 3. Checa periodicamente por nova versão do Service Worker (60 min na Smart TV, 30 min nos clientes)
           let lastSwCheckAt = Date.now();
+          const isTv = isSmartTvRoute();
+          const minSwGapMs = isTv ? 30 * 60 * 1000 : 10 * 60 * 1000;
+          const swPollIntervalMs = isTv ? 60 * 60 * 1000 : 30 * 60 * 1000;
+          const isBackoffActive = () => {
+            try {
+              const raw = localStorage.getItem('sb_rate_limit_backoff_v2');
+              if (!raw) return false;
+              const parsed = JSON.parse(raw);
+              return Number(parsed?.until || 0) > Date.now();
+            } catch {
+              return false;
+            }
+          };
           const safeSwUpdate = () => {
-            if (Date.now() - lastSwCheckAt < 5 * 60 * 1000) return;
+            if (isBackoffActive()) return;
+            if (Date.now() - lastSwCheckAt < minSwGapMs) return;
             lastSwCheckAt = Date.now();
             r.update().catch(err => console.warn('PWA: Verificação periódica de SW:', err));
           };
@@ -242,9 +254,9 @@ if (!import.meta.env.DEV && !isAiStudioPreviewHost()) {
               } catch (_) {}
             }
             safeSwUpdate();
-          }, 15 * 60 * 1000);
+          }, swPollIntervalMs);
 
-          // 4. Checa ao focar na janela ou voltar de segundo plano com intervalo mínimo de 5 minutos
+          // 4. Checa ao focar na janela ou voltar de segundo plano respeitando janela mínima
           window.addEventListener('focus', () => {
             if (!isSmartTvRoute()) {
               try {
@@ -278,11 +290,18 @@ if ('serviceWorker' in navigator) {
   let refreshing = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!refreshing) {
-      // Na Smart TV (/tv), recarrega automaticamente quando uma nova versão do SW assume o controle
+      // Na Smart TV (/tv), recarrega apenas quando não há backoff ativo e respeitando cooldown de 10 minutos
       if (isSmartTvRoute()) {
         try {
+          const rawBackoff = localStorage.getItem('sb_rate_limit_backoff_v2');
+          if (rawBackoff) {
+            const parsed = JSON.parse(rawBackoff);
+            if (Number(parsed?.until || 0) > Date.now()) {
+              return;
+            }
+          }
           const lastTvReload = Number(sessionStorage.getItem('tv_sw_reload_ts') || '0');
-          if (Date.now() - lastTvReload < 30000) {
+          if (Date.now() - lastTvReload < 10 * 60 * 1000) {
             return;
           }
           sessionStorage.setItem('tv_sw_reload_ts', String(Date.now()));

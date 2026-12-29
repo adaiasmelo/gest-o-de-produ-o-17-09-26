@@ -103,10 +103,12 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
     );
   }, [closings]);
 
-  // Filtra apenas abastecimentos (entradas externas) ocorridas a partir do corte oficial (28/12/2026)
+  // Filtra movimentações de entrada e saída ocorridas a partir do corte oficial (28/12/2026)
   const replenishmentEntries = useMemo(() => {
     return (entries || []).filter(
-      (e) => e.type === 'entrada_externa' && (e.date || '').slice(0, 10) >= STOCK_GLOBAL_CUTOFF_DATE
+      (e) =>
+        (e.type === 'entrada_externa' || e.type === 'saida_estoque') &&
+        (e.date || '').slice(0, 10) >= STOCK_GLOBAL_CUTOFF_DATE
     );
   }, [entries]);
 
@@ -155,14 +157,16 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
         const initialBaseQty =
           baseLine && baseLine.physicalCountKg !== null ? Number(baseLine.physicalCountKg) : 0;
 
-        // Abastecimentos externos com data >= 28/12 e <= targetDay (nunca retroage)
+        // Entradas e saídas com data >= 28/12 e <= targetDay (nunca retroage)
         const matEntries = replenishmentEntries.filter(
           (e) => e.materialId === mat.id && (e.date || '').slice(0, 10) <= targetDay
         );
-        const totalReplenishedQty = matEntries.reduce(
-          (s, e) => s + (Number(e.quantityKg) || 0),
-          0
-        );
+        const totalReplenishedQty = matEntries
+          .filter((e) => e.type === 'entrada_externa')
+          .reduce((s, e) => s + (Number(e.quantityKg) || 0), 0);
+        const totalExitsQty = matEntries
+          .filter((e) => e.type === 'saida_estoque')
+          .reduce((s, e) => s + Math.abs(Number(e.quantityKg) || 0), 0);
 
         const isRecycledErema =
           mat.systemRole === 'reciclado_erema' ||
@@ -174,12 +178,23 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
         const ecoBGenKg = isEcoBPending ? ecoBGeneratedInWindow : 0;
         const ecoBFedKg = isEcoBPending ? eremaWindowSummary.effectiveEcoBFedKg : 0;
 
+        const galpaoQty = Number((mat.galpaoQty ?? 0).toFixed(2));
+        const logDate = (mat.lastLogisticsDate || '').slice(0, 10);
+        const useLogisticsMatriz =
+          Boolean(logDate) &&
+          logDate <= targetDay &&
+          typeof mat.matrizQty === 'number' &&
+          Number.isFinite(mat.matrizQty);
+
         const hasAnyActivity =
           initialBaseQty !== 0 ||
           totalReplenishedQty !== 0 ||
+          totalExitsQty !== 0 ||
           eremaProducedKg !== 0 ||
           ecoBGenKg !== 0 ||
-          ecoBFedKg !== 0;
+          ecoBFedKg !== 0 ||
+          galpaoQty !== 0 ||
+          (useLogisticsMatriz && Math.abs(mat.matrizQty ?? 0) > 0.001);
 
         if (!hasAnyActivity) {
           return {
@@ -187,10 +202,13 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
             hasMovement: false,
             initialBaseQty: 0,
             totalReplenishedQty: 0,
+            totalExitsQty: 0,
             eremaProducedKg: 0,
             ecoBGenKg: 0,
             consumedQty: 0,
             resultingBalanceQty: 0,
+            galpaoQty: 0,
+            totalCombinedQty: 0,
             earliestDate: null as string | null,
             entriesCount: 0,
             isRecycledErema,
@@ -199,47 +217,80 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
         }
 
         let consumedQty = 0;
-        if (isEcoBPending) {
-          consumedQty = ecoBFedKg;
-        } else if (hasProdDeductionWindow) {
-          const earliestStart =
-            initialBaseQty > 0 || isRecycledErema
-              ? STOCK_GLOBAL_CUTOFF_DATE
-              : matEntries.reduce(
-                  (min, e) => ((e.date || '').slice(0, 10) < min ? (e.date || '').slice(0, 10) : min),
-                  (matEntries[0]?.date || STOCK_GLOBAL_CUTOFF_DATE).slice(0, 10)
-                );
-          consumedQty = integratedConsumptionLines
-            .filter((c) => {
-              const cDay = (c.date || '').slice(0, 10);
-              return c.materialId === mat.id && cDay >= earliestStart && cDay <= prodCutoffDay;
-            })
-            .reduce((s, c) => s + c.quantityKg, 0);
+        let resultingBalanceQty = 0;
+
+        if (useLogisticsMatriz) {
+          const postLogEntries = replenishmentEntries.filter((e) => {
+            const d = (e.date || '').slice(0, 10);
+            return e.materialId === mat.id && d > logDate && d <= targetDay;
+          });
+          const postLogIn = postLogEntries
+            .filter((e) => e.type === 'entrada_externa')
+            .reduce((s, e) => s + (Number(e.quantityKg) || 0), 0);
+          const postLogOut = postLogEntries
+            .filter((e) => e.type === 'saida_estoque')
+            .reduce((s, e) => s + Math.abs(Number(e.quantityKg) || 0), 0);
+          if (hasProdDeductionWindow && prodCutoffDay >= logDate) {
+            consumedQty = integratedConsumptionLines
+              .filter((c) => {
+                const cDay = (c.date || '').slice(0, 10);
+                return c.materialId === mat.id && cDay >= logDate && cDay <= prodCutoffDay;
+              })
+              .reduce((s, c) => s + c.quantityKg, 0);
+          }
+          resultingBalanceQty = Number(
+            ((mat.matrizQty ?? 0) + postLogIn - postLogOut - consumedQty).toFixed(2)
+          );
+        } else {
+          if (isEcoBPending) {
+            consumedQty = ecoBFedKg;
+          } else if (hasProdDeductionWindow) {
+            const earliestStart =
+              initialBaseQty > 0 || isRecycledErema
+                ? STOCK_GLOBAL_CUTOFF_DATE
+                : matEntries.reduce(
+                    (min, e) => ((e.date || '').slice(0, 10) < min ? (e.date || '').slice(0, 10) : min),
+                    (matEntries[0]?.date || STOCK_GLOBAL_CUTOFF_DATE).slice(0, 10)
+                  );
+            consumedQty = integratedConsumptionLines
+              .filter((c) => {
+                const cDay = (c.date || '').slice(0, 10);
+                return c.materialId === mat.id && cDay >= earliestStart && cDay <= prodCutoffDay;
+              })
+              .reduce((s, c) => s + c.quantityKg, 0);
+          }
+
+          resultingBalanceQty = isEcoBPending
+            ? Number((initialBaseQty + totalReplenishedQty - totalExitsQty + ecoBGenKg - ecoBFedKg).toFixed(2))
+            : Number((initialBaseQty + totalReplenishedQty - totalExitsQty + eremaProducedKg - consumedQty).toFixed(2));
         }
 
-        const resultingBalanceQty = isEcoBPending
-          ? Number((initialBaseQty + totalReplenishedQty + ecoBGenKg - ecoBFedKg).toFixed(2))
-          : Number((initialBaseQty + totalReplenishedQty + eremaProducedKg - consumedQty).toFixed(2));
+        const totalCombinedQty = Number((resultingBalanceQty + galpaoQty).toFixed(2));
 
         const earliestDate =
           initialBaseQty > 0
             ? STOCK_GLOBAL_CUTOFF_DATE
-            : matEntries.length > 0
-              ? matEntries.reduce(
-                  (min, e) => ((e.date || '').slice(0, 10) < min ? (e.date || '').slice(0, 10) : min),
-                  (matEntries[0].date || '').slice(0, 10)
-                )
-              : STOCK_GLOBAL_CUTOFF_DATE;
+            : useLogisticsMatriz
+              ? logDate
+              : matEntries.length > 0
+                ? matEntries.reduce(
+                    (min, e) => ((e.date || '').slice(0, 10) < min ? (e.date || '').slice(0, 10) : min),
+                    (matEntries[0].date || '').slice(0, 10)
+                  )
+                : STOCK_GLOBAL_CUTOFF_DATE;
 
         return {
           material: mat,
           hasMovement: true,
           initialBaseQty,
           totalReplenishedQty,
+          totalExitsQty: Number(totalExitsQty.toFixed(2)),
           eremaProducedKg,
           ecoBGenKg,
           consumedQty: Number(consumedQty.toFixed(2)),
           resultingBalanceQty,
+          galpaoQty,
+          totalCombinedQty,
           earliestDate,
           entriesCount: matEntries.length,
           isRecycledErema,
@@ -250,7 +301,7 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
       .sort(
         (a, b) =>
           Number(isKgUnit(b.material.unit)) - Number(isKgUnit(a.material.unit)) ||
-          b.resultingBalanceQty - a.resultingBalanceQty
+          b.totalCombinedQty - a.totalCombinedQty
       );
   }, [
     materials,
@@ -294,6 +345,15 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
     );
   }, [materialBalanceSummaries]);
 
+  const totalExitsAllKg = useMemo(() => {
+    return Number(
+      materialBalanceSummaries
+        .filter((i) => isKgUnit(i.material.unit))
+        .reduce((s, i) => s + i.totalExitsQty, 0)
+        .toFixed(2)
+    );
+  }, [materialBalanceSummaries]);
+
   const totalConsumedAllKg = useMemo(() => {
     return Number(
       materialBalanceSummaries
@@ -311,6 +371,20 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
         .toFixed(2)
     );
   }, [materialBalanceSummaries]);
+
+  const totalGalpaoAllKg = useMemo(() => {
+    return Number(
+      materialBalanceSummaries
+        .filter((i) => isKgUnit(i.material.unit))
+        .reduce((s, i) => s + i.galpaoQty, 0)
+        .toFixed(2)
+    );
+  }, [materialBalanceSummaries]);
+
+  const totalCombinedAllKg = useMemo(
+    () => Number((totalResultingBalanceAllKg + totalGalpaoAllKg).toFixed(2)),
+    [totalResultingBalanceAllKg, totalGalpaoAllKg]
+  );
 
   const nonKgBalances = useMemo(
     () => materialBalanceSummaries.filter((i) => !isKgUnit(i.material.unit)),
@@ -473,8 +547,13 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
           </div>
           <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-500 flex-wrap">
             <span className="text-emerald-700 font-bold">
-              Novas entradas: {formatKg(totalNewReplenishmentsKg)}
+              Entradas: +{formatKg(totalNewReplenishmentsKg)}
             </span>
+            {totalExitsAllKg > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full bg-rose-50 text-rose-700 font-bold text-[10px] border border-rose-200">
+                −{formatKg(totalExitsAllKg)} Saídas
+              </span>
+            )}
             {eremaWindowSummary.totalProducedEremaKg > 0 && (
               <span className="px-1.5 py-0.5 rounded-full bg-cyan-50 text-cyan-800 font-bold text-[10px] border border-cyan-200">
                 +{formatKg(eremaWindowSummary.totalProducedEremaKg)} EREMA
@@ -503,41 +582,52 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
           <div className="mt-2 text-2xl font-black text-amber-700 tracking-tight">
             {formatKg(totalConsumedAllKg)}
           </div>
-          <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-500">
+          <div className="mt-1 flex flex-col gap-0.5 text-[11px] text-slate-500">
             <span>
               {hasProdDeductionWindow
                 ? `Produção ${formatDateBR(STOCK_GLOBAL_CUTOFF_DATE)}–${formatDateBR(prodCutoffDay)}`
                 : 'A partir de 29/12 (prod. dia anterior)'}
             </span>
+            {nonKgBalances.some((b) => b.consumedQty > 0) && (
+              <span className="font-mono font-bold text-cyan-800">
+                −{' '}
+                {nonKgBalances
+                  .filter((b) => b.consumedQty > 0)
+                  .map((b) => `${formatStockQty(b.consumedQty, b.material.unit)} (${b.material.name.split(' ')[0]})`)
+                  .join(' · ')}
+              </span>
+            )}
           </div>
         </div>
 
-        {/* CARD 3: SALDO RESULTANTE (KG) */}
+        {/* CARD 3: SALDO RESULTANTE MATRIZ / GALPÃO / TOTAL (KG) */}
         <div className="relative bg-white rounded-2xl p-4 border border-slate-200 shadow-xs hover:border-emerald-300 transition-all">
           <div className="flex items-start justify-between">
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-              Saldo Resultante (kg)
+              Saldo Matriz / Galpão / Total
             </span>
             <StockInfoTooltip
-              title="Saldo Atual Resultante em kg"
-              formula="Saldo (kg) = Base 28/12 + Abastecimentos (<= data) + Retorno EREMA − Consumo Produção (D-1). Exclui itens em unidade (ex.: Tubete)."
-              source="Cálculo contínuo fechado de estoque"
-              interpretation="Massa líquida disponível em kg. Itens por unidade aparecem listados separadamente."
+              title="Saldo Separado por Local (kg)"
+              formula="Matriz = Base 28/12 (ou Logística) + Entradas − Saídas + EREMA − Consumo D-1. Total Geral = Matriz + Galpão (DEP:401). Exclui itens em unidade."
+              source="Cálculo contínuo + Excel da logística"
+              interpretation="Exibe o saldo na Matriz (fábrica), no Galpão DEP:401 e o Total Geral somado."
             />
           </div>
           <div className="mt-2 text-2xl font-black text-emerald-800 tracking-tight">
-            {formatKg(totalResultingBalanceAllKg)}
+            {formatKg(totalCombinedAllKg)}
           </div>
-          <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-500 flex-wrap">
-            {nonKgBalances.length > 0 ? (
-              <span className="font-mono font-bold text-[#005A7D]">
+          <div className="mt-1 flex flex-col gap-0.5 text-[11px] text-slate-600 font-mono">
+            <span>
+              Matriz: <strong className="text-emerald-900">{formatKg(totalResultingBalanceAllKg)}</strong> · Galpão:{' '}
+              <strong className="text-indigo-800">{formatKg(totalGalpaoAllKg)}</strong>
+            </span>
+            {nonKgBalances.length > 0 && (
+              <span className="font-bold text-[#005A7D]">
                 +{' '}
                 {nonKgBalances
-                  .map((b) => `${formatStockQty(b.resultingBalanceQty, b.material.unit)} (${b.material.name.split(' ')[0]})`)
+                  .map((b) => `${formatStockQty(b.totalCombinedQty, b.material.unit)} (${b.material.name.split(' ')[0]})`)
                   .join(' · ')}
               </span>
-            ) : (
-              <span className="font-semibold text-emerald-700">Saldo teórico pós-consumo</span>
             )}
           </div>
         </div>
@@ -792,7 +882,9 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
                   <th className="py-3 px-4 text-right">Saldo Inicial 28/12</th>
                   <th className="py-3 px-4 text-right">Abastec. / Ret.</th>
                   <th className="py-3 px-4 text-right">Consumo Descontado</th>
-                  <th className="py-3 px-4 text-right">Saldo Resultante</th>
+                  <th className="py-3 px-4 text-right bg-emerald-50/70 text-emerald-900">Matriz</th>
+                  <th className="py-3 px-4 text-right bg-indigo-50/70 text-indigo-900">Galpão (DEP:401)</th>
+                  <th className="py-3 px-4 text-right bg-slate-200/60 text-slate-900">Total</th>
                   <th className="py-3 px-4 text-center">Status</th>
                 </tr>
               </thead>
@@ -837,11 +929,18 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
                         {formatStockQty(item.initialBaseQty, unit)}
                       </td>
                       <td className="py-3 px-4 text-right font-mono font-semibold text-slate-900 whitespace-nowrap">
-                        <div>
+                        <div className="text-emerald-700">
                           {item.totalReplenishedQty > 0
                             ? `+${formatStockQty(item.totalReplenishedQty, unit)}`
-                            : '—'}
+                            : item.totalExitsQty === 0
+                              ? '—'
+                              : ''}
                         </div>
+                        {item.totalExitsQty > 0 && (
+                          <span className="text-[10px] text-rose-700 font-bold block bg-rose-50 px-1.5 py-0.5 rounded border border-rose-200 mt-0.5">
+                            −{formatStockQty(item.totalExitsQty, unit)} Saída/Galpão
+                          </span>
+                        )}
                         {item.isRecycledErema && item.eremaProducedKg > 0 && (
                           <span className="text-[10px] text-cyan-800 font-bold block bg-cyan-50 px-1.5 py-0.5 rounded border border-cyan-200 mt-0.5">
                             +{formatKg(item.eremaProducedKg)} Prod. EREMA
@@ -856,7 +955,7 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
                       <td className="py-3 px-4 text-right font-mono font-semibold text-amber-700 whitespace-nowrap">
                         {item.consumedQty > 0 ? `−${formatStockQty(item.consumedQty, unit)}` : '—'}
                       </td>
-                      <td className="py-3 px-4 text-right font-mono font-black text-sm whitespace-nowrap">
+                      <td className="py-3 px-4 text-right font-mono font-black text-sm bg-emerald-50/30 whitespace-nowrap">
                         <span
                           className={
                             item.resultingBalanceQty < 0
@@ -868,6 +967,12 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
                         >
                           {formatStockQty(item.resultingBalanceQty, unit)}
                         </span>
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono font-bold text-indigo-900 bg-indigo-50/30 whitespace-nowrap">
+                        {formatStockQty(item.galpaoQty, unit)}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono font-black text-sm text-slate-900 bg-slate-50/70 whitespace-nowrap">
+                        {formatStockQty(item.totalCombinedQty, unit)}
                       </td>
                       <td className="py-3 px-4 text-center whitespace-nowrap">
                         {item.resultingBalanceQty < 0 ? (
@@ -898,18 +1003,18 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
         <div className="p-4 sm:p-5 border-b border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-3 bg-slate-50/70">
           <div>
             <div className="flex items-center gap-2">
-              <h3 className="text-sm font-black text-slate-900 uppercase tracking-wide">
-                Histórico de Lançamentos de Abastecimento (a partir de 28/12/2026)
+                <h3 className="text-sm font-black text-slate-900 uppercase tracking-wide">
+                Histórico de Entradas &amp; Saídas de Estoque (a partir de 28/12/2026)
               </h3>
               <StockInfoTooltip
-                title="Histórico de Abastecimentos"
-                formula="Lista cronológica de todas as entradas de abastecimento registradas a partir da data inicial oficial (28/12/2026)."
+                title="Histórico de Entradas e Saídas"
+                formula="Lista cronológica de todas as entradas (abastecimentos / retornos do galpão) e saídas (transferências para o galpão / retiradas) registradas a partir de 28/12/2026."
                 source="Auditoria e persistência de estoque"
-                interpretation="Permite auditar a data de entrada, lote, quantidade e responsável por cada abastecimento."
+                interpretation="Permite auditar data, tipo (Entrada/Saída), lote, quantidade, destino/origem e responsável."
               />
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
-              Exibindo <strong>{filteredHistory.length}</strong> abastecimento(s) registrado(s).
+              Exibindo <strong>{filteredHistory.length}</strong> movimentação(ões) registrada(s).
             </p>
           </div>
 
@@ -947,7 +1052,7 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
 
         {filteredHistory.length === 0 ? (
           <div className="p-8 text-center text-slate-500 text-xs">
-            Nenhum lançamento de abastecimento registrado após o saldo inicial de 28/12/2026.
+            Nenhuma entrada ou saída registrada após o saldo inicial de 28/12/2026.
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -955,11 +1060,12 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
               <thead className="bg-slate-100/80 text-[11px] font-bold uppercase text-slate-600 border-b border-slate-200">
                 <tr>
                   <th className="py-3 px-4">Data</th>
+                  <th className="py-3 px-4">Tipo</th>
                   <th className="py-3 px-4">Código</th>
                   <th className="py-3 px-4">Material / Insumo</th>
                   <th className="py-3 px-4 text-right">Quantidade</th>
                   <th className="py-3 px-4">Lote</th>
-                  <th className="py-3 px-4">Fornecedor</th>
+                  <th className="py-3 px-4">Origem / Destino</th>
                   <th className="py-3 px-4">Responsável</th>
                   <th className="py-3 px-4">Observações</th>
                   {canEdit && <th className="py-3 px-4 text-center">Ações</th>}
@@ -969,10 +1075,22 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
                 {filteredHistory.map((entry) => {
                   const mat = materials.find((m) => m.id === entry.materialId);
                   const unit = mat?.unit || entry.unitSnapshot || 'kg';
+                  const isSaida = entry.type === 'saida_estoque';
                   return (
                     <tr key={entry.id} className="hover:bg-slate-50/80 transition-colors">
                       <td className="py-3 px-4 font-bold text-slate-900 whitespace-nowrap">
                         {formatDateBR(entry.date)}
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[10px] font-black uppercase ${
+                            isSaida
+                              ? 'bg-rose-50 text-rose-700 border-rose-200'
+                              : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          }`}
+                        >
+                          {isSaida ? 'SAÍDA (−)' : 'ENTRADA (+)'}
+                        </span>
                       </td>
                       <td className="py-3 px-4 font-mono font-semibold text-slate-700 whitespace-nowrap">
                         {entry.materialCodeSnapshot || '—'}
@@ -980,14 +1098,19 @@ export const StockReplenishmentSection: React.FC<StockReplenishmentSectionProps>
                       <td className="py-3 px-4 font-bold text-slate-800">
                         {entry.materialNameSnapshot}
                       </td>
-                      <td className="py-3 px-4 text-right font-mono font-black text-slate-900 whitespace-nowrap">
-                        +{formatStockQty(entry.quantityKg, unit)}
+                      <td
+                        className={`py-3 px-4 text-right font-mono font-black whitespace-nowrap ${
+                          isSaida ? 'text-rose-700' : 'text-emerald-700'
+                        }`}
+                      >
+                        {isSaida ? '−' : '+'}
+                        {formatStockQty(Math.abs(entry.quantityKg), unit)}
                       </td>
                       <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
                         {entry.lotNumberSnapshot || '—'}
                       </td>
-                      <td className="py-3 px-4 text-slate-600">
-                        {entry.supplierOrOrigin || '—'}
+                      <td className={`py-3 px-4 ${isSaida ? 'text-rose-700 font-semibold' : 'text-slate-600'}`}>
+                        {isSaida ? entry.reason || entry.supplierOrOrigin || '—' : entry.supplierOrOrigin || '—'}
                       </td>
                       <td className="py-3 px-4 text-slate-500 whitespace-nowrap">
                         {entry.responsible}

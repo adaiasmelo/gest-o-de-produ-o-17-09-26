@@ -14,6 +14,7 @@ import {
   Save,
   BookOpen,
   ClipboardList,
+  FileSpreadsheet,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -265,7 +266,7 @@ export const StockHistoryAndComplianceSection: React.FC<StockHistoryAndComplianc
                 />
               </div>
               <div className="font-mono text-xs font-bold text-slate-900 bg-white border border-slate-200 rounded-lg p-2.5 leading-relaxed">
-                Estoque teórico final = estoque inicial + entradas externas + retorno EREMA + ajustes autorizados − consumo das máquinas
+                Estoque teórico final = estoque inicial + entradas − saídas (galpão/retiradas) + retorno EREMA + ajustes autorizados − consumo das máquinas
               </div>
               <p className="text-[11px] text-slate-600">
                 <strong>Atenção (sem dupla contagem):</strong> Acabado, EcoA e EcoB são os destinos do material já consumido nas máquinas — por isso <strong>não</strong> são subtraídos novamente do estoque de resina.
@@ -333,7 +334,7 @@ export const StockHistoryAndComplianceSection: React.FC<StockHistoryAndComplianc
                 />
               </div>
               <div className="font-mono text-xs font-bold text-emerald-950 bg-white border border-emerald-200 rounded-lg p-2.5 leading-relaxed">
-                Entradas externas + Estoque total inicial (resinas + reciclado + EcoB pendente) = Acabado + EcoA + Perda EREMA + Estoque total físico final
+                Estoque total inicial + Entradas − Saídas (galpão/retiradas) = Acabado + EcoA + Perda EREMA + Estoque total físico final
               </div>
               <p className="text-[11px] text-emerald-900/80">
                 A diferença entre os dois lados é a <strong>divergência não explicada do dia</strong>, avaliada pelos limites de atenção e crítico abaixo.
@@ -798,6 +799,97 @@ export const StockHistoryAndComplianceSection: React.FC<StockHistoryAndComplianc
         </div>
       </div>
 
+      {/* HISTÓRICO DE CARGAS DO EXCEL DA LOGÍSTICA (MATRIZ × GALPÃO DEP:401) */}
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+        <div className="p-3.5 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2">
+            <FileSpreadsheet size={16} className="text-emerald-700 shrink-0" />
+            <span className="font-black uppercase tracking-wider text-slate-800">
+              Histórico de Cargas — Excel da Logística ({(dataset.logisticsImports || []).length})
+            </span>
+          </div>
+          <span className="text-[11px] text-slate-500">
+            Registro permanente de cada planilha carregada (data, arquivo, itens atualizados, novos cadastros e totais Matriz/Galpão)
+          </span>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-xs min-w-[920px]">
+            <thead>
+              <tr className="bg-slate-50/70 border-b border-slate-200 text-[10px] font-black uppercase tracking-wider text-slate-500">
+                <th className="py-2.5 px-4">Data Contagem</th>
+                <th className="py-2.5 px-3">Arquivo / Aba</th>
+                <th className="py-2.5 px-3 text-right">Atualizados</th>
+                <th className="py-2.5 px-3 text-right">Novos Cad.</th>
+                <th className="py-2.5 px-3 text-right bg-emerald-50/60 text-emerald-900">Total Matriz</th>
+                <th className="py-2.5 px-3 text-right bg-indigo-50/60 text-indigo-900">Galpão (DEP:401)</th>
+                <th className="py-2.5 px-3 text-right bg-slate-100 text-slate-900">Total Geral</th>
+                <th className="py-2.5 px-4">Importado por / Data-Hora</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {(dataset.logisticsImports || []).length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="py-8 text-center text-slate-500">
+                    Nenhuma carga de Excel da logística registrada ainda. Use o botão <strong>CARREGAR EXCEL DA LOGÍSTICA</strong> no topo da Gestão de Estoque.
+                  </td>
+                </tr>
+              ) : (
+                (dataset.logisticsImports || []).map((rec) => (
+                  <tr key={rec.id} className="hover:bg-slate-50/80">
+                    <td className="py-2.5 px-4 font-mono font-black text-[#003E58] whitespace-nowrap">
+                      {formatDateBR(rec.countDate)}
+                    </td>
+                    <td className="py-2.5 px-3">
+                      <div className="font-bold text-slate-900">{rec.fileName}</div>
+                      <div className="text-[10px] text-slate-500">
+                        Aba: <strong className="font-mono">{rec.sheetName}</strong> · {rec.totalItemsInFile} itens lidos
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono font-bold text-blue-800 whitespace-nowrap">
+                      {rec.updatedCount}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono font-bold whitespace-nowrap">
+                      {rec.createdCount > 0 ? (
+                        <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-200">
+                          +{rec.createdCount}
+                        </span>
+                      ) : (
+                        <span className="text-slate-400">0</span>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums font-bold text-emerald-900 bg-emerald-50/25 whitespace-nowrap">
+                      <div>{formatKg(rec.totalMatrizKg)}</div>
+                      {rec.totalMatrizUn > 0 && (
+                        <div className="text-[10px] text-emerald-700">+ {formatStockQty(rec.totalMatrizUn, 'un')}</div>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums font-bold text-indigo-900 bg-indigo-50/25 whitespace-nowrap">
+                      <div>{formatKg(rec.totalGalpaoKg)}</div>
+                      {rec.totalGalpaoUn > 0 && (
+                        <div className="text-[10px] text-indigo-700">+ {formatStockQty(rec.totalGalpaoUn, 'un')}</div>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums font-black text-slate-900 bg-slate-50/60 whitespace-nowrap">
+                      <div>{formatKg(rec.totalGeneralKg)}</div>
+                      {rec.totalGeneralUn > 0 && (
+                        <div className="text-[10px] text-[#005A7D]">+ {formatStockQty(rec.totalGeneralUn, 'un')}</div>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-4 whitespace-nowrap">
+                      <div className="font-semibold text-slate-800">{rec.importedBy}</div>
+                      <div className="text-[10px] font-mono text-slate-500">
+                        {new Date(rec.importedAt).toLocaleString('pt-BR')}
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
       {/* MODAL DETALHE DO FECHAMENTO */}
       {selectedClosing && (
         <div className="fixed inset-0 z-[130] bg-slate-950/55 backdrop-blur-xs flex items-center justify-center p-4">
@@ -916,7 +1008,8 @@ export const StockHistoryAndComplianceSection: React.FC<StockHistoryAndComplianc
                     <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-black uppercase text-slate-500">
                       <th className="py-2.5 px-3">Código / Material</th>
                       <th className="py-2.5 px-2.5 text-right">Inicial</th>
-                      <th className="py-2.5 px-2.5 text-right">Entr. Ext.</th>
+                      <th className="py-2.5 px-2.5 text-right">Entradas (+)</th>
+                      <th className="py-2.5 px-2.5 text-right text-rose-700">Saídas (−)</th>
                       <th className="py-2.5 px-2.5 text-right">Ret./Ger.</th>
                       <th className="py-2.5 px-2.5 text-right">Cons./Alim.</th>
                       <th className="py-2.5 px-2.5 text-right">Teórico</th>
@@ -944,6 +1037,9 @@ export const StockHistoryAndComplianceSection: React.FC<StockHistoryAndComplianc
                         <td className="py-2 px-2.5 text-right font-mono">{formatStockQty(l.initialKg, l.unit)}</td>
                         <td className="py-2 px-2.5 text-right font-mono text-emerald-700">
                           {l.externalEntriesKg > 0 ? `+${formatStockQty(l.externalEntriesKg, l.unit)}` : '—'}
+                        </td>
+                        <td className="py-2 px-2.5 text-right font-mono text-rose-700">
+                          {(l.stockExitsKg || 0) > 0 ? `−${formatStockQty(l.stockExitsKg || 0, l.unit)}` : '—'}
                         </td>
                         <td className="py-2 px-2.5 text-right font-mono text-cyan-800">
                           {l.systemRole === 'ecob_pendente'
