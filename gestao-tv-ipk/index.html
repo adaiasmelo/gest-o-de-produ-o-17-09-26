@@ -3,6 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=1920, height=1080, initial-scale=1.0" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <meta http-equiv="Expires" content="0" />
   <title>Gestão Visual</title>
   <style>
     html, body {
@@ -12,7 +15,9 @@
       height: 100%;
       overflow: hidden;
       background: #003E58;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif;
     }
+
     /* Vídeo local 1920x1080 atrás do iframe (top/left/right/bottom explícitos para compatibilidade webOS) */
     #webos-keepawake {
       position: fixed;
@@ -27,7 +32,8 @@
       pointer-events: none;
       background: #003E58;
     }
-    /* Iframe restaurado para o caminho comprovado da 1.0.1: 100vw x 100vh com fundo sólido #003E58 */
+
+    /* Iframe tela cheia comprovado no webOS */
     #gestao-frame {
       position: fixed;
       top: 0;
@@ -40,9 +46,207 @@
       z-index: 2;
       background: #003E58;
     }
+
+    /* Pulso mínimo invisível de compositor para atividade periódica (zero impacto visual) */
+    #webos-keepalive-pulse {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      width: 1px;
+      height: 1px;
+      opacity: 0.001;
+      pointer-events: none;
+      z-index: 0;
+      background: #003E58;
+    }
+
+    /* Tela de carregamento/recuperação do próprio app IPK (visível desde 0ms — nunca fundo azul vazio) */
+    #ipk-overlay {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      width: 100vw;
+      height: 100vh;
+      z-index: 10;
+      background: #003E58;
+      color: #ffffff;
+      display: -webkit-box;
+      display: -webkit-flex;
+      display: flex;
+      -webkit-box-orient: vertical;
+      -webkit-box-direction: normal;
+      -webkit-flex-direction: column;
+      flex-direction: column;
+      -webkit-box-align: center;
+      -webkit-align-items: center;
+      align-items: center;
+      -webkit-box-pack: center;
+      -webkit-justify-content: center;
+      justify-content: center;
+      text-align: center;
+      padding: 40px;
+      box-sizing: border-box;
+    }
+
+    #ipk-overlay.hidden {
+      display: none;
+    }
+
+    .ipk-logo-box {
+      width: 112px;
+      height: 112px;
+      border-radius: 22px;
+      background: #ffffff;
+      border: 4px solid #A8D419;
+      box-shadow: 0 16px 36px rgba(0, 0, 0, 0.4);
+      display: -webkit-box;
+      display: -webkit-flex;
+      display: flex;
+      -webkit-box-align: center;
+      -webkit-align-items: center;
+      align-items: center;
+      -webkit-box-pack: center;
+      -webkit-justify-content: center;
+      justify-content: center;
+      overflow: hidden;
+      margin-bottom: 26px;
+    }
+
+    .ipk-logo-box img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+
+    .ipk-title {
+      margin: 0 0 10px 0;
+      font-size: 34px;
+      font-weight: 800;
+      letter-spacing: 0.05em;
+      color: #ffffff;
+    }
+
+    .ipk-title span {
+      color: #C5F028;
+    }
+
+    .ipk-subtitle {
+      margin: 0 0 28px 0;
+      font-size: 22px;
+      font-weight: 600;
+      color: #CBE7F2;
+      letter-spacing: 0.04em;
+    }
+
+    .ipk-spinner {
+      width: 56px;
+      height: 56px;
+      border-radius: 50%;
+      border: 5px solid rgba(255, 255, 255, 0.22);
+      border-top-color: #A8D419;
+      -webkit-animation: ipk-spin 0.9s linear infinite;
+      animation: ipk-spin 0.9s linear infinite;
+      margin-bottom: 24px;
+    }
+
+    @-webkit-keyframes ipk-spin {
+      0% { -webkit-transform: rotate(0deg); transform: rotate(0deg); }
+      100% { -webkit-transform: rotate(360deg); transform: rotate(360deg); }
+    }
+
+    @keyframes ipk-spin {
+      0% { -webkit-transform: rotate(0deg); transform: rotate(0deg); }
+      100% { -webkit-transform: rotate(360deg); transform: rotate(360deg); }
+    }
+
+    .ipk-status-card {
+      display: none;
+      max-width: 780px;
+      width: 90%;
+      background: rgba(0, 32, 48, 0.94);
+      border: 2px solid #F59E0B;
+      border-radius: 18px;
+      padding: 22px 28px;
+      box-sizing: border-box;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.38);
+    }
+
+    .ipk-status-card.visible {
+      display: block;
+    }
+
+    .ipk-status-heading {
+      margin: 0 0 8px 0;
+      font-size: 22px;
+      font-weight: 800;
+      color: #FDE68A;
+    }
+
+    .ipk-status-detail {
+      margin: 0 0 12px 0;
+      font-size: 16px;
+      line-height: 1.45;
+      color: #E2E8F0;
+    }
+
+    .ipk-status-countdown {
+      margin: 0;
+      font-size: 19px;
+      font-weight: 700;
+      color: #C5F028;
+    }
+
+    .ipk-version-tag {
+      position: fixed;
+      bottom: 18px;
+      right: 24px;
+      font-size: 13px;
+      font-weight: 600;
+      color: rgba(203, 231, 242, 0.55);
+      letter-spacing: 0.04em;
+    }
+
+    /* Faixa discreta no canto inferior direito APENAS quando o painel já está aberto e a rede caiu */
+    #ipk-net-banner {
+      display: none;
+      position: fixed;
+      bottom: 18px;
+      right: 18px;
+      z-index: 11;
+      max-width: 560px;
+      background: rgba(0, 32, 48, 0.95);
+      border: 2px solid #F59E0B;
+      border-radius: 14px;
+      padding: 12px 18px;
+      color: #ffffff;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+      pointer-events: none;
+    }
+
+    #ipk-net-banner.visible {
+      display: block;
+    }
+
+    .ipk-net-title {
+      margin: 0 0 4px 0;
+      font-size: 15px;
+      font-weight: 800;
+      color: #FDE68A;
+    }
+
+    .ipk-net-sub {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 700;
+      color: #C5F028;
+    }
   </style>
 </head>
 <body>
+  <div id="webos-keepalive-pulse" aria-hidden="true"></div>
+
   <video
     id="webos-keepawake"
     src="keepawake.mp4"
@@ -55,24 +259,86 @@
 
   <iframe
     id="gestao-frame"
-    src="https://gest-o-de-produ-o-2026.pages.dev/tv"
+    src="about:blank"
     allow="fullscreen; autoplay"
     allowfullscreen
   ></iframe>
 
+  <!-- Tela de carregamento própria do app (nunca fundo azul vazio) -->
+  <div id="ipk-overlay" role="status" aria-live="polite">
+    <div class="ipk-logo-box">
+      <img src="largeIcon.png" alt="Manupackaging" onerror="this.src='icon.png'" />
+    </div>
+    <h1 class="ipk-title">MANUPACKAGING <span>| GESTÃO À VISTA</span></h1>
+    <p id="ipk-subtitle" class="ipk-subtitle">Carregando Gestão à Vista...</p>
+    <div class="ipk-spinner"></div>
+    <div id="ipk-status-card" class="ipk-status-card">
+      <p id="ipk-status-heading" class="ipk-status-heading"></p>
+      <p id="ipk-status-detail" class="ipk-status-detail"></p>
+      <p id="ipk-status-countdown" class="ipk-status-countdown"></p>
+    </div>
+    <div class="ipk-version-tag">TV App v1.0.4</div>
+  </div>
+
+  <!-- Banner discreto caso a rede caia com o painel já exibido -->
+  <div id="ipk-net-banner" role="status" aria-live="polite">
+    <p id="ipk-net-title" class="ipk-net-title">Conexão instável com o servidor</p>
+    <p id="ipk-net-sub" class="ipk-net-sub">Tentando reconectar automaticamente...</p>
+  </div>
+
   <script>
     (function () {
-      var CLIENT_BASE = 'com.manupackaging.gestaoavista';
+      var APP_ID = 'com.manupackaging.gestaoavista';
+      var APP_VERSION = '1.0.4';
+      var TARGET_BASE_URL = 'https://gest-o-de-produ-o-2026.pages.dev/tv';
+      var VERSION_CHECK_URL = 'https://gest-o-de-produ-o-2026.pages.dev/version.json';
 
-      // Estado retido em window para evitar que o GC destrua o WebOSServiceBridge ativo
-      var state = (window.__webosKeepAwake = {
-        started: false,
+      // Intervalos e limites de proteção (ES5 puro para compatibilidade total webOS 3/4/5/6/22+)
+      var LOAD_TIMEOUT_MS = 22000;                // 22s para o iframe responder no carregamento
+      var RETRY_DELAYS_SEC = [15, 30, 60, 120, 300]; // Espera progressiva sem loop infinito
+      var HEALTH_CHECK_INTERVAL_MS = 60000;       // Checagem de rede/versão a cada 60s
+      var WATCHDOG_TICK_MS = 20000;               // Watchdog de congelamento, vídeo e relógio a cada 20s
+      var TIMER_FREEZE_JUMP_MS = 3 * 60 * 1000;   // Salto > 3 min num tick de 20s = navegador congelou/suspendeu
+      var MAX_UPTIME_BEFORE_REFRESH_MS = 4 * 60 * 60 * 1000; // Recarregamento preventivo máximo a cada 4h
+      var HEARTBEAT_STALE_MS = 90000;             // Se o iframe emitir heartbeat e parar por > 90s -> recarrega
+      var RELOAD_MIN_GAP_MS = 45000;              // Proteção anti-loop: intervalo mínimo entre reloads do iframe
+      var MAX_RELOADS_PER_HOUR = 8;               // Teto de reloads automáticos por hora
+
+      // Janelas de madrugada / baixo impacto para recarregamento preventivo diário (HH:MM)
+      var SCHEDULED_WINDOWS = [
+        { key: '0030', hour: 0, minStart: 30, minEnd: 40 },
+        { key: '0300', hour: 3, minStart: 0, minEnd: 10 },
+        { key: '0545', hour: 5, minStart: 45, minEnd: 55 }
+      ];
+
+      // Estado global retido em window para evitar GC de pontes webOS ativas
+      var state = (window.__webosApp104 = {
+        frameLoadedOnce: false,
+        frameCurrentlyLoading: false,
+        lastFrameLoadAt: 0,
+        heartbeatSeen: false,
+        lastHeartbeatAt: 0,
+        loadTimeoutId: null,
+        retryCountdownId: null,
+        retryAttempt: 0,
+        nextRetryAt: 0,
+        consecutiveNetFailures: 0,
+        isOffline: false,
+        knownRemoteVersion: null,
+        reloadHistory: [],
+        lastWatchdogTick: Date.now(),
+        lastVideoTime: -1,
+        videoStuckCount: 0,
+        lastVideoRebuildAt: 0,
+        pulseToggle: false,
+        scheduledDoneToday: {},
+        // Keep-awake handles
         subBridge: null,
         respBridge: null,
-        clientName: null,
         lunaDenied: false,
+        lunaLastRetryAt: 0,
         wakeLockSentinel: null,
-        watchdogId: null
+        wakeLockReacquireId: null
       });
 
       function isVisible() {
@@ -83,32 +349,523 @@
         }
       }
 
-      // Camada 1: Vídeo local 1920x1080 60s sempre mudo (muted), sem chamar v.load() em erro
-      function ensureKeepAwakeVideoPlaying() {
+      function formatCountdown(sec) {
+        var s = Math.max(0, Math.ceil(sec));
+        if (s < 60) return s + 's';
+        var m = Math.floor(s / 60);
+        var r = s % 60;
+        return r > 0 ? m + 'm ' + (r < 10 ? '0' : '') + r + 's' : m + 'm';
+      }
+
+      function showOverlay(subtitle, heading, detail, countdownText) {
         try {
-          if (!isVisible()) return;
-          var v = document.getElementById('webos-keepawake');
-          if (!v) return;
-          v.muted = true;
-          v.loop = true;
-          if (v.ended) {
-            try { v.currentTime = 0.05; } catch (e) {}
-          }
-          if (v.paused || v.ended) {
-            var p = v.play();
-            if (p && typeof p.catch === 'function') {
-              p.catch(function () {});
-            }
+          var overlay = document.getElementById('ipk-overlay');
+          var subEl = document.getElementById('ipk-subtitle');
+          var cardEl = document.getElementById('ipk-status-card');
+          var hEl = document.getElementById('ipk-status-heading');
+          var dEl = document.getElementById('ipk-status-detail');
+          var cEl = document.getElementById('ipk-status-countdown');
+          if (overlay) overlay.className = '';
+          if (subEl) subEl.textContent = subtitle || 'Carregando Gestão à Vista...';
+          if (heading || detail || countdownText) {
+            if (cardEl) cardEl.className = 'ipk-status-card visible';
+            if (hEl) hEl.textContent = heading || '';
+            if (dEl) dEl.textContent = detail || '';
+            if (cEl) cEl.textContent = countdownText || '';
+          } else {
+            if (cardEl) cardEl.className = 'ipk-status-card';
           }
         } catch (e) {}
       }
 
-      function initVideoListeners() {
+      function hideOverlay() {
         try {
-          var v = document.getElementById('webos-keepawake');
-          if (!v) return;
+          var overlay = document.getElementById('ipk-overlay');
+          if (overlay) overlay.className = 'hidden';
+        } catch (e) {}
+      }
 
-          // Rebobina suavemente antes do EOF (59s de 60s) para evitar lacuna de fim de vídeo no uMediaServer
+      function showNetBanner(title, sub) {
+        try {
+          var banner = document.getElementById('ipk-net-banner');
+          var tEl = document.getElementById('ipk-net-title');
+          var sEl = document.getElementById('ipk-net-sub');
+          if (tEl) tEl.textContent = title || 'Conexão instável com o servidor';
+          if (sEl) sEl.textContent = sub || 'Tentando reconectar automaticamente...';
+          if (banner) banner.className = 'visible';
+        } catch (e) {}
+      }
+
+      function hideNetBanner() {
+        try {
+          var banner = document.getElementById('ipk-net-banner');
+          if (banner) banner.className = '';
+        } catch (e) {}
+      }
+
+      function clearRetryCountdown() {
+        if (state.retryCountdownId) {
+          clearInterval(state.retryCountdownId);
+          state.retryCountdownId = null;
+        }
+        state.nextRetryAt = 0;
+      }
+
+      function clearLoadTimeout() {
+        if (state.loadTimeoutId) {
+          clearTimeout(state.loadTimeoutId);
+          state.loadTimeoutId = null;
+        }
+      }
+
+      // ------------------------------------------------------------------
+      // 3) LIMPEZA DE CACHE DO WEBVIEW NA ABERTURA E ANTES DE RECARREGAR
+      // ------------------------------------------------------------------
+      function clearWebViewCaches(callback) {
+        var done = false;
+        function finish() {
+          if (done) return;
+          done = true;
+          if (typeof callback === 'function') callback();
+        }
+
+        var pending = 0;
+        function oneDone() {
+          pending -= 1;
+          if (pending <= 0) finish();
+        }
+
+        try {
+          if ('caches' in window && window.caches && typeof window.caches.keys === 'function') {
+            pending += 1;
+            window.caches.keys().then(function (keys) {
+              if (!keys || !keys.length) {
+                oneDone();
+                return;
+              }
+              var rem = keys.length;
+              for (var i = 0; i < keys.length; i++) {
+                window.caches.delete(keys[i]).then(function () {
+                  rem -= 1;
+                  if (rem <= 0) oneDone();
+                }, function () {
+                  rem -= 1;
+                  if (rem <= 0) oneDone();
+                });
+              }
+            }, oneDone);
+          }
+        } catch (e) {}
+
+        try {
+          if ('serviceWorker' in navigator && navigator.serviceWorker && typeof navigator.serviceWorker.getRegistrations === 'function') {
+            pending += 1;
+            navigator.serviceWorker.getRegistrations().then(function (regs) {
+              if (!regs || !regs.length) {
+                oneDone();
+                return;
+              }
+              var rem = regs.length;
+              for (var i = 0; i < regs.length; i++) {
+                regs[i].unregister().then(function () {
+                  rem -= 1;
+                  if (rem <= 0) oneDone();
+                }, function () {
+                  rem -= 1;
+                  if (rem <= 0) oneDone();
+                });
+              }
+            }, oneDone);
+          }
+        } catch (e) {}
+
+        // Limpa chave de sessão local do próprio app para nunca herdar estado corrompido
+        try {
+          if (window.sessionStorage) {
+            window.sessionStorage.clear();
+          }
+        } catch (e) {}
+
+        if (pending <= 0) {
+          finish();
+        } else {
+          setTimeout(finish, 1500);
+        }
+      }
+
+      // ------------------------------------------------------------------
+      // CONTROLE ANTI-LOOP DE RECARREGAMENTO DO IFRAME
+      // ------------------------------------------------------------------
+      function canReloadIframeNow(isManualOrInitial) {
+        if (isManualOrInitial) return true;
+        var now = Date.now();
+        var oneHourAgo = now - 60 * 60 * 1000;
+        var recent = [];
+        for (var i = 0; i < state.reloadHistory.length; i++) {
+          if (state.reloadHistory[i] >= oneHourAgo) {
+            recent.push(state.reloadHistory[i]);
+          }
+        }
+        state.reloadHistory = recent;
+
+        if (recent.length >= MAX_RELOADS_PER_HOUR) {
+          return false;
+        }
+        if (recent.length > 0 && (now - recent[recent.length - 1]) < RELOAD_MIN_GAP_MS) {
+          return false;
+        }
+        return true;
+      }
+
+      function buildFreshTvUrl(reason) {
+        var ts = Date.now();
+        var tag = reason ? encodeURIComponent(String(reason)) : 'boot';
+        return TARGET_BASE_URL + '?_ipkv=' + APP_VERSION + '&_tvr=' + ts + '&_r=' + tag;
+      }
+
+      // ------------------------------------------------------------------
+      // PROBE INDEPENDENTE DE REDE + VERSÃO PUBLICADA (/version.json)
+      // ------------------------------------------------------------------
+      function probeServerHealth(onSuccess, onFail) {
+        try {
+          if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            if (typeof onFail === 'function') onFail('TV sem conexão com a rede (offline)');
+            return;
+          }
+          var xhr = new XMLHttpRequest();
+          var finished = false;
+          xhr.open('GET', VERSION_CHECK_URL + '?_ipkp=' + Date.now(), true);
+          xhr.timeout = 8000;
+          try {
+            xhr.setRequestHeader('Cache-Control', 'no-cache');
+            xhr.setRequestHeader('Pragma', 'no-cache');
+          } catch (e) {}
+
+          xhr.onreadystatechange = function () {
+            if (finished || xhr.readyState !== 4) return;
+            finished = true;
+            if (xhr.status >= 200 && xhr.status < 400) {
+              var remoteVer = null;
+              try {
+                var parsed = JSON.parse(xhr.responseText || '{}');
+                if (parsed && (parsed.version || parsed.timestamp || parsed.buildTime)) {
+                  remoteVer = String(parsed.version || parsed.timestamp || parsed.buildTime);
+                }
+              } catch (e) {}
+              if (typeof onSuccess === 'function') onSuccess(remoteVer);
+            } else {
+              if (typeof onFail === 'function') {
+                onFail('Servidor indisponível (HTTP ' + (xhr.status || 'sem resposta') + ')');
+              }
+            }
+          };
+          xhr.ontimeout = function () {
+            if (finished) return;
+            finished = true;
+            if (typeof onFail === 'function') onFail('Tempo limite excedido ao verificar o servidor');
+          };
+          xhr.onerror = function () {
+            if (finished) return;
+            finished = true;
+            if (typeof onFail === 'function') onFail('Falha de rede ao conectar à Gestão à Vista');
+          };
+          xhr.send(null);
+        } catch (e) {
+          if (typeof onFail === 'function') onFail('Erro ao verificar conexão da TV');
+        }
+      }
+
+      // ------------------------------------------------------------------
+      // 1) e 5) CARREGAMENTO DO IFRAME + TELA VISÍVEL + RETRY PROGRESSIVO
+      // ------------------------------------------------------------------
+      function scheduleProgressiveRetry(heading, detail, reason) {
+        clearRetryCountdown();
+        clearLoadTimeout();
+        state.frameCurrentlyLoading = false;
+
+        var idx = Math.min(state.retryAttempt, RETRY_DELAYS_SEC.length - 1);
+        var delaySec = RETRY_DELAYS_SEC[idx];
+        state.retryAttempt += 1;
+        state.nextRetryAt = Date.now() + delaySec * 1000;
+
+        function updateUi() {
+          var rem = Math.max(0, Math.ceil((state.nextRetryAt - Date.now()) / 1000));
+          var msg = rem > 0
+            ? 'Nova tentativa automática em ' + formatCountdown(rem) + ' (tentativa ' + state.retryAttempt + ')...'
+            : 'Reconectando agora...';
+
+          if (!state.frameLoadedOnce) {
+            showOverlay('Recuperação automática da Gestão à Vista', heading, detail, msg);
+          } else {
+            showNetBanner(heading, msg);
+          }
+
+          if (rem <= 0) {
+            clearRetryCountdown();
+            // Antes de recarregar o iframe, testa conectividade para não piscar à toa sem rede
+            probeServerHealth(
+              function (remoteVer) {
+                if (remoteVer) state.knownRemoteVersion = remoteVer;
+                state.isOffline = false;
+                state.consecutiveNetFailures = 0;
+                hideNetBanner();
+                loadIframe(reason || 'retry_recover', true, false);
+              },
+              function (errMsg) {
+                state.isOffline = true;
+                scheduleProgressiveRetry(
+                  'Sem conexão com a Gestão à Vista',
+                  errMsg || 'Verifique a rede da TV. O painel voltará automaticamente assim que a conexão retornar.',
+                  'network_retry'
+                );
+              }
+            );
+          }
+        }
+
+        updateUi();
+        state.retryCountdownId = setInterval(updateUi, 1000);
+      }
+
+      function recreateIframeElement() {
+        var oldFrame = document.getElementById('gestao-frame');
+        var parent = (oldFrame && oldFrame.parentNode) ? oldFrame.parentNode : document.body;
+        var nextSibling = oldFrame ? oldFrame.nextSibling : null;
+
+        if (oldFrame) {
+          try {
+            oldFrame.src = 'about:blank';
+          } catch (e) {}
+          try {
+            parent.removeChild(oldFrame);
+          } catch (e) {}
+        }
+
+        var freshFrame = document.createElement('iframe');
+        freshFrame.id = 'gestao-frame';
+        freshFrame.src = 'about:blank';
+        freshFrame.setAttribute('allow', 'fullscreen; autoplay');
+        freshFrame.setAttribute('allowfullscreen', '');
+
+        if (nextSibling && nextSibling.parentNode === parent) {
+          parent.insertBefore(freshFrame, nextSibling);
+        } else {
+          var overlay = document.getElementById('ipk-overlay');
+          if (overlay && overlay.parentNode === parent) {
+            parent.insertBefore(freshFrame, overlay);
+          } else {
+            parent.appendChild(freshFrame);
+          }
+        }
+
+        attachIframeListeners(freshFrame);
+        return freshFrame;
+      }
+
+      function loadIframe(reason, showLoadingScreen, isInitialBoot) {
+        if (!canReloadIframeNow(Boolean(isInitialBoot))) {
+          scheduleProgressiveRetry(
+            'Aguardando estabilização do painel',
+            'Proteção anti-loop ativa para preservar a TV. Nova tentativa agendada automaticamente.',
+            'anti_loop_cooldown'
+          );
+          return;
+        }
+
+        clearRetryCountdown();
+        clearLoadTimeout();
+
+        if (!isInitialBoot) {
+          state.reloadHistory.push(Date.now());
+        }
+
+        state.frameCurrentlyLoading = true;
+        if (showLoadingScreen || !state.frameLoadedOnce) {
+          var sub = reason === 'scheduled_refresh'
+            ? 'Limpeza periódica e atualização da Gestão à Vista...'
+            : reason === 'new_version'
+              ? 'Limpando cache e aplicando nova versão publicada...'
+              : 'Carregando Gestão à Vista...';
+          showOverlay(sub, '', '', '');
+        }
+
+        // Limpa cache do WebView em TODO ciclo preventivo/recarregamento (não só na abertura)
+        // e recria o elemento <iframe> do zero para o webOS liberar memória acumulada em uso 24h
+        var runReloadAfterCacheClear = function () {
+          var freshFrame = recreateIframeElement();
+          var targetUrl = buildFreshTvUrl(reason);
+
+          setTimeout(function () {
+            try {
+              var currentFrame = document.getElementById('gestao-frame') || freshFrame;
+              if (!currentFrame) return;
+              currentFrame.setAttribute('data-expected-url', targetUrl);
+              currentFrame.src = targetUrl;
+            } catch (e) {
+              scheduleProgressiveRetry(
+                'Falha ao iniciar o painel',
+                'Erro interno ao abrir a página da Gestão à Vista.',
+                'src_error'
+              );
+              return;
+            }
+
+            clearLoadTimeout();
+            state.loadTimeoutId = setTimeout(function () {
+              if (!state.frameCurrentlyLoading) return;
+              // O iframe não respondeu no tempo limite -> verifica rede e entra em retry progressivo
+              probeServerHealth(
+                function () {
+                  scheduleProgressiveRetry(
+                    'A página da Gestão à Vista demorou para responder',
+                    'Recarregando automaticamente para evitar tela azul vazia.',
+                    'load_timeout'
+                  );
+                },
+                function (errMsg) {
+                  state.isOffline = true;
+                  scheduleProgressiveRetry(
+                    'Sem conexão com a Gestão à Vista',
+                    errMsg || 'Aguardando restabelecimento da rede da TV.',
+                    'load_timeout_offline'
+                  );
+                }
+              );
+            }, LOAD_TIMEOUT_MS);
+          }, 220);
+        };
+
+        if (isInitialBoot) {
+          // No boot inicial, boot() já acabou de executar clearWebViewCaches()
+          runReloadAfterCacheClear();
+        } else {
+          clearWebViewCaches(runReloadAfterCacheClear);
+        }
+      }
+
+      function attachIframeListeners(targetFrame) {
+        var frame = targetFrame || document.getElementById('gestao-frame');
+        if (!frame || frame.__ipkListenersBound) return;
+        frame.__ipkListenersBound = true;
+
+        frame.addEventListener('load', function () {
+          try {
+            var currentSrc = String(frame.getAttribute('src') || '');
+            if (!currentSrc || currentSrc === 'about:blank') return;
+
+            clearLoadTimeout();
+            clearRetryCountdown();
+            state.frameCurrentlyLoading = false;
+            state.frameLoadedOnce = true;
+            state.lastFrameLoadAt = Date.now();
+            state.retryAttempt = 0;
+            state.consecutiveNetFailures = 0;
+            state.isOffline = false;
+            hideNetBanner();
+
+            // Pequeno respiro para o primeiro frame da página /tv pintar antes de esconder a tela de carregamento
+            setTimeout(function () {
+              if (!state.frameCurrentlyLoading) {
+                hideOverlay();
+              }
+            }, 700);
+
+            // Garante que o keep-awake continue ativo após cada carga
+            activateAllKeepAwake();
+          } catch (e) {}
+        });
+
+        frame.addEventListener('error', function () {
+          scheduleProgressiveRetry(
+            'Não foi possível exibir a Gestão à Vista',
+            'Falha ao carregar o endereço do painel na TV.',
+            'iframe_error'
+          );
+        });
+      }
+
+      // ------------------------------------------------------------------
+      // 4) KEEP-AWAKE ROBUSTO EM 4 CAMADAS (NUNCA DEPENDE DE 1 ÚNICO VÍDEO)
+      // ------------------------------------------------------------------
+      function rebuildKeepAwakeVideo() {
+        var now = Date.now();
+        if (now - state.lastVideoRebuildAt < 60000) return; // Máx 1 reconstrução por minuto
+        state.lastVideoRebuildAt = now;
+        try {
+          var oldV = document.getElementById('webos-keepawake');
+          if (oldV) {
+            try {
+              oldV.pause();
+              oldV.removeAttribute('src');
+              oldV.load();
+            } catch (e) {}
+            if (oldV.parentNode) oldV.parentNode.removeChild(oldV);
+          }
+          var newV = document.createElement('video');
+          newV.id = 'webos-keepawake';
+          newV.src = 'keepawake.mp4?_v=' + now;
+          newV.autoplay = true;
+          newV.loop = true;
+          newV.muted = true;
+          newV.playsInline = true;
+          newV.preload = 'auto';
+          newV.setAttribute('autoplay', '');
+          newV.setAttribute('loop', '');
+          newV.setAttribute('muted', '');
+          newV.setAttribute('playsinline', '');
+          var frame = document.getElementById('gestao-frame');
+          if (frame && frame.parentNode) {
+            frame.parentNode.insertBefore(newV, frame);
+          } else {
+            document.body.insertBefore(newV, document.body.firstChild);
+          }
+          state.lastVideoTime = -1;
+          state.videoStuckCount = 0;
+          bindVideoEvents(newV);
+          var p = newV.play();
+          if (p && typeof p.catch === 'function') p.catch(function () {});
+        } catch (e) {}
+      }
+
+      function ensureKeepAwakeVideoPlaying() {
+        try {
+          if (!isVisible()) return;
+          var v = document.getElementById('webos-keepawake');
+          if (!v) {
+            rebuildKeepAwakeVideo();
+            return;
+          }
+          v.muted = true;
+          v.loop = true;
+
+          var cur = Number(v.currentTime || 0);
+          var progressed = state.lastVideoTime >= 0 && Math.abs(cur - state.lastVideoTime) >= 0.05;
+          state.lastVideoTime = cur;
+
+          if (v.ended) {
+            try { v.currentTime = 0.05; } catch (e) {}
+          }
+
+          if (v.paused || v.ended || v.readyState < 2 || !progressed) {
+            state.videoStuckCount += 1;
+            try {
+              var p = v.play();
+              if (p && typeof p.catch === 'function') p.catch(function () {});
+            } catch (e) {}
+            // Se o vídeo ficou travado/morto por 3 checagens seguidas (~60s), recria o elemento de vídeo
+            if (state.videoStuckCount >= 3) {
+              rebuildKeepAwakeVideo();
+            }
+          } else {
+            state.videoStuckCount = 0;
+          }
+        } catch (e) {}
+      }
+
+      function bindVideoEvents(v) {
+        if (!v || v.__ipkBound) return;
+        v.__ipkBound = true;
+        try {
           v.addEventListener('timeupdate', function () {
             try {
               if (v.duration && isFinite(v.duration) && v.duration > 5 && v.currentTime >= v.duration - 1.0) {
@@ -116,26 +873,37 @@
               }
             } catch (e) {}
           });
-
           v.addEventListener('pause', function () {
-            if (isVisible()) ensureKeepAwakeVideoPlaying();
+            if (isVisible()) {
+              try {
+                var p = v.play();
+                if (p && typeof p.catch === 'function') p.catch(function () {});
+              } catch (e) {}
+            }
           });
-
           v.addEventListener('ended', function () {
             try { v.currentTime = 0.05; } catch (e) {}
+            if (isVisible()) {
+              try {
+                var p = v.play();
+                if (p && typeof p.catch === 'function') p.catch(function () {});
+              } catch (e) {}
+            }
+          });
+          v.addEventListener('stalled', function () {
             if (isVisible()) ensureKeepAwakeVideoPlaying();
+          });
+          v.addEventListener('error', function () {
+            if (isVisible()) rebuildKeepAwakeVideo();
           });
         } catch (e) {}
       }
 
-      // Camada 2: Interceptação de protetor de tela via WebOSServiceBridge persistente (Luna Bus)
+      // Camada 2: Bloqueio nativo de protetor de tela via Luna Bus (WebOSServiceBridge persistente)
       function registerWebOSScreenSaverBlocker() {
         try {
           if (typeof WebOSServiceBridge === 'undefined') return;
           if (state.lunaDenied || state.subBridge) return;
-
-          var clientName = CLIENT_BASE;
-          state.clientName = clientName;
 
           if (!state.respBridge) {
             state.respBridge = new WebOSServiceBridge();
@@ -153,13 +921,16 @@
                 if (errText.indexOf('denied') !== -1 || errText.indexOf('permission') !== -1) {
                   state.lunaDenied = true;
                   state.subBridge = null;
+                } else {
+                  // Erro transitório: limpa referência para tentar re-assinar depois
+                  state.subBridge = null;
                 }
                 return;
               }
 
               if (data.state === 'Active' || data.timestamp) {
                 var payload = {
-                  clientName: clientName,
+                  clientName: APP_ID,
                   ack: false
                 };
                 if (data.timestamp !== undefined && data.timestamp !== null) {
@@ -178,13 +949,13 @@
             'luna://com.webos.service.tvpower/power/registerScreenSaverRequest',
             JSON.stringify({
               subscribe: true,
-              clientName: clientName
+              clientName: APP_ID
             })
           );
         } catch (e) {}
       }
 
-      // Camada 3: Screen Wake Lock API (fail-safe com reacquisição em release/visibilidade)
+      // Camada 3: Screen Wake Lock API com reaquisição automática
       function keepAwakeLock() {
         try {
           if (!isVisible()) return;
@@ -200,12 +971,34 @@
                   sentinel.addEventListener('release', function () {
                     state.wakeLockSentinel = null;
                     if (isVisible()) {
-                      setTimeout(keepAwakeLock, 3000);
+                      if (state.wakeLockReacquireId) clearTimeout(state.wakeLockReacquireId);
+                      state.wakeLockReacquireId = setTimeout(keepAwakeLock, 2000);
                     }
                   });
                 }
               } catch (e) {}
-            }).catch(function () {});
+            }, function () {});
+          }
+        } catch (e) {}
+      }
+
+      // Camada 4: Atividade periódica mínima não visual + sinalização webOSSystem
+      function pulseMinimalNonVisualActivity() {
+        try {
+          if (!isVisible()) return;
+          state.pulseToggle = !state.pulseToggle;
+          var pNode = document.getElementById('webos-keepalive-pulse');
+          if (pNode) {
+            pNode.setAttribute('data-tick', String(Date.now()));
+            pNode.style.webkitTransform = state.pulseToggle ? 'translate3d(0,0,0)' : 'translate3d(0.01px,0,0)';
+            pNode.style.transform = state.pulseToggle ? 'translate3d(0,0,0)' : 'translate3d(0.01px,0,0)';
+          }
+          if (typeof window.requestAnimationFrame === 'function') {
+            window.requestAnimationFrame(function () {});
+          }
+          var sys = window.webOSSystem || window.PalmSystem;
+          if (sys && typeof sys.keepAlive === 'function') {
+            sys.keepAlive(true);
           }
         } catch (e) {}
       }
@@ -214,46 +1007,205 @@
         registerWebOSScreenSaverBlocker();
         ensureKeepAwakeVideoPlaying();
         keepAwakeLock();
+        pulseMinimalNonVisualActivity();
       }
 
-      // Inicia o keep-awake somente APÓS o carregamento do iframe (ou fallback seguro de 4s)
-      // para nunca interferir na abertura inicial da página ou do dashboard /tv
-      function startKeepAwakeSafely() {
-        if (state.started) return;
-        state.started = true;
+      // ------------------------------------------------------------------
+      // 1) e 2) WATCHDOG INDEPENDENTE + RECARREGAMENTO PREVENTIVO PROGRAMADO
+      // ------------------------------------------------------------------
+      function checkScheduledPreventiveRefresh() {
+        if (state.frameCurrentlyLoading || state.isOffline || !state.frameLoadedOnce) return false;
+
+        var now = new Date();
+        var nowMs = now.getTime();
+        var dayKey = now.getFullYear() + '-' + (now.getMonth() + 1) + '-' + now.getDate();
+        var hour = now.getHours();
+        var minute = now.getMinutes();
+
+        // A) Janelas fixas de madrugada / pré-turno (00:30, 03:00 e 05:45), uma vez por janela por dia
+        for (var i = 0; i < SCHEDULED_WINDOWS.length; i++) {
+          var w = SCHEDULED_WINDOWS[i];
+          var token = dayKey + '_' + w.key;
+          if (hour === w.hour && minute >= w.minStart && minute <= w.minEnd && !state.scheduledDoneToday[token]) {
+            state.scheduledDoneToday[token] = true;
+            // Limpa marcações de dias anteriores
+            for (var k in state.scheduledDoneToday) {
+              if (k.indexOf(dayKey + '_') !== 0) {
+                delete state.scheduledDoneToday[k];
+              }
+            }
+            // Só executa se a rede estiver saudável para nunca trocar tela válida por erro offline
+            probeServerHealth(
+              function (remoteVer) {
+                if (remoteVer) state.knownRemoteVersion = remoteVer;
+                loadIframe('scheduled_refresh', true, false);
+              },
+              function () {}
+            );
+            return true;
+          }
+        }
+
+        // B) Ciclo periódico de higiene de memória + limpeza de cache (a cada 4h contínuas sem reload)
+        if (state.lastFrameLoadAt > 0 && (nowMs - state.lastFrameLoadAt) >= MAX_UPTIME_BEFORE_REFRESH_MS) {
+          probeServerHealth(
+            function (remoteVer) {
+              if (remoteVer) state.knownRemoteVersion = remoteVer;
+              loadIframe('scheduled_refresh', true, false);
+            },
+            function () {}
+          );
+          return true;
+        }
+
+        return false;
+      }
+
+      function runIndependentWatchdogTick() {
+        var now = Date.now();
+        var delta = now - state.lastWatchdogTick;
+        state.lastWatchdogTick = now;
+
+        // Mantém as 4 camadas de keep-awake sempre vivas
+        activateAllKeepAwake();
+
+        // 1) Detecta travamento/suspensão longa do WebView da TV (relógio congelou > 3 min)
+        if (delta > TIMER_FREEZE_JUMP_MS) {
+          probeServerHealth(
+            function (remoteVer) {
+              if (remoteVer) state.knownRemoteVersion = remoteVer;
+              state.isOffline = false;
+              state.consecutiveNetFailures = 0;
+              loadIframe('watchdog_freeze_recovery', true, false);
+            },
+            function (errMsg) {
+              state.isOffline = true;
+              scheduleProgressiveRetry(
+                'Recuperando conexão após pausa da TV',
+                errMsg || 'Reconectando automaticamente à Gestão à Vista.',
+                'freeze_offline_recovery'
+              );
+            }
+          );
+          return;
+        }
+
+        // 2) Verifica se o elemento iframe ainda está íntegro (não perdeu src, contentWindow ou voltou para about:blank)
         try {
-          initVideoListeners();
-          activateAllKeepAwake();
-          if (!state.watchdogId) {
-            state.watchdogId = setInterval(ensureKeepAwakeVideoPlaying, 25000);
+          var f = document.getElementById('gestao-frame');
+          var fSrc = f ? String(f.getAttribute('src') || '') : '';
+          if (!state.frameCurrentlyLoading && (!f || !fSrc || fSrc === 'about:blank' || !f.contentWindow)) {
+            loadIframe('blank_frame_recovery', true, false);
+            return;
           }
         } catch (e) {}
+
+        // 2b) Se o iframe já emitiu heartbeat via postMessage e ficou > 90s mudo, recarrega automaticamente
+        if (
+          !state.frameCurrentlyLoading &&
+          !state.isOffline &&
+          state.heartbeatSeen &&
+          state.lastHeartbeatAt > 0 &&
+          (now - state.lastHeartbeatAt) > HEARTBEAT_STALE_MS
+        ) {
+          state.heartbeatSeen = false;
+          state.lastHeartbeatAt = 0;
+          loadIframe('heartbeat_timeout', true, false);
+          return;
+        }
+
+        // 3) Verifica recarregamento preventivo programado (madrugada ou ciclo de 4h)
+        checkScheduledPreventiveRefresh();
       }
 
-      try {
-        var frame = document.getElementById('gestao-frame');
-        if (frame) {
-          frame.addEventListener('load', function () {
-            setTimeout(startKeepAwakeSafely, 300);
-          });
-        }
-      } catch (e) {}
+      function runNetworkAndVersionCheck() {
+        if (state.frameCurrentlyLoading) return;
 
-      // Fallback caso o evento load já tenha disparado ou atrase
-      setTimeout(startKeepAwakeSafely, 4000);
+        probeServerHealth(
+          function (remoteVer) {
+            var wasOffline = state.isOffline;
+            state.isOffline = false;
+            state.consecutiveNetFailures = 0;
+            hideNetBanner();
 
+            // Se a rede acabou de voltar após queda, recarrega o iframe automaticamente
+            if (wasOffline) {
+              if (remoteVer) state.knownRemoteVersion = remoteVer;
+              loadIframe('network_restored', true, false);
+              return;
+            }
+
+            // Se uma nova versão do site foi publicada, recarrega automaticamente o iframe para pegá-la limpa
+            if (remoteVer) {
+              if (!state.knownRemoteVersion) {
+                state.knownRemoteVersion = remoteVer;
+              } else if (state.knownRemoteVersion !== remoteVer) {
+                state.knownRemoteVersion = remoteVer;
+                loadIframe('new_version', true, false);
+              }
+            }
+          },
+          function (errMsg) {
+            state.consecutiveNetFailures += 1;
+            // Exige 2 falhas seguidas (~2 min) antes de exibir alerta quando o painel já estava carregado
+            if (!state.frameLoadedOnce || state.consecutiveNetFailures >= 2) {
+              state.isOffline = true;
+              if (!state.retryCountdownId) {
+                scheduleProgressiveRetry(
+                  'Sem conexão com a Gestão à Vista',
+                  errMsg || 'A rede da TV está indisponível. Reconexão automática em andamento.',
+                  'network_lost'
+                );
+              }
+            }
+          }
+        );
+      }
+
+      // ------------------------------------------------------------------
+      // EVENTOS DO SISTEMA / REDE / WEBOS
+      // ------------------------------------------------------------------
       try {
+        window.addEventListener('online', function () {
+          if (state.isOffline || !state.frameLoadedOnce) {
+            state.isOffline = false;
+            state.consecutiveNetFailures = 0;
+            clearRetryCountdown();
+            hideNetBanner();
+            loadIframe('online_event', true, false);
+          }
+        });
+
+        window.addEventListener('offline', function () {
+          state.isOffline = true;
+          if (!state.frameLoadedOnce) {
+            scheduleProgressiveRetry(
+              'TV sem conexão de rede',
+              'Aguardando a rede voltar para abrir a Gestão à Vista.',
+              'offline_event'
+            );
+          } else {
+            showNetBanner(
+              'TV sem conexão com a rede',
+              'Aguardando retorno da conexão para atualizar automaticamente...'
+            );
+          }
+        });
+
         document.addEventListener('visibilitychange', function () {
-          if (isVisible() && state.started) {
+          if (isVisible()) {
             activateAllKeepAwake();
+            // Ao voltar a ficar visível após longa ausência, verifica saúde da rede/versão
+            runNetworkAndVersionCheck();
           }
         });
 
         window.addEventListener('focus', function () {
-          if (isVisible() && state.started) {
-            ensureKeepAwakeVideoPlaying();
-            keepAwakeLock();
-          }
+          if (isVisible()) activateAllKeepAwake();
+        });
+
+        window.addEventListener('pageshow', function () {
+          if (isVisible()) activateAllKeepAwake();
         });
 
         document.addEventListener('webOSRelaunch', function () {
@@ -261,18 +1213,63 @@
             var f = document.getElementById('gestao-frame');
             if (f) f.focus();
           } catch (e) {}
-          if (state.started) {
-            activateAllKeepAwake();
+          activateAllKeepAwake();
+          // Se o app foi reaberto pelo usuário/TV e não estava carregado ou estava em erro, recarrega limpo
+          if (!state.frameLoadedOnce || state.isOffline) {
+            loadIframe('webos_relaunch', true, true);
           }
         });
 
         window.addEventListener('keydown', function () {
-          if (state.started) {
-            ensureKeepAwakeVideoPlaying();
-            keepAwakeLock();
-          }
+          activateAllKeepAwake();
         }, { passive: true });
+
+        window.addEventListener('message', function (ev) {
+          try {
+            if (!ev || !ev.data) return;
+            var d = ev.data;
+            if (d === 'TV_HEARTBEAT' || (typeof d === 'object' && (d.type === 'TV_HEARTBEAT' || d.type === 'tv-heartbeat'))) {
+              state.heartbeatSeen = true;
+              state.lastHeartbeatAt = Date.now();
+            }
+          } catch (e) {}
+        });
       } catch (e) {}
+
+      // ------------------------------------------------------------------
+      // INICIALIZAÇÃO PRINCIPAL (BOOT)
+      // ------------------------------------------------------------------
+      function boot() {
+        showOverlay('Carregando Gestão à Vista...', '', '', '');
+        bindVideoEvents(document.getElementById('webos-keepawake'));
+        attachIframeListeners();
+        activateAllKeepAwake();
+
+        // Limpa cache do WebView na abertura antes de carregar o /tv com cache-buster
+        clearWebViewCaches(function () {
+          probeServerHealth(
+            function (remoteVer) {
+              if (remoteVer) state.knownRemoteVersion = remoteVer;
+              loadIframe('boot', true, true);
+            },
+            function () {
+              // Mesmo se /version.json falhar no 1º segundo de rede da TV, tenta abrir o iframe direto
+              // (e o timeout de 22s cuidará do retry progressivo visível se continuar sem rede)
+              loadIframe('boot_direct', true, true);
+            }
+          );
+        });
+
+        // Inicia os watchdogs independentes
+        setInterval(runIndependentWatchdogTick, WATCHDOG_TICK_MS);
+        setInterval(runNetworkAndVersionCheck, HEALTH_CHECK_INTERVAL_MS);
+      }
+
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', boot);
+      } else {
+        boot();
+      }
     })();
   </script>
 </body>
