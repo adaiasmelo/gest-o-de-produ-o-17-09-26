@@ -164,6 +164,7 @@ export interface Employee {
   shift: string;
   status: EmployeeStatus;
   statusDetails?: string; // Motivo do atestado, observações
+  vacationStartDate?: string; // Data de início das férias (YYYY-MM-DD)
   returnDate?: string; // Data de retorno para Férias/Atestado
   updatedAt: string;
   isBrigadista?: boolean;

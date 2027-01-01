@@ -41,6 +41,9 @@ const DowntimeSectorsDailySlide = lazyWithRetry(() =>
 const DowntimeParetoSlide = lazyWithRetry(() =>
   import('./DowntimeProjectionSlides').then((m) => ({ default: m.DowntimeParetoSlide }))
 );
+const Annual2026ProjectionSlide = lazyWithRetry(() =>
+  import('./Annual2026ProjectionSlide').then((m) => ({ default: m.Annual2026ProjectionSlide }))
+);
 const DOWNTIME_SECTORS_STEPS_COUNT = 1;
 const DOWNTIME_PARETO_STEPS_COUNT = 10;
 import { Plus, Megaphone, CheckCircle2, FileText, Camera, Upload, Trash2, Presentation, Sparkles, Film } from 'lucide-react';
@@ -57,17 +60,6 @@ import {
   captureProjectionSlideElement,
   triggerVideoDownload,
 } from '../utils/exportProjectionVideo';
-import {
-  NewYearStarCrestSvg,
-  NewYearSparkEmblemSvg,
-  ProjectionHeaderNewYearDecor,
-  ProjectionHeaderNewYearBadge,
-  ProjectionNewYearOverlay,
-  RhNewYearSlideDecor,
-  RhNewYear2027Showcase,
-  FooterNewYearCelebration,
-} from './NewYearLoginDecor';
-import { NEW_YEAR_RH_NOTICE_ID, CHRISTMAS_RH_NOTICE_ID } from '../data/defaultNotices';
 
 interface ProjectionDashboardProps {
   productionData: ProductionEntry[];
@@ -108,7 +100,7 @@ interface ProjectionDashboardProps {
   onChangeSlideDuration?: (nextDuration: number) => void;
 }
 
-const DEFAULT_SLIDE_ORDER = [0, 1, 2, 3, 4, 5, 11, 12, 6, 7, 8, 9, 10];
+const DEFAULT_SLIDE_ORDER = [0, 1, 2, 3, 4, 5, 11, 12, 6, 7, 8, 9, 10, 13];
 const SLIDE_ORDER_STORAGE_KEY = 'manupackaging_projection_slide_order';
 const SLIDE_ARCHIVED_STORAGE_KEY = 'manupackaging_projection_archived_slides';
 const SLIDE_DURATION_STORAGE_KEY = 'manupackaging_projection_slide_duration';
@@ -133,6 +125,7 @@ const SLIDE_TITLES_BY_ID: Record<number, string> = {
   8: 'Avisos de RH',
   9: 'Avisos de Segurança (SST)',
   10: 'Gestão da Qualidade',
+  13: 'Análise Anual 2026',
 };
 
 const VALID_SLIDE_IDS_SET = new Set<number>(DEFAULT_SLIDE_ORDER);
@@ -880,6 +873,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
   const [activeRhIndex, setActiveRhIndex] = useState<number>(0);
   const [activeSafetyIndex, setActiveSafetyIndex] = useState<number>(0);
   const [activeQualityPage, setActiveQualityPage] = useState<0 | 1>(0);
+  const [activeAnnual2026Page, setActiveAnnual2026Page] = useState<0 | 1>(0);
   const [downtimeSectorsStep, setDowntimeSectorsStep] = useState<number>(0);
   const [downtimeParetoStep, setDowntimeParetoStep] = useState<number>(0);
 
@@ -1034,6 +1028,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
     if (!isAutoPlay || viewMode === 'grid') return;
     const hasMultiSubSteps =
       activeSlideId === 10 ||
+      activeSlideId === 13 ||
       (activeSlideId === 11 && DOWNTIME_SECTORS_STEPS_COUNT > 1) ||
       (activeSlideId === 12 && DOWNTIME_PARETO_STEPS_COUNT > 1);
     if (visibleSlideOrder.length <= 1 && !hasMultiSubSteps) return;
@@ -1048,6 +1043,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
   // Transição sincronizada ao zerar o cronômetro:
   // - Slide 11 exibe a visão única Por Máquina (%) e avança diretamente ao próximo slide
   // - Slide 12 alterna automaticamente os 10 estágios do Pareto (Freq, Tempo, Todas, Manutenção e cada uma das 6 máquinas) antes de avançar
+  // - Slide 13 (Análise Anual 2026) alterna automaticamente entre Tela 1/2 (Produção & Máquinas) e Tela 2/2 (Paradas, Perdas & Ranking) antes de avançar
   useEffect(() => {
     if (!isAutoPlay || viewMode === 'grid') return;
     if (timeRemaining > 0) return;
@@ -1066,6 +1062,13 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
         return;
       }
       setDowntimeParetoStep(0);
+    } else if (activeSlideId === 13) {
+      if (activeAnnual2026Page === 0) {
+        setActiveAnnual2026Page(1);
+        setTimeRemaining(slideDuration);
+        return;
+      }
+      setActiveAnnual2026Page(0);
     }
 
     if (visibleSlideOrder.length > 1) {
@@ -1077,6 +1080,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
         if (nextId === 10) setActiveQualityPage(0);
         if (nextId === 11) setDowntimeSectorsStep(0);
         if (nextId === 12) setDowntimeParetoStep(0);
+        if (nextId === 13) setActiveAnnual2026Page(0);
         return nextPos;
       });
     } else if (activeSlideId === 10) {
@@ -1089,6 +1093,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
     isAutoPlay,
     viewMode,
     activeSlideId,
+    activeAnnual2026Page,
     downtimeSectorsStep,
     downtimeParetoStep,
     visibleSlideOrder,
@@ -1107,6 +1112,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
     if (targetId === 10) setActiveQualityPage(0);
     if (targetId === 11) setDowntimeSectorsStep(0);
     if (targetId === 12) setDowntimeParetoStep(0);
+    if (targetId === 13) setActiveAnnual2026Page(0);
   };
 
   const handleDurationChange = (newDuration: number) => {
@@ -1409,7 +1415,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
     const dailyGoalRequired = remainingGoal / daysRemaining;
     const dailyTargetGoal = currentGoal / daysInMonth;
 
-    const goalPercent = Math.min(100, (prodMonthTotal / Math.max(1, currentGoal)) * 100);
+    const goalPercent = currentGoal > 0 ? (prodMonthTotal / currentGoal) * 100 : 0;
 
     // Helper to normalize Ribbon Cutting machine names (Lintech, Ghezzi, Wultec)
     const normalizeRibbonMachine = (raw?: string): 'Lintech' | 'Ghezzi' | 'Wultec' | null => {
@@ -1965,20 +1971,17 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
     // --- 4. Metas Oficiais do Sistema por Setor & Máquina ---
     const remainingDays = Math.max(1, daysInCurrentMonth - currentDayNum);
 
-    // Extrusão: Meta global + divisão proporcional por capacidade nominal (Cast 1: 1.200 kg/h | Cast 2: 1.400 kg/h)
+    // Extrusão: Meta ÚNICA do setor (Cast 1 + Cast 2 somados contra a meta oficial da extrusão)
     const extrusionWasteLimitVal = (extrusionWasteLimits && extrusionWasteLimits[dashboardMonth] !== undefined)
       ? extrusionWasteLimits[dashboardMonth]
       : (extrusionWasteLimit || 8.0);
-    const cast1ShareGoal = Math.round(currentGoal * (1200 / 2600));
-    const cast2ShareGoal = Math.max(0, currentGoal - cast1ShareGoal);
     const cast1MonthVal = machineMonthMap['Cast 1'] || 0;
     const cast2MonthVal = machineMonthMap['Cast 2'] || 0;
-    const cast1ShareGoalPct = cast1ShareGoal > 0 ? (cast1MonthVal / cast1ShareGoal) * 100 : 0;
-    const cast2ShareGoalPct = cast2ShareGoal > 0 ? (cast2MonthVal / cast2ShareGoal) * 100 : 0;
-    const cast1Remaining = Math.max(0, cast1ShareGoal - cast1MonthVal);
-    const cast2Remaining = Math.max(0, cast2ShareGoal - cast2MonthVal);
-    const cast1DailyReq = cast1Remaining / remainingDays;
-    const cast2DailyReq = cast2Remaining / remainingDays;
+    const extrusionGoalPct = currentGoal > 0 ? (prodMonthTotal / currentGoal) * 100 : 0;
+    const extrusionRemaining = Math.max(0, currentGoal - prodMonthTotal);
+    const extrusionDailyReq = extrusionRemaining / remainingDays;
+    const cast1ShareOfExtrusionPct = prodMonthTotal > 0 ? (cast1MonthVal / prodMonthTotal) * 100 : 0;
+    const cast2ShareOfExtrusionPct = prodMonthTotal > 0 ? (cast2MonthVal / prodMonthTotal) * 100 : 0;
 
     // Reciclagem (Erema): Meta mensal configurada no sistema + meta padrão turno 12h
     const eremaMonthGoal = (eremaGoals && eremaGoals[dashboardMonth] !== undefined && eremaGoals[dashboardMonth] > 0)
@@ -2039,14 +2042,11 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
       goalPercent,
       remainingDays,
       extrusionWasteLimitVal,
-      cast1ShareGoal,
-      cast2ShareGoal,
-      cast1ShareGoalPct,
-      cast2ShareGoalPct,
-      cast1Remaining,
-      cast2Remaining,
-      cast1DailyReq,
-      cast2DailyReq,
+      extrusionGoalPct,
+      extrusionRemaining,
+      extrusionDailyReq,
+      cast1ShareOfExtrusionPct,
+      cast2ShareOfExtrusionPct,
       eremaMonthGoal,
       eremaStandardGoal12h,
       eremaGoalPercent,
@@ -2212,6 +2212,9 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
       } else if (slideId === 12) {
         estimatedFramesCount = 2;
         extraCountLabel = 'Inclui Frequência Geral e Tempo Geral (2 telas)';
+      } else if (slideId === 13) {
+        estimatedFramesCount = 2;
+        extraCountLabel = 'Inclui Produção e Paradas & Ranking (2 telas)';
       }
 
       return {
@@ -2248,6 +2251,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
       activeRhIndex,
       activeSafetyIndex,
       activeQualityPage,
+      activeAnnual2026Page,
       downtimeSectorsStep,
       downtimeParetoStep,
     };
@@ -2279,6 +2283,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
       rhIdx?: number;
       safetyIdx?: number;
       qualityPage?: 0 | 1;
+      annual2026Page?: 0 | 1;
       paretoStep?: number;
       isLazy?: boolean;
     }
@@ -2288,7 +2293,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
       const posIdx = visibleSlideOrder.indexOf(slideId);
       if (posIdx === -1) continue;
       const baseTitle = SLIDE_TITLES_BY_ID[slideId] || `Tela ${posIdx + 1}`;
-      const isLazy = slideId === 5 || slideId === 10 || slideId === 11 || slideId === 12;
+      const isLazy = slideId === 5 || slideId === 10 || slideId === 11 || slideId === 12 || slideId === 13;
 
       if (slideId === 8 && rhNotices.length > 1) {
         for (let r = 0; r < rhNotices.length; r++) {
@@ -2344,6 +2349,23 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
           paretoStep: 1,
           isLazy: true,
         });
+      } else if (slideId === 13) {
+        jobs.push({
+          key: 'slide-13-producao',
+          slideId,
+          positionIdx: posIdx,
+          title: `${baseTitle} · Produção`,
+          annual2026Page: 0,
+          isLazy: true,
+        });
+        jobs.push({
+          key: 'slide-13-paradas-ranking',
+          slideId,
+          positionIdx: posIdx,
+          title: `${baseTitle} · Paradas & Ranking`,
+          annual2026Page: 1,
+          isLazy: true,
+        });
       } else {
         jobs.push({
           key: `slide-${slideId}`,
@@ -2384,6 +2406,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
         if (job.rhIdx !== undefined) setActiveRhIndex(job.rhIdx);
         if (job.safetyIdx !== undefined) setActiveSafetyIndex(job.safetyIdx);
         if (job.qualityPage !== undefined) setActiveQualityPage(job.qualityPage);
+        if (job.annual2026Page !== undefined) setActiveAnnual2026Page(job.annual2026Page);
         if (job.paretoStep !== undefined) setDowntimeParetoStep(job.paretoStep);
         setDowntimeSectorsStep(0);
 
@@ -2429,6 +2452,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
       setActiveRhIndex(prevState.activeRhIndex);
       setActiveSafetyIndex(prevState.activeSafetyIndex);
       setActiveQualityPage(prevState.activeQualityPage);
+      setActiveAnnual2026Page(prevState.activeAnnual2026Page);
       setDowntimeSectorsStep(prevState.downtimeSectorsStep);
       setDowntimeParetoStep(prevState.downtimeParetoStep);
 
@@ -2476,6 +2500,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
       setActiveRhIndex(prevState.activeRhIndex);
       setActiveSafetyIndex(prevState.activeSafetyIndex);
       setActiveQualityPage(prevState.activeQualityPage);
+      setActiveAnnual2026Page(prevState.activeAnnual2026Page);
       setDowntimeSectorsStep(prevState.downtimeSectorsStep);
       setDowntimeParetoStep(prevState.downtimeParetoStep);
       setIsAutoPlay(prevState.isAutoPlay);
@@ -2509,11 +2534,9 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
           <div className="pointer-events-none absolute inset-0 overflow-hidden">
             <div className="pointer-events-none absolute right-0 top-0 bottom-0 w-48 opacity-15 bg-[repeating-linear-gradient(-45deg,#A8D419_0px,#A8D419_6px,transparent_6px,transparent_14px)]" />
           </div>
-          <ProjectionHeaderNewYearDecor />
 
           <div className="flex items-center gap-2.5 md:gap-4 min-w-0 relative z-10">
             <div className="relative shrink-0">
-              <NewYearStarCrestSvg className="w-6 h-6 md:w-7 md:h-7 absolute -top-[8px] -right-[8px] z-20" />
               <div className="w-10 h-10 md:w-12 md:h-12 bg-white rounded-xl flex items-center justify-center text-[#005A7D] shadow-md border-2 border-[#A8D419] overflow-hidden">
                 {systemLogo ? (
                   <img src={systemLogo} alt="Logo" className="w-full h-full object-cover" />
@@ -2546,9 +2569,6 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
               </p>
             </div>
           </div>
-
-          {/* Selo Premium Centralizado: Feliz Ano Novo · 2027 */}
-          <ProjectionHeaderNewYearBadge />
 
           <div className="flex items-center gap-2 sm:gap-3.5 shrink-0 relative z-10">
             <div className="text-right bg-[#003247] px-3 py-1 sm:px-4 sm:py-1.5 rounded-xl border-2 border-[#A8D419]/80 shadow-inner shrink-0">
@@ -2599,11 +2619,9 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
             <div className="pointer-events-none absolute inset-0 overflow-hidden">
               <div className="pointer-events-none absolute right-0 top-0 bottom-0 w-40 opacity-12 bg-[repeating-linear-gradient(-45deg,#A8D419_0px,#A8D419_6px,transparent_6px,transparent_14px)]" />
             </div>
-            <ProjectionHeaderNewYearDecor />
 
             <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 relative z-10">
               <div className="relative shrink-0">
-                <NewYearStarCrestSvg className="w-5 h-5 sm:w-6 sm:h-6 absolute -top-[7px] -right-[7px] z-20" />
                 <div className="w-9 h-9 sm:w-10 sm:h-10 bg-white rounded-xl flex items-center justify-center text-[#005A7D] shadow-md border-2 border-[#A8D419] overflow-hidden">
                   {systemLogo ? (
                     <img src={systemLogo} alt="Logo" className="w-full h-full object-cover" />
@@ -2623,8 +2641,6 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                 </p>
               </div>
             </div>
-
-            <ProjectionHeaderNewYearBadge />
 
             <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0 relative z-10">
               <div className="text-right bg-[#003247] px-2.5 sm:px-3 py-1 rounded-lg border border-[#A8D419]/70 shrink-0">
@@ -2953,7 +2969,6 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
 
       {/* Main Viewport com Moldura Arquitetônica Azul + Lima (translúcido para manter o vídeo de fundo ativo no compositor da TV) */}
       <main className={`flex-1 p-1.5 md:p-2.5 lg:p-3 relative z-10 ${isVideoCapturing ? 'bg-[#EBF3F7]' : 'bg-[#EBF3F7]/78'} flex flex-col justify-between h-full min-h-0 ${viewMode === 'slides' ? 'overflow-hidden' : 'overflow-y-auto custom-scrollbar'}`}>
-        <ProjectionNewYearOverlay />
         <div className={`w-full flex-1 flex flex-col justify-between min-h-0 rounded-2xl border-2 border-[#005A7D]/20 ${isVideoCapturing ? 'bg-[#F6FAFC]' : 'bg-[#F6FAFC]/88'} p-2 md:p-2.5 lg:p-3 shadow-inner relative ${viewMode === 'slides' ? 'overflow-hidden' : ''}`}>
           <div className="pointer-events-none absolute top-0 left-0 w-16 h-1 bg-[#A8D419] rounded-tl-xl" />
           <div className="pointer-events-none absolute top-0 right-0 w-16 h-1 bg-[#005A7D] rounded-tr-xl" />
@@ -3119,7 +3134,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                             Máquinas · Extrusão &amp; Reciclagem
                           </span>
                           <span className="text-xs xl:text-sm font-mono font-extrabold text-[#2B596E]">
-                            Total Extrusão: <strong className="text-[#003E58] text-sm xl:text-base">{renderWeight(metrics.prodMonthTotal, 'text-[0.8em] ml-0.5')}</strong>
+                            Total Extrusão: <strong className="text-[#003E58] text-sm xl:text-base">{renderWeight(metrics.prodMonthTotal, 'text-[0.8em] ml-0.5')}</strong> · Meta Única: <strong className="text-[#005A7D] text-sm xl:text-base">{renderWeight(metrics.currentGoal, 'text-[0.8em] ml-0.5')}</strong> ({metrics.extrusionGoalPct.toFixed(1)}%)
                           </span>
                         </div>
 
@@ -3131,7 +3146,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                                 <Factory className="w-4 h-4 xl:w-5 xl:h-5 text-[#0077A3] shrink-0" /> Cast 1
                               </span>
                               <span className="text-[11px] xl:text-xs font-black text-[#007399] uppercase tracking-wider truncate">
-                                Extrusora · {metrics.cast1ShareGoalPct.toFixed(0)}% ref.
+                                Extrusora · {metrics.cast1ShareOfExtrusionPct.toFixed(0)}% setor
                               </span>
                             </div>
                             <div className="px-3.5 flex-1 min-h-0 flex items-center">
@@ -3163,7 +3178,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                                 <Factory className="w-4 h-4 xl:w-5 xl:h-5 text-[#0086B3] shrink-0" /> Cast 2
                               </span>
                               <span className="text-[11px] xl:text-xs font-black text-[#007399] uppercase tracking-wider truncate">
-                                Extrusora · {metrics.cast2ShareGoalPct.toFixed(0)}% ref.
+                                Extrusora · {metrics.cast2ShareOfExtrusionPct.toFixed(0)}% setor
                               </span>
                             </div>
                             <div className="px-3.5 flex-1 min-h-0 flex items-center">
@@ -3470,97 +3485,79 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                       </div>
                     </div>
 
-                    {/* FAIXA 2: GRADE 2x3 COM AS 6 MÁQUINAS DA PLANTA E ACOMPANHAMENTO DE METAS */}
+                    {/* FAIXA 2: GRADE 2x3 COM EXTRUSÃO UNIFICADA (CAST 1 + CAST 2) E DEMAIS MÁQUINAS DA PLANTA */}
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 lg:grid-rows-2 gap-2.5 flex-1 min-h-0">
-                      {/* 1. CAST 1 */}
+                      {/* 1. EXTRUSÃO (CAST 1 + CAST 2 UNIFICADOS — META ÚNICA DO SETOR) */}
                       {(() => {
-                        const realized = metrics.machineMonthMap['Cast 1'] || 0;
-                        const target = metrics.cast1ShareGoal;
-                        const pct = metrics.cast1ShareGoalPct;
+                        const cast1Realized = metrics.machineMonthMap['Cast 1'] || 0;
+                        const cast2Realized = metrics.machineMonthMap['Cast 2'] || 0;
+                        const realized = metrics.prodMonthTotal;
+                        const target = metrics.currentGoal;
+                        const pct = metrics.extrusionGoalPct;
                         const statusLabel = pct >= 100 ? 'Meta Batida' : pct >= 75 ? 'No Ritmo' : pct >= 50 ? 'Em Evolução' : 'Atenção';
                         const statusColor = pct >= 100 ? 'bg-[#A8D419] text-[#003E58]' : pct >= 75 ? 'bg-[#D9EEF8] text-[#005A7D]' : pct >= 50 ? 'bg-amber-100 text-amber-900' : 'bg-rose-100 text-rose-800';
                         return (
-                          <div className="bg-white border border-[#005A7D]/25 rounded-2xl shadow-xs flex flex-col justify-between overflow-hidden h-full min-h-0">
-                            <div className="bg-[#005A7D] border-b-2 border-[#A8D419] px-4 py-1.5 flex items-center justify-between shrink-0">
+                          <div className="md:col-span-2 lg:col-span-2 bg-white border-2 border-[#005A7D]/35 rounded-2xl shadow-xs flex flex-col justify-between overflow-hidden h-full min-h-0">
+                            <div className="bg-gradient-to-r from-[#003E58] via-[#005A7D] to-[#007399] border-b-2 border-[#A8D419] px-4 py-1.5 flex items-center justify-between shrink-0">
                               <div className="flex items-center gap-2">
                                 <Factory className="w-4 h-4 text-[#C5F028]" />
-                                <span className="text-sm lg:text-base font-black text-white uppercase tracking-wider">Cast 1</span>
-                                <span className="text-[10px] font-bold text-[#CBE7F2] uppercase">· Cap. 1.200 kg/h</span>
+                                <span className="text-sm lg:text-base font-black text-white uppercase tracking-wider">Extrusão (Cast 01 + Cast 02)</span>
+                                <span className="text-[10px] xl:text-xs font-bold text-[#CBE7F2] uppercase">· Meta Única do Setor</span>
                               </div>
-                              <span className="text-base lg:text-lg font-mono tabular-nums font-black text-[#C5F028] leading-none">
+                              <span className="text-base lg:text-lg xl:text-xl font-mono tabular-nums font-black text-[#C5F028] leading-none">
                                 {pct.toFixed(1)}%
                               </span>
                             </div>
                             <div className="px-4 py-2 flex-1 flex flex-col justify-center gap-2">
-                              <div className="flex items-baseline justify-between gap-2">
-                                <span className="text-3xl lg:text-4xl xl:text-[44px] font-black text-[#042838] font-mono tabular-nums leading-none">
-                                  {renderWeight(realized, 'text-[0.45em] font-black text-[#005A7D] ml-0.5')}
-                                </span>
-                                <span className={`text-xs font-black uppercase px-2 py-0.5 rounded ${statusColor}`}>
+                              <div className="flex flex-wrap items-baseline justify-between gap-3">
+                                <div className="flex items-baseline gap-3">
+                                  <span className="text-3xl lg:text-4xl xl:text-[48px] font-black text-[#042838] font-mono tabular-nums leading-none">
+                                    {renderWeight(realized, 'text-[0.42em] font-black text-[#005A7D] ml-1')}
+                                  </span>
+                                  <span className="text-xs xl:text-sm font-mono font-bold text-[#2B596E]">
+                                    de <strong className="text-[#003E58] font-black">{renderWeight(target, 'text-[0.82em] ml-0.5')}</strong>
+                                  </span>
+                                </div>
+                                <span className={`text-xs xl:text-sm font-black uppercase px-2.5 py-0.5 rounded ${statusColor}`}>
                                   {statusLabel}
                                 </span>
                               </div>
-                              <div className="w-full bg-[#DCEBF2] h-3.5 rounded-full overflow-hidden">
+                              <div className="w-full bg-[#DCEBF2] h-4 rounded-full overflow-hidden">
                                 <div
-                                  className="bg-gradient-to-r from-[#005A7D] to-[#A8D419] h-full rounded-full transition-all duration-1000"
+                                  className="bg-gradient-to-r from-[#005A7D] via-[#0086B3] to-[#A8D419] h-full rounded-full transition-all duration-1000"
                                   style={{ width: `${Math.min(100, pct)}%` }}
                                 />
                               </div>
-                              <div className="flex items-center justify-between text-xs xl:text-sm font-extrabold text-[#2B596E]">
-                                <span>Ref. Meta (46%): <strong className="font-mono text-[#003E58]">{renderWeight(target, 'text-[0.8em] ml-0.5')}</strong></span>
-                                <span>Falta: <strong className="font-mono text-rose-700">{renderWeight(metrics.cast1Remaining, 'text-[0.8em] ml-0.5')}</strong></span>
+                              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs xl:text-sm font-extrabold text-[#2B596E] pt-0.5">
+                                <div className="bg-[#F2F8FB] border border-[#005A7D]/15 rounded-lg px-2.5 py-1 flex items-center justify-between gap-1">
+                                  <span className="text-[#005A7D]">Cast 01:</span>
+                                  <strong className="font-mono text-[#003E58]">{renderWeight(cast1Realized, 'text-[0.78em] ml-0.5')}</strong>
+                                </div>
+                                <div className="bg-[#F2F8FB] border border-[#005A7D]/15 rounded-lg px-2.5 py-1 flex items-center justify-between gap-1">
+                                  <span className="text-[#007399]">Cast 02:</span>
+                                  <strong className="font-mono text-[#003E58]">{renderWeight(cast2Realized, 'text-[0.78em] ml-0.5')}</strong>
+                                </div>
+                                <div className="bg-[#F2F8FB] border border-[#005A7D]/15 rounded-lg px-2.5 py-1 flex items-center justify-between gap-1">
+                                  <span>Meta Única:</span>
+                                  <strong className="font-mono text-[#003E58]">{renderWeight(target, 'text-[0.78em] ml-0.5')}</strong>
+                                </div>
+                                <div className="bg-[#F2F8FB] border border-[#005A7D]/15 rounded-lg px-2.5 py-1 flex items-center justify-between gap-1">
+                                  <span>Falta:</span>
+                                  <strong className="font-mono text-rose-700">{renderWeight(metrics.extrusionRemaining, 'text-[0.78em] ml-0.5')}</strong>
+                                </div>
                               </div>
                             </div>
                             <div className="bg-[#E7F3F8] border-t border-[#005A7D]/15 px-4 py-1.5 flex items-center justify-between text-xs xl:text-sm font-extrabold text-[#003E58] shrink-0">
-                              <span>Ontem: <strong className="font-mono text-base font-black">{renderWeight(metrics.machineYesterdayMap['Cast 1'] || 0, 'text-[0.75em] ml-0.5')}</strong></span>
-                              <span>Nec./dia: <strong className="font-mono text-base font-black text-amber-700">{renderWeight(metrics.cast1DailyReq, 'text-[0.75em] ml-0.5')}</strong></span>
-                            </div>
-                          </div>
-                        );
-                      })()}
-
-                      {/* 2. CAST 2 */}
-                      {(() => {
-                        const realized = metrics.machineMonthMap['Cast 2'] || 0;
-                        const target = metrics.cast2ShareGoal;
-                        const pct = metrics.cast2ShareGoalPct;
-                        const statusLabel = pct >= 100 ? 'Meta Batida' : pct >= 75 ? 'No Ritmo' : pct >= 50 ? 'Em Evolução' : 'Atenção';
-                        const statusColor = pct >= 100 ? 'bg-[#A8D419] text-[#003E58]' : pct >= 75 ? 'bg-[#D9EEF8] text-[#005A7D]' : pct >= 50 ? 'bg-amber-100 text-amber-900' : 'bg-rose-100 text-rose-800';
-                        return (
-                          <div className="bg-white border border-[#005A7D]/25 rounded-2xl shadow-xs flex flex-col justify-between overflow-hidden h-full min-h-0">
-                            <div className="bg-[#007399] border-b-2 border-[#A8D419] px-4 py-1.5 flex items-center justify-between shrink-0">
-                              <div className="flex items-center gap-2">
-                                <Factory className="w-4 h-4 text-[#C5F028]" />
-                                <span className="text-sm lg:text-base font-black text-white uppercase tracking-wider">Cast 2</span>
-                                <span className="text-[10px] font-bold text-[#CBE7F2] uppercase">· Cap. 1.400 kg/h</span>
-                              </div>
-                              <span className="text-base lg:text-lg font-mono tabular-nums font-black text-[#C5F028] leading-none">
-                                {pct.toFixed(1)}%
+                              <span>
+                                Ontem (Cast 1+2):{' '}
+                                <strong className="font-mono text-base font-black">
+                                  {renderWeight(metrics.yesterdayProdTotal, 'text-[0.75em] ml-0.5')}
+                                </strong>
+                                <span className="text-xs font-mono font-bold text-[#2B596E] ml-2">
+                                  (C1: {metrics.cast1ShareOfExtrusionPct.toFixed(0)}% · C2: {metrics.cast2ShareOfExtrusionPct.toFixed(0)}%)
+                                </span>
                               </span>
-                            </div>
-                            <div className="px-4 py-2 flex-1 flex flex-col justify-center gap-2">
-                              <div className="flex items-baseline justify-between gap-2">
-                                <span className="text-3xl lg:text-4xl xl:text-[44px] font-black text-[#005A7D] font-mono tabular-nums leading-none">
-                                  {renderWeight(realized, 'text-[0.45em] font-black text-[#007399] ml-0.5')}
-                                </span>
-                                <span className={`text-xs font-black uppercase px-2 py-0.5 rounded ${statusColor}`}>
-                                  {statusLabel}
-                                </span>
-                              </div>
-                              <div className="w-full bg-[#DCEBF2] h-3.5 rounded-full overflow-hidden">
-                                <div
-                                  className="bg-gradient-to-r from-[#007399] to-[#A8D419] h-full rounded-full transition-all duration-1000"
-                                  style={{ width: `${Math.min(100, pct)}%` }}
-                                />
-                              </div>
-                              <div className="flex items-center justify-between text-xs xl:text-sm font-extrabold text-[#2B596E]">
-                                <span>Ref. Meta (54%): <strong className="font-mono text-[#003E58]">{renderWeight(target, 'text-[0.8em] ml-0.5')}</strong></span>
-                                <span>Falta: <strong className="font-mono text-rose-700">{renderWeight(metrics.cast2Remaining, 'text-[0.8em] ml-0.5')}</strong></span>
-                              </div>
-                            </div>
-                            <div className="bg-[#E7F3F8] border-t border-[#005A7D]/15 px-4 py-1.5 flex items-center justify-between text-xs xl:text-sm font-extrabold text-[#003E58] shrink-0">
-                              <span>Ontem: <strong className="font-mono text-base font-black">{renderWeight(metrics.machineYesterdayMap['Cast 2'] || 0, 'text-[0.75em] ml-0.5')}</strong></span>
-                              <span>Nec./dia: <strong className="font-mono text-base font-black text-amber-700">{renderWeight(metrics.cast2DailyReq, 'text-[0.75em] ml-0.5')}</strong></span>
+                              <span>Nec./dia: <strong className="font-mono text-base font-black text-amber-700">{renderWeight(metrics.extrusionDailyReq, 'text-[0.75em] ml-0.5')}</strong></span>
                             </div>
                           </div>
                         );
@@ -4853,34 +4850,29 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                   );
                 })()}
 
-                {/* SLIDE 8: AVISOS DE RECURSOS HUMANOS (RH) — CARACTERIZADO DE ANO NOVO 2026 → 2027 */}
+                {/* SLIDE 8: AVISOS DE RECURSOS HUMANOS (RH) */}
                 {activeSlideId === 8 && (
                   <div className="w-full flex-1 flex flex-col justify-between gap-2.5 md:gap-3 h-full min-h-0 overflow-hidden">
-                    {/* Slide Header Temático de Ano Novo 2027 */}
-                    <div className="relative flex items-center justify-between bg-gradient-to-r from-[#04182a] via-[#072b45] to-[#0c3b57] border-b-[3px] border-amber-300 px-4 py-2 sm:py-2.5 rounded-xl shadow-md shrink-0">
-                      <div className="flex items-center gap-3 relative z-10">
-                        <div className="relative shrink-0">
-                          <NewYearStarCrestSvg className="w-6 h-6 sm:w-7 sm:h-7 absolute -top-2.5 -right-2 z-20" />
-                          <div className="w-8 h-8 sm:w-10 sm:h-10 bg-amber-300 text-[#051829] rounded-lg flex items-center justify-center shadow-sm border border-amber-100">
-                            <Users className="w-4 h-4 sm:w-5 sm:h-5" />
-                          </div>
+                    {/* Slide Header RH Azul Corporativo + Verde Lima */}
+                    <div className="flex items-center justify-between bg-gradient-to-r from-[#003E58] via-[#005A7D] to-[#007399] border-b-[3px] border-[#A8D419] px-4 py-2 sm:py-2.5 rounded-xl shadow-sm shrink-0">
+                      <div className="flex items-center gap-3">
+                        <div className="w-8 h-8 sm:w-9 sm:h-9 bg-[#A8D419] text-[#003E58] rounded-lg flex items-center justify-center shrink-0">
+                          <Users className="w-4 h-4 sm:w-5 sm:h-5" />
                         </div>
                         <div>
-                          <h2 className="text-sm sm:text-base md:text-lg font-black text-white uppercase tracking-tight flex items-center gap-2">
-                            <span>Recursos Humanos</span>
-                            <span className="text-amber-300">· Especial Ano Novo 2027</span>
-                            <NewYearSparkEmblemSvg className="w-5 h-5 sm:w-6 sm:h-6 shrink-0" />
+                          <h2 className="text-sm sm:text-base md:text-lg font-black text-white uppercase tracking-tight">
+                            Recursos Humanos <span className="text-[#C5F028]">· RH &amp; Gestão de Pessoas</span>
                           </h2>
-                          <p className="hidden sm:block text-[10px] md:text-[11px] font-bold text-amber-100/90 uppercase tracking-wider">
-                            Comunicados Oficiais · Feliz Ano Novo e Próspero 2027 Manupackaging
+                          <p className="hidden sm:block text-[10px] md:text-[11px] font-bold text-[#CBE7F2] uppercase tracking-wider">
+                            Comunicados Oficiais, Benefícios e Desenvolvimento da Equipe
                           </p>
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2 relative z-10">
+                      <div className="flex items-center gap-2">
                         {rhNotices.length > 1 && (
-                          <div className="flex items-center gap-1 bg-black/30 border border-amber-300/45 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg">
-                            <span className="text-[10px] sm:text-xs font-mono tabular-nums font-black text-amber-200">
+                          <div className="flex items-center gap-1 bg-[#002D40] border border-[#A8D419]/50 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg">
+                            <span className="text-[10px] sm:text-xs font-mono tabular-nums font-black text-[#C5F028]">
                               Aviso {activeRhIndex + 1} de {rhNotices.length}
                             </span>
                             <button
@@ -4902,7 +4894,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                         {allowManageRhNotices && (
                           <button
                             onClick={() => setNoticeModalCategory('rh')}
-                            className="px-3 py-1.5 bg-amber-300 hover:bg-amber-200 text-[#051829] rounded-lg text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 shadow-sm transition-all active:scale-95 shrink-0 cursor-pointer"
+                            className="px-3 py-1.5 bg-[#A8D419] hover:bg-[#C5F028] text-[#003E58] rounded-lg text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 shadow-sm transition-all active:scale-95 shrink-0 cursor-pointer"
                           >
                             <Plus className="w-3.5 h-3.5" />
                             <span>Gerenciar Avisos</span>
@@ -4911,24 +4903,23 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                       </div>
                     </div>
 
-                    {/* RH Notice Display Container (Totalmente Caracterizado de Ano Novo 2026 → 2027) */}
+                    {/* RH Notice Display Container */}
                     <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
                       {rhNotices.length === 0 ? (
-                        <div className="relative h-full bg-gradient-to-br from-[#051526] via-[#082038] to-[#0a2a42] rounded-2xl border-2 border-amber-300/45 p-6 flex flex-col items-center justify-center text-center space-y-3 overflow-hidden text-white">
-                          <RhNewYearSlideDecor />
-                          <div className="relative z-10 w-14 h-14 bg-amber-300/15 text-amber-200 rounded-2xl flex items-center justify-center border border-amber-300/40">
+                        <div className="h-full bg-white rounded-2xl border-2 border-dashed border-[#005A7D]/25 p-6 flex flex-col items-center justify-center text-center space-y-3">
+                          <div className="w-14 h-14 bg-[#E7F3F8] text-[#005A7D] rounded-2xl flex items-center justify-center border border-[#005A7D]/20">
                             <Users className="w-7 h-7" />
                           </div>
-                          <div className="relative z-10">
-                            <h3 className="text-base sm:text-lg font-black text-amber-200 uppercase tracking-tight">Nenhum aviso de RH no momento</h3>
-                            <p className="text-xs font-medium text-cyan-100/80 max-w-md mx-auto mt-1">
-                              {allowManageRhNotices ? 'Clique no botão acima "Gerenciar Avisos" para publicar novos comunicados de Ano Novo e avisos para a equipe.' : 'Nenhum comunicado institucional cadastrado.'}
+                          <div>
+                            <h3 className="text-base sm:text-lg font-black text-[#003E58] uppercase tracking-tight">Nenhum aviso de RH no momento</h3>
+                            <p className="text-xs font-medium text-slate-600 max-w-md mx-auto mt-1">
+                              {allowManageRhNotices ? 'Clique no botão acima "Gerenciar Avisos" para publicar comunicados e avisos para a equipe.' : 'Nenhum comunicado institucional cadastrado.'}
                             </p>
                           </div>
                           {allowManageRhNotices && (
                             <button
                               onClick={() => setNoticeModalCategory('rh')}
-                              className="relative z-10 px-4 py-2 bg-amber-300 hover:bg-amber-200 text-[#051829] rounded-lg text-xs font-black uppercase tracking-wider shadow-sm transition-all active:scale-95 flex items-center gap-2 cursor-pointer"
+                              className="px-4 py-2 bg-[#005A7D] hover:bg-[#007399] text-[#C5F028] rounded-lg text-xs font-black uppercase tracking-wider shadow-sm transition-all active:scale-95 flex items-center gap-2 cursor-pointer"
                             >
                               <Plus className="w-4 h-4" />
                               <span>Adicionar Primeiro Aviso</span>
@@ -4938,11 +4929,6 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                       ) : (
                         (() => {
                           const notice = rhNotices[activeRhIndex % rhNotices.length];
-                          const isNewYearNotice =
-                            notice.theme === 'newyear' ||
-                            notice.theme === 'christmas' ||
-                            notice.id === NEW_YEAR_RH_NOTICE_ID ||
-                            notice.id === CHRISTMAS_RH_NOTICE_ID;
                           const paragraphs = (notice.description || '')
                             .split(/\n+/)
                             .map((p) => p.trim())
@@ -4950,13 +4936,13 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                           const descLen = (notice.description || '').length;
                           const isUltraLong = descLen > 1050 || paragraphs.length >= 5;
                           const twoColTitleClass = isUltraLong
-                            ? 'text-base sm:text-lg md:text-xl lg:text-2xl xl:text-[28px] font-black text-white tracking-tight leading-tight'
+                            ? 'text-base sm:text-lg md:text-xl lg:text-2xl xl:text-[28px] font-black text-[#003E58] tracking-tight leading-tight'
                             : descLen > 700
-                            ? 'text-lg sm:text-xl md:text-2xl lg:text-[26px] xl:text-3xl font-black text-white tracking-tight leading-tight'
-                            : 'text-lg sm:text-xl md:text-2xl lg:text-3xl xl:text-4xl font-black text-white tracking-tight leading-tight';
+                            ? 'text-lg sm:text-xl md:text-2xl lg:text-[26px] xl:text-3xl font-black text-[#003E58] tracking-tight leading-tight'
+                            : 'text-xl sm:text-2xl md:text-3xl lg:text-4xl 2xl:text-5xl font-black text-[#003E58] tracking-tight leading-snug';
                           const fullTitleClass = isUltraLong
-                            ? 'text-lg sm:text-xl md:text-2xl lg:text-3xl xl:text-4xl font-black text-white tracking-tight leading-tight'
-                            : 'text-xl sm:text-2xl md:text-3xl lg:text-4xl xl:text-5xl font-black text-white tracking-tight leading-tight';
+                            ? 'text-lg sm:text-xl md:text-2xl lg:text-3xl xl:text-4xl font-black text-[#003E58] tracking-tight leading-tight'
+                            : 'text-2xl sm:text-3xl md:text-4xl lg:text-5xl 2xl:text-6xl font-black text-[#003E58] tracking-tight leading-tight';
                           const twoColTextClass =
                             isUltraLong
                               ? 'text-[10px] sm:text-[10.5px] md:text-[11px] lg:text-xs xl:text-[13px] leading-tight'
@@ -4966,7 +4952,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                               ? 'text-[11px] sm:text-xs md:text-[13px] lg:text-sm xl:text-[15px] leading-snug'
                               : descLen > 240
                               ? 'text-xs sm:text-[13px] md:text-sm lg:text-[15px] xl:text-[17px] leading-snug'
-                              : 'text-xs sm:text-sm md:text-base lg:text-lg xl:text-xl leading-relaxed';
+                              : 'text-xs sm:text-sm md:text-base lg:text-lg 2xl:text-xl leading-relaxed';
                           const fullWidthTextClass =
                             isUltraLong
                               ? 'text-[10.5px] sm:text-[11px] md:text-xs lg:text-[13px] xl:text-[15px] leading-tight'
@@ -4976,41 +4962,36 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                               ? 'text-xs sm:text-sm md:text-base lg:text-lg leading-snug'
                               : descLen > 240
                               ? 'text-sm sm:text-base md:text-lg lg:text-xl leading-snug'
-                              : 'text-sm sm:text-base md:text-lg lg:text-xl xl:text-2xl leading-relaxed';
+                              : 'text-sm sm:text-base md:text-lg lg:text-xl 2xl:text-2xl leading-relaxed';
 
                           return (
                             <div
                               key={notice.id || activeRhIndex}
-                              className="h-full min-h-0 bg-gradient-to-br from-[#051526] via-[#082038] to-[#0a2a42] rounded-2xl border-2 border-amber-300/50 shadow-[0_18px_45px_rgba(0,0,0,0.3)] p-3 sm:p-4 lg:p-5 flex flex-col justify-between overflow-hidden relative text-white"
+                              className="h-full min-h-0 bg-white rounded-2xl border-2 border-[#005A7D]/25 shadow-sm p-4 sm:p-5 lg:p-6 flex flex-col justify-between overflow-hidden relative"
                             >
-                              <RhNewYearSlideDecor />
-
                               {/* Top Badge & Date & Actions */}
-                              <div className="relative z-10 flex items-center justify-between gap-2 pb-2 mb-2 border-b border-amber-300/20 shrink-0">
+                              <div className="flex items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-[#005A7D]/15 shrink-0">
                                 <div className="flex items-center gap-2">
                                   <span
-                                    className={`px-3 py-1 rounded-md text-[10px] sm:text-xs font-black uppercase tracking-widest inline-flex items-center gap-1.5 ${
-                                      isNewYearNotice
-                                        ? 'bg-gradient-to-r from-[#0a304d] to-[#0f4568] text-amber-200 border border-amber-300/55 shadow-sm'
-                                        : notice.priority === 'high'
+                                    className={`px-3 py-1 rounded-md text-[10px] sm:text-xs font-black uppercase tracking-widest ${
+                                      notice.priority === 'high'
                                         ? 'bg-rose-600 text-white'
                                         : notice.priority === 'medium'
-                                        ? 'bg-amber-500 text-white'
-                                        : 'bg-[#0b3a59] text-amber-100 border border-amber-300/35'
+                                        ? 'bg-[#007399] text-white'
+                                        : 'bg-[#005A7D] text-white'
                                     }`}
                                   >
-                                    <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                                    <span>{notice.badgeText || 'COMUNICADO RH'}</span>
+                                    {notice.badgeText || 'COMUNICADO RH'}
                                   </span>
-                                  {notice.priority === 'high' && !isNewYearNotice && (
-                                    <span className="hidden sm:inline-block px-2.5 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-rose-500/20 text-rose-200 border border-rose-400/40">
+                                  {notice.priority === 'high' && (
+                                    <span className="hidden sm:inline-block px-2.5 py-0.5 rounded text-[10px] font-black uppercase tracking-wider bg-rose-100 text-rose-800 border border-rose-300">
                                       Prioridade Alta
                                     </span>
                                   )}
                                 </div>
                                 <div className="flex items-center gap-2">
                                   {notice.date && (
-                                    <span className="text-[10px] sm:text-xs font-mono tabular-nums font-black text-amber-200 bg-amber-400/15 px-2.5 py-1 rounded-md border border-amber-300/35">
+                                    <span className="text-[10px] sm:text-xs font-mono tabular-nums font-black text-[#003E58] bg-[#E7F3F8] px-2.5 py-1 rounded-md border border-[#005A7D]/20">
                                       {notice.date}
                                     </span>
                                   )}
@@ -5025,7 +5006,7 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                                         }
                                         onDeleteNotice(notice.id);
                                       }}
-                                      className="p-1.5 text-cyan-200/70 hover:text-rose-300 hover:bg-rose-500/20 rounded-lg transition-all cursor-pointer"
+                                      className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-all cursor-pointer"
                                       title="Excluir aviso"
                                     >
                                       <Trash2 className="w-4 h-4" />
@@ -5035,28 +5016,25 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                               </div>
 
                               {/* Main Content Area */}
-                              {isNewYearNotice || notice.imageUrl ? (
-                                <div className="relative z-10 flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3 lg:gap-5 items-stretch overflow-hidden">
+                              {notice.imageUrl ? (
+                                <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-6 items-stretch overflow-hidden">
                                   {/* Left Text Column */}
-                                  <div className="lg:col-span-7 flex flex-col justify-center min-h-0 overflow-hidden pr-0 lg:pr-1">
-                                    <div className={`shrink-0 border-l-4 border-amber-400 pl-3.5 ${isUltraLong ? 'mb-1.5' : 'mb-2'}`}>
-                                      <div className="flex items-center gap-2 text-[10px] sm:text-[11px] font-black uppercase tracking-[0.18em] text-amber-300 mb-0.5">
-                                        <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                                        <span className="truncate">{notice.subtitle || 'Manupackaging Fitasa & Amazônia'}</span>
-                                      </div>
+                                  <div className="lg:col-span-7 flex flex-col justify-center min-h-0 overflow-hidden pr-0 lg:pr-2">
+                                    <div className="shrink-0 mb-3 border-l-4 border-[#A8D419] pl-4">
                                       <h3 className={twoColTitleClass}>
                                         {notice.title}
                                       </h3>
+                                      {notice.subtitle && (
+                                        <p className="text-xs sm:text-sm md:text-base font-black text-[#007399] uppercase tracking-wider mt-1 line-clamp-2">
+                                          {notice.subtitle}
+                                        </p>
+                                      )}
                                     </div>
-                                    <div className={`bg-white/6 border border-amber-300/25 rounded-2xl overflow-hidden ${isUltraLong ? 'p-2.5 sm:p-3 space-y-1' : 'p-3 sm:p-4 space-y-2'}`}>
+                                    <div className="pt-3 border-t border-[#005A7D]/15 overflow-hidden space-y-2">
                                       {paragraphs.map((para, pIdx) => (
                                         <p
                                           key={pIdx}
-                                          className={`${twoColTextClass} ${
-                                            pIdx === paragraphs.length - 1 && paragraphs.length > 1
-                                              ? 'text-amber-200 font-semibold'
-                                              : 'text-cyan-50 font-medium'
-                                          }`}
+                                          className={`${twoColTextClass} font-medium text-[#0E3346]`}
                                         >
                                           {para}
                                         </p>
@@ -5065,43 +5043,37 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                                   </div>
 
                                   {/* Right Visual Column */}
-                                  <div className="lg:col-span-5 h-full min-h-0 rounded-2xl overflow-hidden border-2 border-amber-300/40 bg-[#041222] relative shadow-lg flex items-center justify-center">
-                                    {isNewYearNotice ? (
-                                      <RhNewYear2027Showcase caption={notice.imageCaption} />
-                                    ) : (
-                                      <>
-                                        <img
-                                          src={notice.imageUrl}
-                                          alt={notice.title}
-                                          className="w-full h-full object-cover object-center"
-                                        />
-                                        {notice.imageCaption && (
-                                          <div className="absolute bottom-0 inset-x-0 bg-[#061829]/90 border-t-2 border-amber-400 p-2.5 text-amber-100 text-[10px] sm:text-xs font-bold truncate">
-                                            {notice.imageCaption}
-                                          </div>
-                                        )}
-                                      </>
+                                  <div className="lg:col-span-5 h-full min-h-0 rounded-xl overflow-hidden border-2 border-[#005A7D]/25 bg-[#002838] relative shadow-sm flex items-center justify-center">
+                                    <img
+                                      src={notice.imageUrl}
+                                      alt={notice.title}
+                                      className="w-full h-full object-cover object-center"
+                                    />
+                                    {notice.imageCaption && (
+                                      <div className="absolute bottom-0 inset-x-0 bg-[#003E58]/90 border-t-2 border-[#A8D419] p-2.5 text-white text-[10px] sm:text-xs font-bold truncate">
+                                        {notice.imageCaption}
+                                      </div>
                                     )}
                                   </div>
                                 </div>
                               ) : (
                                 /* Full Width Text Card (No Image) */
-                                <div className="relative z-10 flex-1 min-h-0 flex flex-col justify-center max-w-4xl mx-auto w-full text-left overflow-hidden px-2 sm:px-6">
-                                  <div className={`shrink-0 border-l-4 border-amber-400 pl-4 sm:pl-5 ${isUltraLong ? 'mb-2' : 'mb-3'}`}>
+                                <div className="flex-1 min-h-0 flex flex-col justify-center max-w-4xl mx-auto w-full text-left overflow-hidden px-2 sm:px-6">
+                                  <div className="shrink-0 mb-4 border-l-4 border-[#A8D419] pl-4 sm:pl-5">
                                     <h3 className={fullTitleClass}>
                                       {notice.title}
                                     </h3>
                                     {notice.subtitle && (
-                                      <p className="text-xs sm:text-sm md:text-base font-extrabold text-amber-300 uppercase tracking-widest mt-1.5">
+                                      <p className="text-xs sm:text-sm md:text-base lg:text-lg font-black text-[#007399] uppercase tracking-widest mt-2">
                                         {notice.subtitle}
                                       </p>
                                     )}
                                   </div>
-                                  <div className={`bg-white/6 border border-amber-300/25 rounded-2xl overflow-hidden ${isUltraLong ? 'p-2.5 sm:p-3 space-y-1' : 'p-3 sm:p-4 space-y-2'}`}>
+                                  <div className="pt-3 sm:pt-4 border-t border-[#005A7D]/15 overflow-hidden space-y-2">
                                     {paragraphs.map((para, pIdx) => (
                                       <p
                                         key={pIdx}
-                                        className={`${fullWidthTextClass} font-medium text-cyan-50`}
+                                        className={`${fullWidthTextClass} font-medium text-[#0E3346]`}
                                       >
                                         {para}
                                       </p>
@@ -5112,13 +5084,13 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
 
                               {/* Bottom Pagination Dots */}
                               {rhNotices.length > 1 && (
-                                <div className="relative z-10 pt-2 border-t border-amber-300/20 flex items-center justify-center gap-1.5 shrink-0 mt-2">
+                                <div className="pt-2 border-t border-[#005A7D]/15 flex items-center justify-center gap-1.5 shrink-0 mt-2">
                                   {rhNotices.map((_, i) => (
                                     <button
                                       key={i}
                                       onClick={() => setActiveRhIndex(i)}
                                       className={`h-2 transition-all rounded-full cursor-pointer ${
-                                        i === activeRhIndex ? 'w-8 bg-amber-400' : 'w-2 bg-amber-300/30 hover:bg-amber-300/60'
+                                        i === activeRhIndex ? 'w-8 bg-[#005A7D]' : 'w-2 bg-[#005A7D]/25 hover:bg-[#005A7D]/50'
                                       }`}
                                       title={`Ver comunicado ${i + 1}`}
                                     />
@@ -5352,6 +5324,28 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                       systemLogo={systemLogo}
                       activeSubView={activeQualityPage}
                       onChangeSubView={(v) => setActiveQualityPage(v)}
+                      isTvMode={effectiveTvMode}
+                    />
+                  </React.Suspense>
+                )}
+
+                {/* SLIDE 13: ANÁLISE ANUAL 2026 (CONSOLIDADO 01/01/2026 A 31/12/2026) */}
+                {activeSlideId === 13 && (
+                  <React.Suspense fallback={null}>
+                    <Annual2026ProjectionSlide
+                      productionData={productionData}
+                      ribbonEntries={ribbonEntries}
+                      goals={goals}
+                      eremaGoals={eremaGoals}
+                      ribbonGoals={ribbonGoals}
+                      availableShifts={availableShifts}
+                      employees={employees}
+                      operatorPenalties={operatorPenalties}
+                      activeSubPage={activeAnnual2026Page}
+                      onChangeSubPage={(p) => {
+                        setActiveAnnual2026Page(p);
+                        setTimeRemaining(slideDuration);
+                      }}
                       isTvMode={effectiveTvMode}
                     />
                   </React.Suspense>
@@ -5718,11 +5712,9 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
         </div>
       )}
 
-      {/* Footer Institucional Manu Packaging (Faixa Azul Corporativo + Verde Lima + Celebração Ano Novo 2027) */}
+      {/* Footer Institucional Manu Packaging (Faixa Azul Corporativo + Verde Lima) */}
       <footer className="relative z-10 bg-gradient-to-r from-[#003E58] via-[#005A7D] to-[#003E58] border-t-[3px] border-[#A8D419] flex flex-col shrink-0 shadow-md overflow-hidden">
-        <FooterNewYearCelebration />
-
-        <div className="px-4 md:px-6 py-1 flex items-center justify-between text-[10px] md:text-[11px] font-bold text-[#D6EFF8] gap-4">
+        <div className="px-4 md:px-6 py-1.5 flex items-center justify-between text-[10px] md:text-[11px] font-bold text-[#D6EFF8] gap-4">
           <div className="flex items-center gap-3 md:gap-4 min-w-0">
             <span className="flex items-center gap-2 text-white font-black uppercase tracking-wider shrink-0">
               <span className="w-2 h-2 rounded-full bg-[#C5F028]"></span> Gestão Visual Industrial
@@ -5739,10 +5731,6 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
 
           <div className="hidden xl:flex items-center gap-2 px-4 border-x border-white/20 text-[#C5F028] font-black uppercase tracking-[0.18em] text-[10px] shrink-0">
             <span>UMA NOVA GESTÃO, UM NOVO AMBIENTE</span>
-            <span className="text-amber-300/60">·</span>
-            <span className="inline-flex items-center gap-1 text-amber-200">
-              <Sparkles className="w-3 h-3 text-amber-300" /> FELIZ ANO NOVO · 2027
-            </span>
           </div>
 
           <div className="flex items-center gap-3 shrink-0 text-[#CBE7F2]">

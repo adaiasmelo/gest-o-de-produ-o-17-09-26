@@ -343,13 +343,13 @@ export const IndustrialBentoGrid: React.FC<IndustrialBentoGridProps> = ({
       {/* Barra Superior Centro de Comando */}
       <div className="bg-white px-3 py-2 sm:px-4 sm:py-2.5 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col sm:flex-row items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 w-full sm:w-auto">
-          <div className="w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0 shadow-xs shadow-blue-200">
+          <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#003E58] to-[#005A7D] text-[#C5F028] flex items-center justify-center shrink-0 shadow-xs">
             <LayoutGrid size={16} />
           </div>
           <div>
-            <h2 className="text-xs sm:text-sm font-black uppercase text-slate-800 tracking-tight flex items-center gap-2">
+            <h2 className="text-xs sm:text-sm font-black uppercase text-[#003E58] tracking-tight flex items-center gap-2">
               Centro de Comando Industrial
-              <span className="hidden sm:inline px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-blue-50 text-blue-700 border border-blue-200">
+              <span className="hidden sm:inline px-2 py-0.5 rounded-full text-[9px] font-black uppercase bg-[#E7F3F8] text-[#005A7D] border border-[#005A7D]/20">
                 Geral & Chão de Fábrica
               </span>
             </h2>
@@ -379,16 +379,17 @@ export const IndustrialBentoGrid: React.FC<IndustrialBentoGridProps> = ({
           {/* COLUNA ESQUERDA: CARD 1 PRODUÇÃO DIÁRIA & MENSAL (DIVIDIDO AO MEIO)     */}
           {/* ======================================================================= */}
           {canShowHomeCard('productionSummary') && (
-            <div className="bg-gradient-to-br from-blue-500 via-blue-600 to-indigo-600 text-white p-3.5 sm:p-4.5 rounded-3xl shadow-lg shadow-blue-500/15 border border-blue-400/40 relative overflow-hidden flex flex-col space-y-3">
-              <div className="absolute -right-8 -bottom-8 w-56 h-56 bg-white/10 rounded-full blur-2xl pointer-events-none" />
+            <div className="bg-gradient-to-br from-[#003E58] via-[#005A7D] to-[#007399] text-white p-3.5 sm:p-4.5 rounded-3xl shadow-lg shadow-[#003E58]/20 border border-[#007399]/50 relative overflow-hidden flex flex-col space-y-3">
+              <div className="absolute inset-x-0 top-0 h-[3px] bg-gradient-to-r from-[#A8D419] via-[#C5F028] to-transparent pointer-events-none" />
+              <div className="absolute -right-8 -bottom-8 w-56 h-56 bg-[#A8D419]/10 rounded-full blur-2xl pointer-events-none" />
 
           {/* Cabeçalho Superior do Card */}
-          <div className="flex items-center justify-between gap-2 border-b border-white/20 pb-2">
-            <span className="px-2.5 py-1 bg-white/20 backdrop-blur-md rounded-full text-[9px] sm:text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 text-white border border-white/20 shadow-xs">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-300 animate-pulse" />
+          <div className="flex items-center justify-between gap-2 border-b border-white/15 pb-2">
+            <span className="px-2.5 py-1 bg-white/15 backdrop-blur-md rounded-full text-[9px] sm:text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 text-white border border-white/20 shadow-xs">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#C5F028]" />
               Produção Diária & Mensal Consolidada
             </span>
-            <div className="flex items-center gap-1.5 text-[9px] sm:text-[10px] font-black uppercase text-blue-100">
+            <div className="flex items-center gap-1.5 text-[9px] sm:text-[10px] font-black uppercase text-[#CBE7F2]">
               <span>Dia: {activeDayFormatted}</span>
               <span>•</span>
               <span>Mês: {dashboardMonth.split('-').reverse().join('/')}</span>
@@ -398,21 +399,21 @@ export const IndustrialBentoGrid: React.FC<IndustrialBentoGridProps> = ({
           {/* ========================================================================= */}
           {/* PARTE 1 (METADE SUPERIOR): SETOR DE EXTRUSÃO & RECICLAGEM EREMA           */}
           {/* ========================================================================= */}
-          <div className="bg-white/15 backdrop-blur-md rounded-2xl p-3 sm:p-3.5 border border-white/20 space-y-2.5 shadow-xs">
+          <div className="bg-white/10 backdrop-blur-md rounded-2xl p-3 sm:p-3.5 border border-white/15 space-y-2.5 shadow-xs">
             {/* Header Extrusão */}
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
-                <div className="w-6 h-6 rounded-lg bg-white/20 border border-white/30 flex items-center justify-center text-white shrink-0">
+                <div className="w-6 h-6 rounded-lg bg-[#A8D419] text-[#003E58] flex items-center justify-center shrink-0">
                   <Factory size={13} />
                 </div>
                 <div className="min-w-0">
                   <span className="text-[11px] sm:text-xs font-black uppercase tracking-wider text-white flex items-center gap-1.5 truncate">
                     Setor de Extrusão Stretch
-                    <span className="text-[9px] font-bold text-blue-100 normal-case">(Cast 1 & Cast 2)</span>
+                    <span className="text-[9px] font-bold text-[#CBE7F2] normal-case">(Cast 1 & Cast 2)</span>
                   </span>
                 </div>
               </div>
-              <span className="text-[9px] sm:text-[10px] font-black uppercase text-blue-900 bg-white/90 px-2 py-0.5 rounded-full shadow-xs whitespace-nowrap">
+              <span className="text-[9px] sm:text-[10px] font-black uppercase text-[#003E58] bg-[#C5F028] px-2 py-0.5 rounded-full shadow-xs whitespace-nowrap">
                 Meta: {(metrics.currentMonthGoal / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 0 })} t
               </span>
             </div>
@@ -467,16 +468,16 @@ export const IndustrialBentoGrid: React.FC<IndustrialBentoGridProps> = ({
             </div>
 
             {/* Barra de Progresso Meta Extrusão */}
-            <div className="pt-1.5 border-t border-white/20">
+            <div className="pt-1.5 border-t border-white/15">
               <div className="flex items-center justify-between text-[9px] sm:text-[10px] font-black uppercase tracking-wider mb-1">
-                <span className="text-blue-100">Atingimento da Meta Extrusão</span>
-                <span className="text-emerald-200 font-extrabold text-[10px] sm:text-xs">
+                <span className="text-[#CBE7F2]">Atingimento da Meta Extrusão</span>
+                <span className="text-[#C5F028] font-extrabold text-[10px] sm:text-xs">
                   {metrics.goalPercentage.toFixed(1)}% de {(metrics.currentMonthGoal / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 0 })} t
                 </span>
               </div>
-              <div className="w-full h-2 bg-black/25 rounded-full overflow-hidden p-0.5 border border-white/25">
+              <div className="w-full h-2 bg-black/25 rounded-full overflow-hidden p-0.5 border border-white/20">
                 <div
-                  className="h-full bg-gradient-to-r from-emerald-300 via-teal-200 to-cyan-200 rounded-full transition-all duration-700 shadow-sm"
+                  className="h-full bg-gradient-to-r from-[#A8D419] to-[#C5F028] rounded-full transition-all duration-700 shadow-sm"
                   style={{ width: `${Math.min(metrics.goalPercentage, 100)}%` }}
                 />
               </div>
@@ -583,16 +584,16 @@ export const IndustrialBentoGrid: React.FC<IndustrialBentoGridProps> = ({
             </div>
 
             {/* Barra de Progresso Meta Fita */}
-            <div className="pt-1.5 border-t border-white/20">
+            <div className="pt-1.5 border-t border-white/15">
               <div className="flex items-center justify-between text-[9px] sm:text-[10px] font-black uppercase tracking-wider mb-1">
-                <span className="text-cyan-100">Atingimento da Meta Fita</span>
-                <span className="text-cyan-200 font-extrabold text-[10px] sm:text-xs">
+                <span className="text-[#CBE7F2]">Atingimento da Meta Fita</span>
+                <span className="text-[#C5F028] font-extrabold text-[10px] sm:text-xs">
                   {metrics.ribbonGoalPercentage.toFixed(1)}% de {metrics.ribbonMonthGoal.toLocaleString('pt-BR')} m²
                 </span>
               </div>
-              <div className="w-full h-2 bg-black/25 rounded-full overflow-hidden p-0.5 border border-white/25">
+              <div className="w-full h-2 bg-black/25 rounded-full overflow-hidden p-0.5 border border-white/20">
                 <div
-                  className="h-full bg-gradient-to-r from-cyan-300 via-sky-200 to-indigo-200 rounded-full transition-all duration-700 shadow-sm"
+                  className="h-full bg-gradient-to-r from-[#5299B0] via-[#7CC4DB] to-[#C5F028] rounded-full transition-all duration-700 shadow-sm"
                   style={{ width: `${Math.min(metrics.ribbonGoalPercentage, 100)}%` }}
                 />
               </div>

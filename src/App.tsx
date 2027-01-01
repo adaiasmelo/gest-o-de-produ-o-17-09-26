@@ -18,7 +18,7 @@ import {
 } from 'recharts';
 import { ProductionEntry, Shift, Employee, Collaborator, PersonnelLog, SystemUser, UserPermissions, TrainingRecord, TrainingTemplate, StockItem, StockEntry, RibbonCuttingEntry, StopItem, OperatorTrainingSheet, Vacation, ActiveSession, AccessLog, UserActivityLog, OperatorPenalty, CompanyNotice, EcoBalanceSettings, CustomSector, MaintenanceIssue, MaintenanceInventoryItem, MaintenanceInventoryTransaction, QualityOccurrence } from './types';
 import { recordUserActivity, subscribeUserActivities, clearUserActivities, loadActivityLogsFromCache } from './services/activityService';
-import { DEFAULT_COMPANY_NOTICES, NEW_YEAR_RH_NOTICE, NEW_YEAR_RH_NOTICE_ID, CHRISTMAS_RH_NOTICE_ID } from './data/defaultNotices';
+import { DEFAULT_COMPANY_NOTICES, NEW_YEAR_RH_NOTICE_ID, CHRISTMAS_RH_NOTICE_ID } from './data/defaultNotices';
 import ErrorBoundary, { lazyWithRetry } from './components/ErrorBoundary';
 
 const EcoBalanceCard = lazyWithRetry(() => import('./components/EcoBalanceCard').then(m => ({ default: m.EcoBalanceCard })));
@@ -154,13 +154,7 @@ import { normalizeUserPermissions, DEFAULT_FULL_PERMISSIONS, createPresetPermiss
 import { SettingsPermissions } from './types';
 const SystemInfoModal = lazyWithRetry(() => import('./components/SystemInfoModal').then(m => ({ default: m.SystemInfoModal })));
 const SettingsModal = lazyWithRetry(() => import('./components/SettingsModal').then(m => ({ default: m.SettingsModal })));
-import {
-  LoginNewYearBackdrop,
-  LoginNewYearShowcase,
-  NewYearStarCrestSvg,
-  HeaderBottomNewYearDecor,
-  AppNewYearEmbersOverlay,
-} from './components/NewYearLoginDecor';
+import corporateBackdropImg from './assets/images/manupackaging_corporate_backdrop_1798813561035.jpg';
 
 
 
@@ -1938,7 +1932,7 @@ export const App: React.FC = () => {
         if (Array.isArray(parsed) && parsed.length > 0) return parsed;
       }
     } catch {}
-    return [0, 1, 2, 3, 4, 5, 11, 12, 6, 7, 8, 9, 10];
+    return [0, 1, 2, 3, 4, 5, 11, 12, 6, 7, 8, 9, 10, 13];
   });
 
   const handleChangeProjectionSlideOrder = useCallback((nextOrder: number[]) => {
@@ -2277,36 +2271,28 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     }
   })());
 
-  const newYearRhDismissedRef = useRef<boolean>((() => {
-    try {
-      return localStorage.getItem('manupackaging_newyear_rh_dismissed_2027') === 'true';
-    } catch {
-      return false;
-    }
-  })());
-  const newYearRhSeededRef = useRef<boolean>(false);
-
-  const mergeNewYearRhNotice = (list: CompanyNotice[]): CompanyNotice[] => {
-    const cleaned = (list || []).filter((n) => n && n.id !== CHRISTMAS_RH_NOTICE_ID);
-    if (newYearRhDismissedRef.current) return cleaned;
-    const hasNewYear = cleaned.some(
-      (n) => n && (n.id === NEW_YEAR_RH_NOTICE_ID || (n.category === 'rh' && n.theme === 'newyear'))
+  const stripFestiveNotices = (list: CompanyNotice[]): CompanyNotice[] =>
+    (list || []).filter(
+      (n) =>
+        n &&
+        n.id !== CHRISTMAS_RH_NOTICE_ID &&
+        n.id !== NEW_YEAR_RH_NOTICE_ID &&
+        n.theme !== 'christmas' &&
+        n.theme !== 'newyear'
     );
-    return hasNewYear ? cleaned : [NEW_YEAR_RH_NOTICE, ...cleaned];
-  };
 
   const [companyNotices, setCompanyNotices] = useState<CompanyNotice[]>(() => {
     try {
       const saved = localStorage.getItem('manupackaging_company_notices');
       if (saved) {
-        return mergeNewYearRhNotice(JSON.parse(saved));
+        return stripFestiveNotices(JSON.parse(saved));
       }
       if (localStorage.getItem('manupackaging_notices_modified') === 'true' || isExternalTvRoute()) {
-        return mergeNewYearRhNotice([]);
+        return [];
       }
-      return mergeNewYearRhNotice(DEFAULT_COMPANY_NOTICES);
+      return stripFestiveNotices(DEFAULT_COMPANY_NOTICES);
     } catch {
-      return mergeNewYearRhNotice(isExternalTvRoute() ? [] : DEFAULT_COMPANY_NOTICES);
+      return isExternalTvRoute() ? [] : stripFestiveNotices(DEFAULT_COMPANY_NOTICES);
     }
   });
   const companyNoticesRef = useRef<CompanyNotice[]>(companyNotices);
@@ -2396,11 +2382,6 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
           : 'Seu usuário não possui autorização para excluir Avisos de Segurança (SST).'
       );
       return;
-    }
-    if (targetNotice?.id === NEW_YEAR_RH_NOTICE_ID || id === NEW_YEAR_RH_NOTICE_ID) {
-      newYearRhDismissedRef.current = true;
-      try { localStorage.setItem('manupackaging_newyear_rh_dismissed_2027', 'true'); } catch {}
-      mergeSettingsInSupabase('global', { newYearRhNoticeDismissed2027: true }).catch(() => {});
     }
     noticesModifiedRef.current = true;
     deleteCompanyNoticeFromSupabase(id).catch((e) => {
@@ -3575,25 +3556,13 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
           }
         }
       }
-      if (data.newYearRhNoticeDismissed2027 === true) {
-        newYearRhDismissedRef.current = true;
-        try { localStorage.setItem('manupackaging_newyear_rh_dismissed_2027', 'true'); } catch {}
-        setCompanyNotices((prev) => {
-          const filtered = prev.filter((n) => n.id !== NEW_YEAR_RH_NOTICE_ID && n.id !== CHRISTMAS_RH_NOTICE_ID);
-          if (filtered.length !== prev.length) {
-            try { localStorage.setItem('manupackaging_company_notices', JSON.stringify(filtered)); } catch {}
-          }
-          return filtered;
-        });
-      }
       if (data.noticesModified === true) {
         noticesModifiedRef.current = true;
         try { localStorage.setItem('manupackaging_notices_modified', 'true'); } catch {}
         const current = companyNoticesRef.current || [];
         if (current.length > 0 && current.every(n => String(n.id || '').startsWith('rh_default_') || String(n.id || '').startsWith('safety_default_'))) {
-          const nextNotices = mergeNewYearRhNotice([]);
-          setCompanyNotices(nextNotices);
-          try { localStorage.setItem('manupackaging_company_notices', JSON.stringify(nextNotices)); } catch {}
+          setCompanyNotices([]);
+          try { localStorage.setItem('manupackaging_company_notices', JSON.stringify([])); } catch {}
         }
       }
       const remoteVersion = data.appBuildTime || data.systemVersion;
@@ -4046,29 +4015,21 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       if (rows.length > 0) {
         const mapped = rows.map(row => ({ ...mapRawRow<CompanyNotice>(row), id: row.id }));
         const hasOldChristmas = mapped.some((n) => n && n.id === CHRISTMAS_RH_NOTICE_ID);
-        const hasNewYear = mapped.some(
-          (n) => n && (n.id === NEW_YEAR_RH_NOTICE_ID || (n.category === 'rh' && n.theme === 'newyear'))
-        );
-        const data = mergeNewYearRhNotice(mapped);
+        const hasOldNewYear = mapped.some((n) => n && n.id === NEW_YEAR_RH_NOTICE_ID);
+        const data = stripFestiveNotices(mapped);
         setCompanyNotices(data);
         try { localStorage.setItem('manupackaging_company_notices', JSON.stringify(data)); } catch {}
         if (hasOldChristmas && !isTvExternal && !isReadOnlyAccount) {
           deleteCompanyNoticeFromSupabase(CHRISTMAS_RH_NOTICE_ID).catch(() => {});
         }
-        if (!hasNewYear && !newYearRhDismissedRef.current && !newYearRhSeededRef.current && !isTvExternal && !isReadOnlyAccount) {
-          newYearRhSeededRef.current = true;
-          saveCompanyNoticeToSupabase(NEW_YEAR_RH_NOTICE).catch(() => {});
+        if (hasOldNewYear && !isTvExternal && !isReadOnlyAccount) {
+          deleteCompanyNoticeFromSupabase(NEW_YEAR_RH_NOTICE_ID).catch(() => {});
         }
       } else {
         const isModified = noticesModifiedRef.current || localStorage.getItem('manupackaging_notices_modified') === 'true';
-        const base = isModified ? [] : DEFAULT_COMPANY_NOTICES;
-        const data = mergeNewYearRhNotice(base);
+        const data = isModified ? [] : stripFestiveNotices(DEFAULT_COMPANY_NOTICES);
         setCompanyNotices(data);
         try { localStorage.setItem('manupackaging_company_notices', JSON.stringify(data)); } catch {}
-        if (!newYearRhDismissedRef.current && !newYearRhSeededRef.current && !isTvExternal && !isReadOnlyAccount) {
-          newYearRhSeededRef.current = true;
-          saveCompanyNoticeToSupabase(NEW_YEAR_RH_NOTICE).catch(() => {});
-        }
       }
     };
 
@@ -7557,7 +7518,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
     const selectedMachineCanonical = getCanonicalRibbonMachine(ribbonMachine);
     const selectedShiftNorm = normalize(ribbonShift);
     const silencedNamesSet = getSilencedNamesSet(collaborators, employees);
-    const vacationingNamesSet = getVacationingOperatorNamesSet(employees);
+    const vacationingNamesSet = getVacationingOperatorNamesSet(employees, ribbonDate, vacations, personnelLogs);
 
     const operatorMap = new Map<string, { name: string; machine?: string; shift?: string }>();
 
@@ -7567,8 +7528,8 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
         // Ignora sumariamente qualquer funcionário silenciado
         if (isEmployeeSilenced(emp, collaborators)) return;
 
-        // REGRA DE FÉRIAS: Operador em período de férias no card de pessoal não aparece até a data de retorno
-        if (isOperatorOnVacation(emp)) return;
+        // REGRA DE FÉRIAS: Operador de férias só some a partir da data de início das férias (inclusive) e volta ao retornar
+        if (isOperatorOnVacation(emp, ribbonDate, vacations, personnelLogs)) return;
 
         const empNameNorm = normalize(emp.name);
         const empStatusNorm = normalize(emp.status);
@@ -7634,7 +7595,7 @@ const DEFAULT_ECO_BALANCE_SETTINGS: EcoBalanceSettings = {
       }
       return a.name.localeCompare(b.name, 'pt-BR');
     }).map(o => o.name);
-  }, [employees, collaborators, vacations, ribbonMachine, ribbonShift, ribbonOperator, editingRibbonId]);
+  }, [employees, collaborators, vacations, personnelLogs, ribbonDate, ribbonMachine, ribbonShift, ribbonOperator, editingRibbonId]);
 
   // Entradas ativas para os Gráficos do Corte de Fita (filtradas por mês e máquina)
   const ribbonChartEntries = useMemo(() => {
@@ -13472,6 +13433,8 @@ Atenciosamente,
         extrusionWasteLimits,
         loggedUser,
         systemLogo,
+        availableShifts,
+        employees,
       });
       const filename = `Relatorio_Anual_Processo_Manupackaging_${targetYear}.pdf`;
       setIsAnnualReportModalOpen(false);
@@ -15329,6 +15292,7 @@ Atenciosamente,
       await saveEmployeeToSupabase({
         ...emp,
         status: 'Ativo',
+        vacationStartDate: '',
         returnDate: '',
         updatedAt: now,
         userId: currentUser?.uid || 'system'
@@ -15346,7 +15310,7 @@ Atenciosamente,
       }
 
       setEmployees(prev => prev.map(e => {
-        if (e.id === employeeId) return { ...e, status: 'Ativo', returnDate: '', updatedAt: now };
+        if (e.id === employeeId) return { ...e, status: 'Ativo', vacationStartDate: '', returnDate: '', updatedAt: now };
         if (e.substituteForId === employeeId) return { ...e, substituteForId: '', substituteForName: '', substituteReturnDate: '', updatedAt: now };
         return e;
       }));
@@ -16388,6 +16352,7 @@ Atenciosamente,
           activeMachines={activeMachines}
           availableShifts={availableShifts}
           vacations={vacations}
+          personnelLogs={personnelLogs}
           dashboardMonth={dashboardMonth}
           productionEntries={productionData}
           ribbonEntries={ribbonEntries}
@@ -16504,47 +16469,46 @@ Atenciosamente,
   }
 
   const renderLoginView = (isLockOverlay = false) => (
-      <div className={isLockOverlay ? 'fixed inset-0 z-[999999] overflow-hidden flex items-center justify-center p-2 sm:p-4 select-none bg-slate-950' : 'h-screen max-h-screen w-screen overflow-hidden flex items-center justify-center p-2 sm:p-4 select-none relative bg-slate-950'}>
-        {/* Imagem de Fundo da Tela exatamente como estava */}
+      <div className={isLockOverlay ? 'fixed inset-0 z-[999999] overflow-hidden flex items-center justify-center p-2 sm:p-4 select-none bg-[#002233]' : 'h-screen max-h-screen w-screen overflow-hidden flex items-center justify-center p-2 sm:p-4 select-none relative bg-[#002233]'}>
+        {/* Fundo Corporativo de Alta Definição nas Cores da Empresa */}
         <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none">
           <img 
-            src={systemCoverImage || '/assets/aistudio/image_4577cc3d.png' || 'https://images.unsplash.com/photo-1581091226825-a6a2a5aee158?auto=format&fit=crop&w=1600&q=80'} 
-            alt="Fundo do Sistema" 
-            className="w-full h-full object-cover object-center filter brightness-[0.26] blur-[1px] scale-105"
+            src={systemCoverImage || corporateBackdropImg} 
+            alt="Ambiente Industrial Manupackaging" 
+            className="w-full h-full object-cover object-center brightness-[0.58] contrast-[1.06] scale-[1.02]"
           />
-          <div className="absolute inset-0 bg-[#04101d]/75 backdrop-blur-[2px]" />
+          <div className="absolute inset-0 bg-gradient-to-br from-[#002638]/82 via-[#003E58]/64 to-[#002030]/84" />
+          <div className="absolute inset-x-0 bottom-0 h-1 bg-gradient-to-r from-[#003E58] via-[#007399] to-[#A8D419]" />
         </div>
-
-        <LoginNewYearBackdrop />
 
         {isStandalone && !isLockOverlay && (
           <button
             type="button"
             data-fullscreen-toggle="true"
             onClick={toggleFullscreen}
-            className="fixed top-3 right-3 z-50 px-3 py-1.5 rounded-xl bg-slate-900/75 hover:bg-slate-800/90 text-amber-200 border border-amber-300/35 backdrop-blur-md text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 shadow-lg transition-all cursor-pointer active:scale-95"
+            className="fixed top-3 right-3 z-50 px-3 py-1.5 rounded-xl bg-[#003247]/80 hover:bg-[#003E58] text-[#D6EFF8] border border-[#007399]/50 backdrop-blur-md text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 shadow-lg transition-all cursor-pointer active:scale-95"
             title={isFullscreen ? 'Pressione ESC ou clique para sair da tela cheia' : 'Ativar Tela Cheia'}
           >
-            {isFullscreen ? <Minimize2 size={13} className="text-amber-300" /> : <Maximize2 size={13} className="text-amber-300" />}
+            {isFullscreen ? <Minimize2 size={13} className="text-[#C5F028]" /> : <Maximize2 size={13} className="text-[#C5F028]" />}
             <span>{isFullscreen ? 'ESC p/ sair' : 'Tela Cheia'}</span>
           </button>
         )}
 
-        <div className="relative z-10 flex items-center justify-center gap-4 sm:gap-6 lg:gap-12 w-full max-w-5xl px-1">
-        <div className="w-full max-w-[355px] sm:max-w-[360px] md:max-w-[390px] lg:max-w-[400px] bg-[#071628]/88 backdrop-blur-2xl rounded-[2.25rem] px-5 py-5 sm:px-6 sm:py-6 shadow-[0_0_55px_rgba(245,208,97,0.12),0_20px_55px_rgba(0,0,0,0.82)] border border-amber-300/25 relative z-10 animate-in fade-in zoom-in-95 duration-500 text-white overflow-hidden">
-           {/* Filete dourado champanhe sutil no topo do card */}
-           <div className="absolute inset-x-8 top-0 h-[2px] bg-gradient-to-r from-transparent via-amber-300/75 to-transparent pointer-events-none" />
+        <div className="relative z-10 flex items-center justify-center w-full max-w-5xl px-1">
+        <div className="w-full max-w-[360px] sm:max-w-[375px] md:max-w-[400px] bg-[#002638]/88 backdrop-blur-2xl rounded-[2.25rem] px-5 py-5 sm:px-6 sm:py-6 shadow-[0_24px_60px_rgba(0,18,28,0.68)] border border-[#5299B0]/30 relative z-10 animate-in fade-in zoom-in-95 duration-500 text-white overflow-hidden">
+           {/* Filete superior institucional nas cores da empresa */}
+           <div className="absolute inset-x-8 top-0 h-[2.5px] bg-gradient-to-r from-transparent via-[#A8D419] to-transparent pointer-events-none" />
 
-           <div className="flex flex-col items-center mb-3">
-              <div className="relative inline-flex items-center justify-center mb-2">
+           <div className="flex flex-col items-center mb-3.5">
+              <div className="relative inline-flex items-center justify-center mb-2.5">
                 <div 
                   id="login-screen-logo"
-                  className="w-16 h-16 sm:w-18 sm:h-18 bg-gradient-to-br from-cyan-600 via-cyan-700 to-teal-900 rounded-[1.4rem] flex items-center justify-center text-white shadow-[0_0_28px_rgba(245,208,97,0.28)] relative overflow-hidden group select-none animate-logo-glow border border-amber-300/45"
+                  className="w-16 h-16 sm:w-18 sm:h-18 bg-gradient-to-br from-[#003E58] via-[#005A7D] to-[#007399] rounded-[1.4rem] flex items-center justify-center text-white shadow-[0_10px_28px_rgba(0,90,125,0.45)] relative overflow-hidden group select-none animate-logo-glow border border-[#A8D419]/50"
                 >
-                  <div className="absolute inset-0 bg-amber-300/15 rounded-[1.4rem] animate-pulse blur-xl"></div>
-                  {/* Feixe de luz passando e brilhando no M / Logo */}
+                  <div className="absolute inset-0 bg-[#0086B3]/20 rounded-[1.4rem] blur-xl"></div>
+                  {/* Feixe de luz sutil sobre o logo */}
                   <div className="absolute inset-0 overflow-hidden rounded-[1.4rem] pointer-events-none z-20">
-                    <div className="w-[140%] h-full absolute top-0 -left-1/3 bg-gradient-to-r from-transparent via-amber-100/85 to-transparent skew-x-[-25deg] animate-logo-shimmer" />
+                    <div className="w-[140%] h-full absolute top-0 -left-1/3 bg-gradient-to-r from-transparent via-white/35 to-transparent skew-x-[-25deg] animate-logo-shimmer" />
                   </div>
                   {systemLogo ? (
                     <img src={systemLogo} alt="Logo" className="w-full h-full object-cover relative z-10" />
@@ -16553,21 +16517,16 @@ Atenciosamente,
                   )}
                 </div>
               </div>
-              <h2 className="text-xl sm:text-2xl font-black text-white uppercase tracking-tight text-center leading-none drop-shadow-md">
+              <h2 className="text-xl sm:text-2xl font-black text-white uppercase tracking-tight text-center leading-none drop-shadow-sm">
                 {loginSystemName}
               </h2>
               {loginSystemSubtitle && (
-                <p className="text-[8.5px] sm:text-[9.5px] font-bold text-cyan-200/80 uppercase tracking-wider text-center mt-1 max-w-[280px]">
+                <p className="text-[8.5px] sm:text-[9.5px] font-bold text-[#CBE7F2]/85 uppercase tracking-wider text-center mt-1 max-w-[280px]">
                   {loginSystemSubtitle}
                 </p>
               )}
-              <div className="mt-1.5 flex items-center justify-center gap-2 text-[9.5px] sm:text-[10px] font-semibold tracking-wider text-amber-200/90 tabular-nums">
-                <span>Feliz Ano Novo</span>
-                <span className="text-amber-300/50" aria-hidden="true">·</span>
-                <span>2026 → 2027</span>
-              </div>
-              <p className="text-[8.5px] font-black text-cyan-400 uppercase tracking-[0.2em] mt-1 flex items-center gap-1.5 justify-center">
-                <ShieldCheck size={12} className="text-cyan-400"/> ÁREA RESTRITA
+              <p className="text-[8.5px] font-black text-[#C5F028] uppercase tracking-[0.2em] mt-1.5 flex items-center gap-1.5 justify-center">
+                <ShieldCheck size={12} className="text-[#C5F028]"/> ÁREA RESTRITA
               </p>
            </div>
 
@@ -16635,12 +16594,12 @@ Atenciosamente,
                       </div>
 
                       <div className="flex gap-2.5 items-center">
-                        <div className="w-5 h-5 rounded-lg bg-cyan-950/90 border border-cyan-500/30 flex items-center justify-center text-amber-400 shrink-0">
+                        <div className="w-5 h-5 rounded-lg bg-[#003E58]/90 border border-[#A8D419]/40 flex items-center justify-center text-[#C5F028] shrink-0">
                           <ShieldCheck size={11} />
                         </div>
                         <div className="space-y-0.5">
-                          <p className="text-[8.5px] font-black text-cyan-200 uppercase leading-none">Segurança</p>
-                          <p className="text-[7.5px] sm:text-[8px] font-medium text-slate-400 uppercase leading-tight tracking-tight">Seus dados estão protegidos por criptografia de ponta a ponta.</p>
+                          <p className="text-[8.5px] font-black text-[#CBE7F2] uppercase leading-none">Segurança</p>
+                          <p className="text-[7.5px] sm:text-[8px] font-medium text-slate-300/80 uppercase leading-tight tracking-tight">Seus dados estão protegidos por criptografia de ponta a ponta.</p>
                         </div>
                       </div>
                     </div>
@@ -16721,10 +16680,10 @@ Atenciosamente,
                     <button 
                       type="button"
                       onClick={() => handleLogin(loginMatricula, loginPass)}
-                      className="w-full py-2.5 sm:py-3 bg-gradient-to-r from-cyan-600 via-blue-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 text-white rounded-2xl font-black text-xs uppercase tracking-widest shadow-[0_0_25px_rgba(6,182,212,0.35)] active:scale-95 transition-all flex items-center justify-center gap-2 mt-1 disabled:opacity-40 border border-cyan-400/30 cursor-pointer"
+                      className="w-full py-2.5 sm:py-3 bg-gradient-to-r from-[#005A7D] via-[#007399] to-[#0086B3] hover:from-[#006890] hover:to-[#0095C7] text-white rounded-2xl font-black text-xs uppercase tracking-widest shadow-[0_8px_24px_rgba(0,90,125,0.45)] active:scale-95 transition-all flex items-center justify-center gap-2 mt-1 disabled:opacity-40 border border-[#A8D419]/40 cursor-pointer"
                       disabled={isInitializing || isLoggingIn || !loginPass}
                     >
-                      {isInitializing ? 'Carregando...' : isLoggingIn ? 'Validando...' : 'Entrar no Sistema'} <ChevronRight size={15} />
+                      {isInitializing ? 'Carregando...' : isLoggingIn ? 'Validando...' : 'Entrar no Sistema'} <ChevronRight size={15} className="text-[#C5F028]" />
                     </button>
                     {discoveredUser?.biometricId && biometricSupported && (
                       <button 
@@ -16784,22 +16743,21 @@ Atenciosamente,
             </div>
 
 
-            <div className="mt-2.5 pt-2 border-t border-cyan-950/80 flex flex-col gap-0.5 items-center">
-              <p className="text-[8px] sm:text-[8.5px] font-bold text-slate-300 uppercase tracking-wider text-center">
+            <div className="mt-2.5 pt-2 border-t border-[#5299B0]/25 flex flex-col gap-0.5 items-center">
+              <p className="text-[8px] sm:text-[8.5px] font-bold text-[#D6EFF8] uppercase tracking-wider text-center">
                 Manupackaging Fitasa e Amazônia
               </p>
               <button
                 type="button"
                 onClick={() => setIsSystemInfoModalOpen(true)}
-                className="text-[7.5px] sm:text-[8px] font-bold text-cyan-400 hover:text-cyan-300 uppercase tracking-widest transition-colors cursor-pointer flex items-center gap-1 hover:underline group"
+                className="text-[7.5px] sm:text-[8px] font-bold text-[#C5F028] hover:text-white uppercase tracking-widest transition-colors cursor-pointer flex items-center gap-1 hover:underline group"
                 title="Clique para ver informações sobre o sistema e versão"
               >
                 <span>Versão 2.0.0</span>
-                <Info size={10} className="text-cyan-400/70 group-hover:text-cyan-300 inline" />
+                <Info size={10} className="text-[#A8D419] group-hover:text-white inline" />
               </button>
             </div>
         </div>
-        <LoginNewYearShowcase />
         </div>
  
         {/* Biometric Registration Prompt Modal */}
@@ -17164,13 +17122,13 @@ Atenciosamente,
           <Bell size={14} className="animate-bounce animate-duration-1000" /> Nova atualização disponível! Clique para ver os novos recursos e recarregar.
         </div>
       )}
-      <header className="bg-white px-3 py-2 sm:px-4 sm:py-2.5 md:px-6 md:py-3 flex items-center justify-between sticky top-0 z-40 border-b border-slate-100 no-print shadow-xs w-full max-w-full">
+      <header className="relative bg-white/95 backdrop-blur-md px-3 py-2 sm:px-4 sm:py-2.5 md:px-6 md:py-3 flex items-center justify-between sticky top-0 z-40 border-b border-slate-200/80 no-print shadow-xs w-full max-w-full">
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-gradient-to-r from-[#003E58] via-[#005A7D] to-[#A8D419]" />
         <div className="flex items-center gap-2 sm:gap-3 md:gap-4 flex-1 min-w-0 mr-1 sm:mr-2">
           <div className="relative flex-shrink-0">
-            <NewYearStarCrestSvg className="w-6 h-6 sm:w-7 sm:h-7 md:w-8 md:h-8 absolute -top-[9px] -right-[9px] sm:-top-[10px] sm:-right-[10px] z-20" />
             <div 
               id="header-system-logo"
-              className="w-8 h-8 sm:w-9 sm:h-9 md:w-11 md:h-11 bg-blue-600 rounded-lg sm:rounded-xl flex items-center justify-center text-white shadow-md overflow-hidden border border-blue-500 relative select-none"
+              className="w-8 h-8 sm:w-9 sm:h-9 md:w-11 md:h-11 bg-gradient-to-br from-[#003E58] to-[#005A7D] rounded-lg sm:rounded-xl flex items-center justify-center text-white shadow-sm overflow-hidden border border-[#005A7D]/40 relative select-none"
             >
               {systemLogo ? (
                 <img src={systemLogo} alt="Logo" className="w-full h-full object-cover" />
@@ -17180,8 +17138,8 @@ Atenciosamente,
             </div>
           </div>
           <div className="min-w-0 flex-1">
-            <h1 className="text-xs sm:text-sm md:text-xl font-black text-slate-800 uppercase tracking-tight truncate leading-tight">{systemName}</h1>
-            <p className="text-[8px] sm:text-[8.5px] md:text-[10px] font-black text-slate-400 uppercase tracking-wider truncate">
+            <h1 className="text-xs sm:text-sm md:text-xl font-black text-[#003E58] uppercase tracking-tight truncate leading-tight">{systemName}</h1>
+            <p className="text-[8px] sm:text-[8.5px] md:text-[10px] font-bold text-slate-500 uppercase tracking-wider truncate">
               <span className="md:hidden">{loggedUser.role}</span>
               <span className="hidden md:inline">{loggedUser.name} — {loggedUser.role}</span>
             </p>
@@ -17194,15 +17152,15 @@ Atenciosamente,
             <button 
               type="button"
               onClick={() => setIsActiveUsersModalOpen(true)}
-              className="px-2.5 py-1.5 sm:px-3.5 sm:py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200/80 rounded-xl md:rounded-2xl transition-all shadow-xs active:scale-95 flex items-center gap-1.5 cursor-pointer"
+              className="px-2.5 py-1.5 sm:px-3.5 sm:py-2 bg-[#E7F3F8] hover:bg-[#D6EAF4] text-[#003E58] border border-[#005A7D]/20 rounded-xl md:rounded-2xl transition-all shadow-xs active:scale-95 flex items-center gap-1.5 cursor-pointer"
               title="Usuários Conectados em Tempo Real"
             >
               <span className="relative flex h-2 w-2 sm:h-2.5 sm:w-2.5 shrink-0">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-2 w-2 sm:h-2.5 sm:w-2.5 bg-emerald-500"></span>
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#A8D419] opacity-75"></span>
+                <span className="relative inline-flex rounded-full h-2 w-2 sm:h-2.5 sm:w-2.5 bg-[#8AB510]"></span>
               </span>
               <span className="text-[10px] sm:text-xs font-black uppercase tracking-wider">{onlineUsers.length} On-line</span>
-              <Users size={14} className="text-emerald-600 shrink-0 hidden sm:inline" />
+              <Users size={14} className="text-[#005A7D] shrink-0 hidden sm:inline" />
             </button>
           )}
 
@@ -17211,10 +17169,10 @@ Atenciosamente,
             <button 
               type="button"
               onClick={handleInstallClick}
-              className="px-2.5 py-1.5 sm:px-3.5 sm:py-2 bg-gradient-to-r from-blue-600 via-indigo-600 to-blue-700 hover:from-blue-700 hover:to-indigo-700 text-white rounded-xl md:rounded-2xl transition-all shadow-md shadow-blue-600/20 active:scale-95 flex items-center gap-1.5 cursor-pointer font-black text-[10px] sm:text-xs uppercase tracking-wider"
+              className="px-2.5 py-1.5 sm:px-3.5 sm:py-2 bg-gradient-to-r from-[#003E58] via-[#005A7D] to-[#007399] hover:from-[#004A69] hover:to-[#0086B3] text-white rounded-xl md:rounded-2xl transition-all shadow-sm shadow-[#005A7D]/25 active:scale-95 flex items-center gap-1.5 cursor-pointer font-black text-[10px] sm:text-xs uppercase tracking-wider"
               title="Baixar e Instalar o Sistema neste Computador (Acesso Direto para Todas as Funções)"
             >
-              <Download size={14} className="animate-bounce text-amber-300" />
+              <Download size={14} className="text-[#C5F028]" />
               <span className="hidden xs:inline">Baixar Sistema</span>
               <span className="xs:hidden">Baixar</span>
             </button>
@@ -17228,20 +17186,20 @@ Atenciosamente,
               onClick={toggleFullscreen}
               className={`px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl md:rounded-2xl transition-all shadow-xs active:scale-95 flex items-center gap-1.5 cursor-pointer font-black text-[10px] sm:text-xs uppercase tracking-wider border ${
                 isFullscreen
-                  ? 'bg-cyan-50 hover:bg-cyan-100 text-cyan-800 border-cyan-200/90'
-                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200/90'
+                  ? 'bg-[#E7F3F8] hover:bg-[#D6EAF4] text-[#003E58] border-[#005A7D]/30'
+                  : 'bg-slate-100 hover:bg-slate-200/80 text-slate-700 border-slate-200/90'
               }`}
               title={isFullscreen ? 'Sair da Tela Cheia (ou pressione Esc)' : 'Abrir em Tela Cheia'}
               aria-label={isFullscreen ? 'Sair da Tela Cheia' : 'Abrir em Tela Cheia'}
             >
               {isFullscreen ? (
                 <>
-                  <Minimize2 size={14} className="text-cyan-700 shrink-0" />
+                  <Minimize2 size={14} className="text-[#005A7D] shrink-0" />
                   <span className="hidden sm:inline">Sair (Esc)</span>
                 </>
               ) : (
                 <>
-                  <Maximize2 size={14} className="text-blue-600 shrink-0" />
+                  <Maximize2 size={14} className="text-[#005A7D] shrink-0" />
                   <span className="hidden sm:inline">Tela Cheia</span>
                 </>
               )}
@@ -17272,7 +17230,7 @@ Atenciosamente,
               });
               setIsMainMenuOpen(true);
             }}
-            className="p-2 sm:p-2.5 md:p-3 bg-slate-100 hover:bg-slate-200 text-slate-800 hover:text-blue-600 border border-slate-200/90 rounded-xl md:rounded-2xl transition-all shadow-xs active:scale-95 flex items-center justify-center cursor-pointer"
+            className="p-2 sm:p-2.5 md:p-3 bg-slate-100 hover:bg-[#E7F3F8] text-[#003E58] hover:text-[#005A7D] border border-slate-200/90 hover:border-[#005A7D]/30 rounded-xl md:rounded-2xl transition-all shadow-xs active:scale-95 flex items-center justify-center cursor-pointer"
             title="Abrir Menu Principal"
             aria-label="Abrir Menu Principal"
           >
@@ -17285,7 +17243,6 @@ Atenciosamente,
             </svg>
           </button>
         </div>
-        <HeaderBottomNewYearDecor />
       </header>
 
       {/* Menu Principal Unificado (Drawer 4 Barrinhas) */}
@@ -17313,7 +17270,7 @@ Atenciosamente,
               {/* Topo do Menu */}
               <div className="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50/80">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center font-black text-sm shrink-0 shadow-sm shadow-blue-500/30 overflow-hidden border border-blue-500">
+                  <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#003E58] to-[#005A7D] text-white flex items-center justify-center font-black text-sm shrink-0 shadow-sm overflow-hidden border border-[#005A7D]/40">
                     {systemLogo ? (
                       <img src={systemLogo} alt="Logo" className="w-full h-full object-cover" />
                     ) : (
@@ -23834,7 +23791,7 @@ Atenciosamente,
                               const newCanonical = getCanonicalRibbonMachine(newMachine);
                               const isOpValid = employees.some(emp => {
                                 if (isEmployeeSilenced(emp, collaborators)) return false;
-                                if (isOperatorOnVacation(emp)) return false;
+                                if (isOperatorOnVacation(emp, ribbonDate, vacations, personnelLogs)) return false;
                                 const roleNorm = (emp.role || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, "").trim();
                                 if (!roleNorm.includes('operador') || roleNorm.includes('auxiliar')) return false;
                                 if (emp.name?.trim().toLowerCase() !== ribbonOperator.trim().toLowerCase()) return false;
@@ -30445,7 +30402,7 @@ Atenciosamente,
           addNotification("Ocorreu um erro ao salvar o lançamento.");
         }
         setEditingEntry(null);
-      }} collaborators={collaborators} employees={employees} vacations={vacations} activeMachines={launchModalMachines} presetMachine={launchModalPresetMachine} availableShifts={availableShifts} initialData={editingEntry} dashboardMonth={dashboardMonth} productionEntries={productionData} ribbonEntries={ribbonEntries} isReadOnly={isReadOnlyAccount} />
+      }} collaborators={collaborators} employees={employees} vacations={vacations} personnelLogs={personnelLogs} activeMachines={launchModalMachines} presetMachine={launchModalPresetMachine} availableShifts={availableShifts} initialData={editingEntry} dashboardMonth={dashboardMonth} productionEntries={productionData} ribbonEntries={ribbonEntries} isReadOnly={isReadOnlyAccount} />
         </React.Suspense>
       )}
 
@@ -32190,8 +32147,6 @@ Atenciosamente,
         </React.Suspense>
       </ErrorBoundary>
       {/* ==================== FIM OPÇÃO 3: MINI DOCK FLUTUANTE (DESFAZER: OPÇÃO 3) ==================== */}
-
-      {!inactivityLockedUser && <AppNewYearEmbersOverlay />}
 
       <AnimatePresence>
         {fullscreenChart && ['stops-motifs-card', 'ribbon-chart-composed', 'ribbon-chart-prod', 'ribbon-chart-waste', 'ribbon-chart-scatter', 'ribbon-chart-stacked'].includes(fullscreenChart) && (

@@ -22,7 +22,7 @@ import {
   ArrowLeft
 } from 'lucide-react';
 import { saveSystemUserToSupabase } from '../lib/supabase';
-import { SystemUser, Employee, Collaborator, Vacation, Shift, ProductionEntry, RibbonCuttingEntry } from '../types';
+import { SystemUser, Employee, Collaborator, Vacation, PersonnelLog, Shift, ProductionEntry, RibbonCuttingEntry } from '../types';
 import LaunchModal from './LaunchModal';
 import { triggerHaptic } from '../utils/haptics';
 
@@ -35,6 +35,7 @@ interface ExternalOperatorExtrusionProps {
   activeMachines: string[];
   availableShifts: Shift[];
   vacations?: Vacation[];
+  personnelLogs?: PersonnelLog[];
   dashboardMonth?: string;
   productionEntries?: ProductionEntry[];
   ribbonEntries?: RibbonCuttingEntry[];
@@ -132,6 +133,7 @@ export const ExternalOperatorExtrusion: React.FC<ExternalOperatorExtrusionProps>
   activeMachines,
   availableShifts,
   vacations = [],
+  personnelLogs = [],
   dashboardMonth,
   productionEntries = [],
   ribbonEntries = [],
@@ -666,6 +668,7 @@ export const ExternalOperatorExtrusion: React.FC<ExternalOperatorExtrusionProps>
           collaborators={collaborators}
           employees={employees}
           vacations={vacations}
+          personnelLogs={personnelLogs}
           activeMachines={activeMachinesArray}
           availableShifts={availableShifts}
           dashboardMonth={dashboardMonth}

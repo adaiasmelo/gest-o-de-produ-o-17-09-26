@@ -1,7 +1,7 @@
 
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { X, Save, Edit2, Package, Layers, Trash2, Clock, Wrench, CalendarX, Camera, Loader2, Search, Plus, ShieldAlert, AlertTriangle, ArrowLeft, Zap, Target, CheckCircle2, Info } from 'lucide-react';
-import { ProductionEntry, RibbonCuttingEntry, Shift, Collaborator, Employee, Vacation, EcoBItem, ExtruderRecipeEntry } from '../types';
+import { ProductionEntry, RibbonCuttingEntry, Shift, Collaborator, Employee, Vacation, PersonnelLog, EcoBItem, ExtruderRecipeEntry } from '../types';
 import { extractProductionData } from '../services/aiService';
 import { extractDowntimeMotives } from '../constants/downtimeReasons';
 import { StopItemCard } from './StopItemCard';
@@ -111,6 +111,7 @@ interface LaunchModalProps {
   collaborators: Collaborator[];
   employees: Employee[];
   vacations?: Vacation[];
+  personnelLogs?: PersonnelLog[];
   activeMachines: string[];
   availableShifts: Shift[];
   initialData?: ProductionEntry | null;
@@ -290,7 +291,7 @@ export const normalizeExtrusionShift = (sh?: string): 'Diurno' | 'Noturno' => {
 };
 
 const LaunchModal: React.FC<LaunchModalProps> = ({ 
-  isOpen, onClose, onSave, collaborators, employees, vacations = [], activeMachines, availableShifts, initialData, dashboardMonth,
+  isOpen, onClose, onSave, collaborators, employees, vacations = [], personnelLogs = [], activeMachines, availableShifts, initialData, dashboardMonth,
   productionEntries = [], ribbonEntries = [], isStandaloneDowntimeInitial = false,
   presetOperator, presetShift, presetMachine, presetDate, isExternalOperatorMode = false,
   operatorRegistration, onOperatorLogout, onBackToMachineSelect,
@@ -511,7 +512,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
 
     const operatorMap = new Map<string, { id: string; name: string; machine?: string; shift?: string; isMachineOp: boolean }>();
     const silencedNamesSet = getSilencedNamesSet(collaborators, employees);
-    const vacationingNamesSet = getVacationingOperatorNamesSet(employees);
+    const vacationingNamesSet = getVacationingOperatorNamesSet(employees, formData.date, vacations, personnelLogs);
 
     // 1. Filtrar da tela de Pessoal (employees)
     if (employees && Array.isArray(employees)) {
@@ -519,9 +520,9 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
         // Ignora sumariamente qualquer operador silenciado
         if (isEmployeeSilenced(emp, collaborators)) return;
 
-        // REGRA DE FÉRIAS: Operador em período de férias no card de pessoal não deve aparecer na seleção.
-        // Retorna automaticamente para a caixa de seleção a partir da data de retorno.
-        if (isOperatorOnVacation(emp)) return;
+        // REGRA DE FÉRIAS: Operador de férias só some a partir da data de início das férias (inclusive)
+        // e retorna automaticamente para a caixa de seleção a partir da data de retorno.
+        if (isOperatorOnVacation(emp, formData.date, vacations, personnelLogs)) return;
 
         const empNameNorm = normalize(emp.name);
         const empStatusNorm = normalize(emp.status);
@@ -606,7 +607,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
       }
       return a.name.localeCompare(b.name, 'pt-BR');
     });
-  }, [collaborators, employees, vacations, initialData, formData.machine, formData.shift]);
+  }, [collaborators, employees, vacations, personnelLogs, initialData, formData.date, formData.machine, formData.shift]);
 
   const isErema = getCanonicalExtrusionMachine(formData.machine) === 'erema' || formData.machine.toLowerCase().includes('erema');
   const launchSectorPrefix: 'extrusao' | 'erema' = isErema ? 'erema' : 'extrusao';
@@ -1627,7 +1628,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
           // Se alternou entre Erema e Cast, valida se o operador pertence à nova lista
           opStillValid = employees?.some(emp => {
             if (isEmployeeSilenced(emp, collaborators)) return false;
-            if (isOperatorOnVacation(emp)) return false;
+            if (isOperatorOnVacation(emp, prev.date, vacations, personnelLogs)) return false;
             const roleNorm = (emp.role || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, "").trim();
             if (!roleNorm.includes('operador') || roleNorm.includes('auxiliar')) return false;
             if (emp.name?.trim().toLowerCase() !== prev.operator?.trim().toLowerCase()) return false;

@@ -258,21 +258,28 @@ const EmployeeModal: React.FC<EmployeeModalProps> = ({
         setActionType('create');
       }
       // Reset extra data
+      const nowLocal = new Date();
+      const todayLocalYMD = `${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, '0')}-${String(nowLocal.getDate()).padStart(2, '0')}`;
       setExtraData({
         reason: '',
-        startDate: new Date().toISOString().split('T')[0],
+        startDate: initialData?.vacationStartDate || todayLocalYMD,
         duration: 30,
-        returnDate: ''
+        returnDate: initialData?.returnDate || ''
       });
     }
   }, [isOpen, initialData, slotInfo]);
 
-  // Calcular data de retorno automaticamente
+  // Calcular data de retorno automaticamente (aritmética de calendário sem desvio de fuso horário)
   useEffect(() => {
     if (extraData.startDate && extraData.duration) {
-      const date = new Date(extraData.startDate);
-      date.setDate(date.getDate() + Number(extraData.duration));
-      setExtraData(prev => ({ ...prev, returnDate: date.toISOString().split('T')[0] }));
+      const parts = extraData.startDate.split('-').map(Number);
+      if (parts.length === 3 && !parts.some(isNaN)) {
+        const d = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + Number(extraData.duration)));
+        const y = d.getUTCFullYear();
+        const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+        const day = String(d.getUTCDate()).padStart(2, '0');
+        setExtraData(prev => ({ ...prev, returnDate: `${y}-${m}-${day}` }));
+      }
     }
   }, [extraData.startDate, extraData.duration]);
 
@@ -325,13 +332,20 @@ const EmployeeModal: React.FC<EmployeeModalProps> = ({
           detailsLog = `${finalData.name} em substituição a ${slotInfo.dismissedName}, que foi desligado. Motivo: ${slotInfo.dismissedReason || 'Não informado'}`;
         }
     } else if (actionType === 'vacation') {
+        const fmtBr = (ymd?: string) => {
+          if (!ymd) return '';
+          const m = ymd.match(/^(\d{4})-(\d{2})-(\d{2})/);
+          return m ? `${m[3]}/${m[2]}/${m[1]}` : ymd;
+        };
         finalData.status = 'Férias';
+        finalData.vacationStartDate = extraData.startDate;
         finalData.returnDate = extraData.returnDate;
+        finalData.statusDetails = `Início: ${fmtBr(extraData.startDate)} · Retorno: ${fmtBr(extraData.returnDate)}`;
         finalData.substituteForId = '';
         finalData.substituteForName = '';
         finalData.substituteReturnDate = '';
         actionLog = 'Férias';
-        detailsLog = `${extraData.duration} dias. Retorno em ${new Date(extraData.returnDate).toLocaleDateString('pt-BR')}`;
+        detailsLog = `${extraData.duration} dias. Início em ${fmtBr(extraData.startDate)}. Retorno em ${fmtBr(extraData.returnDate)}`;
     } else if (actionType === 'medical') {
         finalData.status = 'Atestado';
         finalData.returnDate = extraData.returnDate;
@@ -805,7 +819,11 @@ const EmployeeModal: React.FC<EmployeeModalProps> = ({
                  </div>
                  <div className="bg-slate-800 text-white p-4 rounded-2xl flex justify-between items-center">
                     <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">Retorno Previsto</span>
-                    <span className="text-lg font-black">{new Date(extraData.returnDate).toLocaleDateString('pt-BR')}</span>
+                    <span className="text-lg font-black">
+                      {extraData.returnDate && /^\d{4}-\d{2}-\d{2}$/.test(extraData.returnDate)
+                        ? `${extraData.returnDate.slice(8, 10)}/${extraData.returnDate.slice(5, 7)}/${extraData.returnDate.slice(0, 4)}`
+                        : '--/--/----'}
+                    </span>
                  </div>
              </div>
           )}

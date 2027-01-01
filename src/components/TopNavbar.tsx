@@ -428,16 +428,16 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
                 onClick={(e) => toggleDropdown('extrusion', e)}
                 className={`group flex items-center gap-2 sm:gap-2.5 px-3 py-2 sm:px-3.5 sm:py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all duration-200 cursor-pointer active:scale-95 ${
                   activeTab === 'extrusion'
-                    ? 'bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-600 text-white shadow-lg shadow-blue-500/30 border border-blue-400/50 scale-[1.02]'
-                    : 'bg-white hover:bg-slate-50 text-slate-700 hover:text-blue-600 border border-slate-200/90 hover:border-blue-400 hover:shadow-lg hover:shadow-blue-500/15 hover:-translate-y-0.5'
+                    ? 'bg-gradient-to-r from-[#003E58] via-[#005A7D] to-[#007399] text-white shadow-md shadow-[#005A7D]/25 border border-[#A8D419]/70 scale-[1.02]'
+                    : 'bg-white hover:bg-[#F3F9FB] text-slate-700 hover:text-[#003E58] border border-slate-200/90 hover:border-[#005A7D]/45 hover:shadow-md hover:shadow-[#005A7D]/10 hover:-translate-y-0.5'
                 }`}
                 title="Módulo de Extrusão"
                 aria-expanded={openDropdown === 'extrusion'}
               >
                 <div className={`p-1 rounded-lg transition-colors ${
                   activeTab === 'extrusion' 
-                    ? 'bg-white/20 text-white' 
-                    : 'bg-blue-50 text-blue-600 group-hover:bg-blue-600 group-hover:text-white'
+                    ? 'bg-white/15 text-[#C5F028]' 
+                    : 'bg-[#E7F3F8] text-[#005A7D] group-hover:bg-[#005A7D] group-hover:text-white'
                 }`}>
                   <Factory size={15} />
                 </div>
@@ -446,8 +446,8 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
                   size={14} 
                   className={`transition-transform duration-300 ${
                     openDropdown === 'extrusion' 
-                      ? 'rotate-180 text-blue-400' 
-                      : activeTab === 'extrusion' ? 'text-white' : 'text-slate-400 group-hover:text-blue-600'
+                      ? 'rotate-180 text-[#A8D419]' 
+                      : activeTab === 'extrusion' ? 'text-[#C5F028]' : 'text-slate-400 group-hover:text-[#005A7D]'
                   }`} 
                 />
               </button>
@@ -462,16 +462,16 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
                 onClick={(e) => toggleDropdown('ribbon', e)}
                 className={`group flex items-center gap-2 sm:gap-2.5 px-3 py-2 sm:px-3.5 sm:py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all duration-200 cursor-pointer active:scale-95 ${
                   activeTab === 'ribbon'
-                    ? 'bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-600 text-white shadow-lg shadow-blue-500/30 border border-blue-400/50 scale-[1.02]'
-                    : 'bg-white hover:bg-slate-50 text-slate-700 hover:text-blue-600 border border-slate-200/90 hover:border-blue-400 hover:shadow-lg hover:shadow-blue-500/15 hover:-translate-y-0.5'
+                    ? 'bg-gradient-to-r from-[#003E58] via-[#005A7D] to-[#007399] text-white shadow-md shadow-[#005A7D]/25 border border-[#A8D419]/70 scale-[1.02]'
+                    : 'bg-white hover:bg-[#F3F9FB] text-slate-700 hover:text-[#003E58] border border-slate-200/90 hover:border-[#005A7D]/45 hover:shadow-md hover:shadow-[#005A7D]/10 hover:-translate-y-0.5'
                 }`}
                 title="Módulo de Corte de Fita"
                 aria-expanded={openDropdown === 'ribbon'}
               >
                 <div className={`p-1 rounded-lg transition-colors ${
                   activeTab === 'ribbon' 
-                    ? 'bg-white/20 text-white' 
-                    : 'bg-blue-50 text-blue-600 group-hover:bg-blue-600 group-hover:text-white'
+                    ? 'bg-white/15 text-[#C5F028]' 
+                    : 'bg-[#E7F3F8] text-[#005A7D] group-hover:bg-[#005A7D] group-hover:text-white'
                 }`}>
                   <BarChart3 size={15} />
                 </div>
@@ -480,8 +480,8 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
                   size={14} 
                   className={`transition-transform duration-300 ${
                     openDropdown === 'ribbon' 
-                      ? 'rotate-180 text-blue-400' 
-                      : activeTab === 'ribbon' ? 'text-white' : 'text-slate-400 group-hover:text-blue-600'
+                      ? 'rotate-180 text-[#A8D419]' 
+                      : activeTab === 'ribbon' ? 'text-[#C5F028]' : 'text-slate-400 group-hover:text-[#005A7D]'
                   }`} 
                 />
               </button>
@@ -496,22 +496,22 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
                 onClick={(e) => toggleDropdown('personnel', e)}
                 className={`group flex items-center gap-2 sm:gap-2.5 px-3 py-2 sm:px-3.5 sm:py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all duration-200 cursor-pointer active:scale-95 ${
                   activeTab === 'personnel'
-                    ? 'bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-600 text-white shadow-lg shadow-blue-500/30 border border-blue-400/50 scale-[1.02]'
-                    : 'bg-white hover:bg-slate-50 text-slate-700 hover:text-blue-600 border border-slate-200/90 hover:border-blue-400 hover:shadow-lg hover:shadow-blue-500/15 hover:-translate-y-0.5'
+                    ? 'bg-gradient-to-r from-[#003E58] via-[#005A7D] to-[#007399] text-white shadow-md shadow-[#005A7D]/25 border border-[#A8D419]/70 scale-[1.02]'
+                    : 'bg-white hover:bg-[#F3F9FB] text-slate-700 hover:text-[#003E58] border border-slate-200/90 hover:border-[#005A7D]/45 hover:shadow-md hover:shadow-[#005A7D]/10 hover:-translate-y-0.5'
                 }`}
                 title="Módulo de Gestão de Pessoal"
                 aria-expanded={openDropdown === 'personnel'}
               >
                 <div className={`p-1 rounded-lg transition-colors ${
                   activeTab === 'personnel' 
-                    ? 'bg-white/20 text-white' 
-                    : 'bg-blue-50 text-blue-600 group-hover:bg-blue-600 group-hover:text-white'
+                    ? 'bg-white/15 text-[#C5F028]' 
+                    : 'bg-[#E7F3F8] text-[#005A7D] group-hover:bg-[#005A7D] group-hover:text-white'
                 }`}>
                   <Users size={15} />
                 </div>
                 <span>Gestão de Pessoal</span>
                 {totalFerias > 0 && (
-                  <span className="flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9.5px] font-black bg-amber-500 text-white shadow-xs">
+                  <span className="flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9.5px] font-black bg-[#A8D419] text-[#003E58] shadow-xs">
                     <Palmtree size={10} />
                     <span>{totalFerias}</span>
                   </span>
@@ -520,8 +520,8 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
                   size={14} 
                   className={`transition-transform duration-300 ${
                     openDropdown === 'personnel' 
-                      ? 'rotate-180 text-blue-400' 
-                      : activeTab === 'personnel' ? 'text-white' : 'text-slate-400 group-hover:text-blue-600'
+                      ? 'rotate-180 text-[#A8D419]' 
+                      : activeTab === 'personnel' ? 'text-[#C5F028]' : 'text-slate-400 group-hover:text-[#005A7D]'
                   }`} 
                 />
               </button>
@@ -536,16 +536,16 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
                 onClick={(e) => toggleDropdown('maintenance', e)}
                 className={`group flex items-center gap-2 sm:gap-2.5 px-3 py-2 sm:px-3.5 sm:py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all duration-200 cursor-pointer active:scale-95 ${
                   activeTab === 'maintenance'
-                    ? 'bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-600 text-white shadow-lg shadow-blue-500/30 border border-blue-400/50 scale-[1.02]'
-                    : 'bg-white hover:bg-slate-50 text-slate-700 hover:text-blue-600 border border-slate-200/90 hover:border-blue-400 hover:shadow-lg hover:shadow-blue-500/15 hover:-translate-y-0.5'
+                    ? 'bg-gradient-to-r from-[#003E58] via-[#005A7D] to-[#007399] text-white shadow-md shadow-[#005A7D]/25 border border-[#A8D419]/70 scale-[1.02]'
+                    : 'bg-white hover:bg-[#F3F9FB] text-slate-700 hover:text-[#003E58] border border-slate-200/90 hover:border-[#005A7D]/45 hover:shadow-md hover:shadow-[#005A7D]/10 hover:-translate-y-0.5'
                 }`}
                 title="Módulo de Manutenção Industrial"
                 aria-expanded={openDropdown === 'maintenance'}
               >
                 <div className={`p-1 rounded-lg transition-colors ${
                   activeTab === 'maintenance' 
-                    ? 'bg-white/20 text-white' 
-                    : 'bg-blue-50 text-blue-600 group-hover:bg-blue-600 group-hover:text-white'
+                    ? 'bg-white/15 text-[#C5F028]' 
+                    : 'bg-[#E7F3F8] text-[#005A7D] group-hover:bg-[#005A7D] group-hover:text-white'
                 }`}>
                   <Wrench size={15} />
                 </div>
@@ -554,8 +554,8 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
                   size={14} 
                   className={`transition-transform duration-300 ${
                     openDropdown === 'maintenance' 
-                      ? 'rotate-180 text-blue-400' 
-                      : activeTab === 'maintenance' ? 'text-white' : 'text-slate-400 group-hover:text-blue-600'
+                      ? 'rotate-180 text-[#A8D419]' 
+                      : activeTab === 'maintenance' ? 'text-[#C5F028]' : 'text-slate-400 group-hover:text-[#005A7D]'
                   }`} 
                 />
               </button>
@@ -574,15 +574,15 @@ export const TopNavbar: React.FC<TopNavbarProps> = ({
                 }}
                 className={`group flex items-center gap-2 sm:gap-2.5 px-3 py-2 sm:px-3.5 sm:py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all duration-200 cursor-pointer active:scale-95 whitespace-nowrap ${
                   activeTab === 'quality'
-                    ? 'bg-gradient-to-r from-teal-600 via-teal-700 to-emerald-600 text-white shadow-lg shadow-teal-500/30 border border-teal-400/50 scale-[1.02]'
-                    : 'bg-white hover:bg-slate-50 text-slate-700 hover:text-teal-700 border border-slate-200/90 hover:border-teal-400 hover:shadow-lg hover:shadow-teal-500/15 hover:-translate-y-0.5'
+                    ? 'bg-gradient-to-r from-[#003E58] via-[#005A7D] to-[#007399] text-white shadow-md shadow-[#005A7D]/25 border border-[#A8D419]/70 scale-[1.02]'
+                    : 'bg-white hover:bg-[#F3F9FB] text-slate-700 hover:text-[#003E58] border border-slate-200/90 hover:border-[#005A7D]/45 hover:shadow-md hover:shadow-[#005A7D]/10 hover:-translate-y-0.5'
                 }`}
                 title="Módulo de Gestão de Qualidade"
               >
                 <div className={`p-1 rounded-lg transition-colors ${
                   activeTab === 'quality'
-                    ? 'bg-white/20 text-white'
-                    : 'bg-teal-50 text-teal-600 group-hover:bg-teal-600 group-hover:text-white'
+                    ? 'bg-white/15 text-[#C5F028]'
+                    : 'bg-[#E7F3F8] text-[#005A7D] group-hover:bg-[#005A7D] group-hover:text-white'
                 }`}>
                   <ClipboardCheck size={15} />
                 </div>

@@ -1,10 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { X, Plus, Trash2, Edit2, Image as ImageIcon, Upload, Camera, ShieldAlert, Users, AlertCircle, Check, Sparkles } from 'lucide-react';
+import { X, Plus, Trash2, Edit2, Image as ImageIcon, Upload, ShieldAlert, Users, Megaphone } from 'lucide-react';
 import { CompanyNotice } from '../types';
 import { compressBase64ImageForStorage } from '../lib/supabase';
-import newYearBackdropImg from '../assets/images/newyear_2027_backdrop_1798279128355.jpg';
-import { NewYearSparkEmblemSvg, NewYearStarCrestSvg } from './NewYearLoginDecor';
-import { NEW_YEAR_RH_NOTICE_ID, CHRISTMAS_RH_NOTICE_ID } from '../data/defaultNotices';
 
 interface CompanyNoticeModalProps {
   isOpen: boolean;
@@ -17,9 +14,8 @@ interface CompanyNoticeModalProps {
   onBlockedAction?: (title?: string, message?: string) => void;
 }
 
-const PRESET_IMAGES: Record<'rh' | 'safety', { label: string; url: string; theme?: 'default' | 'christmas' | 'newyear' }[]> = {
+const PRESET_IMAGES: Record<'rh' | 'safety', { label: string; url: string }[]> = {
   rh: [
-    { label: 'Ano Novo 2027 (Animado)', url: newYearBackdropImg, theme: 'newyear' },
     { label: 'Reunião / Equipe RH', url: 'https://images.unsplash.com/photo-1522071820081-009f0129c71c?auto=format&fit=crop&w=1200&q=80' },
     { label: 'Fábrica / Colaboradores', url: 'https://images.unsplash.com/photo-1581092160607-ee22621dd758?auto=format&fit=crop&w=1200&q=80' },
   ],
@@ -79,7 +75,7 @@ export const CompanyNoticeModal: React.FC<CompanyNoticeModalProps> = ({
     setEditingNotice(null);
     setFormData({
       category: category,
-      theme: category === 'rh' ? 'newyear' : 'default',
+      theme: 'default',
       title: '',
       subtitle: '',
       description: '',
@@ -102,13 +98,7 @@ export const CompanyNoticeModal: React.FC<CompanyNoticeModalProps> = ({
     setEditingNotice(notice);
     setFormData({
       category: notice.category,
-      theme:
-        notice.theme === 'newyear' ||
-        notice.theme === 'christmas' ||
-        notice.id === NEW_YEAR_RH_NOTICE_ID ||
-        notice.id === CHRISTMAS_RH_NOTICE_ID
-          ? 'newyear'
-          : 'default',
+      theme: 'default',
       title: notice.title,
       subtitle: notice.subtitle || '',
       description: notice.description,
@@ -169,25 +159,19 @@ export const CompanyNoticeModal: React.FC<CompanyNoticeModalProps> = ({
   return (
     <div className="fixed inset-0 z-[300] bg-slate-900/80 backdrop-blur-sm flex items-center justify-center p-4 font-sans animate-fade-in overflow-y-auto">
       <div className="bg-white rounded-3xl max-w-3xl w-full shadow-2xl border border-slate-100 overflow-hidden my-8">
-        {/* Header */}
-        <div className={`p-5 flex items-center justify-between border-b ${
-          category === 'rh'
-            ? 'bg-gradient-to-r from-[#04182a] via-[#072b45] to-[#0c3b57] border-amber-300/50 text-white'
-            : 'bg-gradient-to-r from-emerald-700 via-teal-800 to-slate-900 text-white'
-        }`}>
+        {/* Header Corporativo Manupackaging */}
+        <div className="p-5 flex items-center justify-between bg-gradient-to-r from-[#003E58] via-[#005A7D] to-[#007399] border-b-[3px] border-[#A8D419] text-white">
           <div className="flex items-center gap-3">
-            <div className="relative w-10 h-10 rounded-2xl bg-white/10 flex items-center justify-center border border-amber-300/35">
-              {category === 'rh' && <NewYearStarCrestSvg className="w-6 h-6 absolute -top-2.5 -right-2 z-20" />}
-              {category === 'rh' ? <Users className="w-5 h-5 text-amber-200" /> : <ShieldAlert className="w-5 h-5 text-emerald-300" />}
+            <div className="w-10 h-10 rounded-xl bg-[#A8D419] text-[#003E58] flex items-center justify-center shadow-sm shrink-0">
+              {category === 'rh' ? <Users className="w-5 h-5" /> : <ShieldAlert className="w-5 h-5" />}
             </div>
             <div>
               <h2 className="text-lg font-black tracking-tight uppercase flex items-center gap-2">
                 <span>{category === 'rh' ? 'Gerenciar Avisos de RH' : 'Gerenciar Avisos de Segurança (SST)'}</span>
-                {category === 'rh' && <NewYearSparkEmblemSvg className="w-5 h-5 shrink-0" />}
               </h2>
-              <p className="text-xs font-medium text-white/80">
+              <p className="text-xs font-medium text-[#CBE7F2]">
                 {category === 'rh'
-                  ? 'Especial Ano Novo 2027 · Os avisos aparecem em tela cheia na Gestão Visual'
+                  ? 'Os comunicados aparecem em tela cheia na Gestão Visual'
                   : 'Os avisos serão exibidos em tela cheia na Projeção de TV'}
               </p>
             </div>
@@ -209,18 +193,16 @@ export const CompanyNoticeModal: React.FC<CompanyNoticeModalProps> = ({
                 </span>
                 <button
                   onClick={handleOpenNew}
-                  className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider text-white shadow-md flex items-center gap-2 transition-all active:scale-95 ${
-                    category === 'rh' ? 'bg-blue-600 hover:bg-blue-700' : 'bg-emerald-600 hover:bg-emerald-700'
-                  }`}
+                  className="px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider bg-[#005A7D] hover:bg-[#007399] text-white shadow-md flex items-center gap-2 transition-all active:scale-95 cursor-pointer"
                 >
-                  <Plus className="w-4 h-4" />
+                  <Plus className="w-4 h-4 text-[#C5F028]" />
                   <span>Novo Aviso</span>
                 </button>
               </div>
 
               {categoryNotices.length === 0 ? (
                 <div className="p-8 text-center bg-slate-50 rounded-2xl border-2 border-dashed border-slate-200 space-y-3">
-                  <div className="w-12 h-12 bg-slate-200 text-slate-500 rounded-2xl flex items-center justify-center mx-auto">
+                  <div className="w-12 h-12 bg-[#E7F3F8] text-[#005A7D] rounded-2xl flex items-center justify-center mx-auto">
                     <ImageIcon className="w-6 h-6" />
                   </div>
                   <div>
@@ -235,21 +217,14 @@ export const CompanyNoticeModal: React.FC<CompanyNoticeModalProps> = ({
                   {categoryNotices.map((notice) => (
                     <div
                       key={notice.id}
-                      className="p-4 bg-slate-50 rounded-2xl border border-slate-200 flex items-center justify-between gap-4 hover:border-slate-300 transition-all"
+                      className="p-4 bg-slate-50 rounded-2xl border border-slate-200 flex items-center justify-between gap-4 hover:border-[#005A7D]/40 transition-all"
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         {notice.imageUrl ? (
                           <img
                             src={notice.imageUrl}
                             alt={notice.title}
-                            className={`w-14 h-14 rounded-xl shrink-0 border ${
-                              notice.theme === 'newyear' ||
-                              notice.theme === 'christmas' ||
-                              notice.id === NEW_YEAR_RH_NOTICE_ID ||
-                              notice.id === CHRISTMAS_RH_NOTICE_ID
-                                ? 'object-cover bg-[#041222] border-amber-400/60'
-                                : 'object-cover border-slate-200'
-                            }`}
+                            className="w-14 h-14 rounded-xl shrink-0 border border-slate-200 object-cover"
                           />
                         ) : (
                           <div className="w-14 h-14 rounded-xl bg-slate-200 flex items-center justify-center shrink-0 text-slate-400">
@@ -259,25 +234,12 @@ export const CompanyNoticeModal: React.FC<CompanyNoticeModalProps> = ({
                         <div className="min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className={`text-[9px] font-black px-2 py-0.5 rounded-full uppercase ${
-                              notice.theme === 'newyear' ||
-                              notice.theme === 'christmas' ||
-                              notice.id === NEW_YEAR_RH_NOTICE_ID ||
-                              notice.id === CHRISTMAS_RH_NOTICE_ID
-                                ? 'bg-[#072b45] text-amber-200 border border-amber-400/45'
-                                : notice.priority === 'high'
+                              notice.priority === 'high'
                                 ? 'bg-rose-100 text-rose-800'
-                                : 'bg-blue-100 text-blue-800'
+                                : 'bg-[#E7F3F8] text-[#003E58]'
                             }`}>
                               {notice.badgeText || 'AVISO'}
                             </span>
-                            {(notice.theme === 'newyear' ||
-                              notice.theme === 'christmas' ||
-                              notice.id === NEW_YEAR_RH_NOTICE_ID ||
-                              notice.id === CHRISTMAS_RH_NOTICE_ID) && (
-                              <span className="text-[9px] font-black px-2 py-0.5 rounded-full uppercase bg-amber-100 text-amber-900 border border-amber-300">
-                                Ano Novo 2027
-                              </span>
-                            )}
                             {notice.date && <span className="text-[10px] font-bold text-slate-400">{notice.date}</span>}
                           </div>
                           <h4 className="text-sm font-black text-slate-900 truncate mt-0.5">{notice.title}</h4>
@@ -322,8 +284,8 @@ export const CompanyNoticeModal: React.FC<CompanyNoticeModalProps> = ({
             /* Form Add/Edit */
             <form onSubmit={handleSubmit} className="space-y-4">
               <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                <h3 className="text-sm font-black text-slate-800 uppercase tracking-tight flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-blue-600" />
+                <h3 className="text-sm font-black text-[#003E58] uppercase tracking-tight flex items-center gap-2">
+                  <Megaphone className="w-4 h-4 text-[#005A7D]" />
                   {editingNotice ? 'Editar Aviso' : 'Criar Novo Aviso'}
                 </h3>
                 <button
@@ -424,7 +386,7 @@ export const CompanyNoticeModal: React.FC<CompanyNoticeModalProps> = ({
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 transition-all"
+                    className="px-3 py-1.5 bg-[#005A7D] hover:bg-[#007399] text-white rounded-xl text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer"
                   >
                     <Upload className="w-3.5 h-3.5" /> Enviar Foto do Computador
                   </button>
@@ -447,22 +409,6 @@ export const CompanyNoticeModal: React.FC<CompanyNoticeModalProps> = ({
                         <X className="w-4 h-4" />
                       </button>
                     </div>
-                    {category === 'rh' && (
-                      <label className="flex items-center gap-2 text-xs font-bold text-[#072b45] bg-amber-50 border border-amber-300/70 rounded-xl px-3 py-2 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={formData.theme === 'newyear' || formData.theme === 'christmas'}
-                          onChange={(e) =>
-                            setFormData((prev) => ({
-                              ...prev,
-                              theme: e.target.checked ? 'newyear' : 'default',
-                            }))
-                          }
-                          className="rounded border-amber-400 text-[#072b45]"
-                        />
-                        <span>Exibir com animação de Ano Novo 2026 → 2027 na Gestão Visual</span>
-                      </label>
-                    )}
                   </div>
                 ) : (
                   <div className="space-y-2">
@@ -476,19 +422,15 @@ export const CompanyNoticeModal: React.FC<CompanyNoticeModalProps> = ({
                             setFormData((prev) => ({
                               ...prev,
                               imageUrl: preset.url,
-                              theme: preset.theme || 'default',
+                              theme: 'default',
                             }))
                           }
-                          className="group relative rounded-xl overflow-hidden border border-slate-200 hover:border-blue-500 transition-all text-left cursor-pointer"
+                          className="group relative rounded-xl overflow-hidden border border-slate-200 hover:border-[#005A7D] transition-all text-left cursor-pointer"
                         >
                           <img
                             src={preset.url}
                             alt={preset.label}
-                            className={`w-full h-16 ${
-                              preset.theme === 'newyear'
-                                ? 'object-cover bg-[#041222]'
-                                : 'object-cover'
-                            }`}
+                            className="w-full h-16 object-cover"
                           />
                           <span className="block text-[9px] font-extrabold text-slate-700 p-1 truncate bg-white">
                             {preset.label}
@@ -504,13 +446,13 @@ export const CompanyNoticeModal: React.FC<CompanyNoticeModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsFormOpen(false)}
-                  className="flex-1 py-3 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl font-black text-[10px] uppercase transition-all"
+                  className="flex-1 py-3 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl font-black text-[10px] uppercase transition-all cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-black text-[10px] uppercase shadow-lg transition-all"
+                  className="flex-1 py-3 bg-[#005A7D] hover:bg-[#007399] text-white rounded-xl font-black text-[10px] uppercase shadow-lg transition-all cursor-pointer"
                 >
                   Salvar Aviso
                 </button>

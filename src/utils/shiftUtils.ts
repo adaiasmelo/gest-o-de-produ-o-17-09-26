@@ -543,3 +543,262 @@ export function formatPayrollMonthLabel(cycleKey: string): string {
   return `${cycle.label}${statusTag}`;
 }
 
+export type BinaryShiftGroup = 'DIURNO' | 'NOTURNO';
+
+export interface AnnualShiftLookupContext {
+  availableShifts?: Array<{ name?: string; type?: string; startTime?: string; endTime?: string }>;
+  employeeShiftMap?: Map<string, BinaryShiftGroup>;
+  operatorHistoryMap?: Map<string, BinaryShiftGroup>;
+}
+
+const normalizeShiftLookupText = (val?: string | null): string =>
+  (val || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^\w:/\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const classifyStartHourToBinary = (hour: number): BinaryShiftGroup =>
+  hour >= 18 || hour < 6 ? 'NOTURNO' : 'DIURNO';
+
+/**
+ * Classifica uma string de turno quando ela indica explicitamente Diurno ou Noturno
+ * (qualquer variação de escrita, acento, caixa alta/baixa, número de turno ou horário).
+ * Retorna null quando o texto está vazio ou não indica turno (ex.: nome de operador misturado).
+ */
+export function classifyExplicitAnnualShift(
+  rawShift?: string | null,
+  availableShifts?: Array<{ name?: string; type?: string; startTime?: string; endTime?: string }>
+): BinaryShiftGroup | null {
+  const norm = normalizeShiftLookupText(rawShift);
+  if (!norm) return null;
+
+  // 1. Termos explícitos de Noturno
+  if (
+    /noturn|noite|night|madrugada/.test(norm) ||
+    /\bnot\b/.test(norm) ||
+    /\bn\s*[123]\b/.test(norm) ||
+    norm === 'n'
+  ) {
+    return 'NOTURNO';
+  }
+
+  // 2. Termos explícitos de Diurno / Comercial
+  if (
+    /diurn|manha|tarde|comercial|integral|\bday\b/.test(norm) ||
+    /(?:^|\s)dia(?:\s|$|\s+[12])/.test(norm) ||
+    /\bd\s*[12]\b/.test(norm) ||
+    norm === 'd'
+  ) {
+    return 'DIURNO';
+  }
+
+  // 3. Correspondência com cadastro de turnos do sistema (availableShifts)
+  if (Array.isArray(availableShifts) && availableShifts.length > 0) {
+    const exact = availableShifts.find((sh) => {
+      const shNorm = normalizeShiftLookupText(sh?.name);
+      return shNorm && shNorm === norm;
+    });
+    const matched =
+      exact ||
+      availableShifts.find((sh) => {
+        const shNorm = normalizeShiftLookupText(sh?.name);
+        if (!shNorm || shNorm.length < 3) return false;
+        const escaped = shNorm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        return new RegExp(`(?:^|\\s)${escaped}(?:\\s|$)`).test(norm);
+      });
+
+    if (matched) {
+      const tNorm = normalizeShiftLookupText(matched.type);
+      if (tNorm.includes('noturn')) return 'NOTURNO';
+      if (tNorm.includes('diurn') || tNorm.includes('comercial')) return 'DIURNO';
+      if (matched.startTime) {
+        const h = parseInt(String(matched.startTime).split(':')[0], 10);
+        if (!isNaN(h) && h >= 0 && h <= 23) return classifyStartHourToBinary(h);
+      }
+    }
+  }
+
+  // 4. Horário explícito no texto do turno (ex.: "18:00 - 06:00", "06h às 18h")
+  const timeMatch = norm.match(/\b(\d{1,2})\s*(?::\d{2}|h\b)/);
+  if (timeMatch) {
+    const h = parseInt(timeMatch[1], 10);
+    if (!isNaN(h) && h >= 0 && h <= 23) {
+      return classifyStartHourToBinary(h);
+    }
+  }
+
+  // 5. Turnos numerados / alfabéticos padrão (Turno 1 = Diurno; Turno 2 / 3 = Noturno)
+  if (
+    /\b(?:turno\s*[23]|2\s*[oº°]?\s*turno|3\s*[oº°]?\s*turno|segundo\s*turno|terceiro\s*turno|turno\s*(?:ii|iii|b|c)|t[23])\b/.test(norm)
+  ) {
+    return 'NOTURNO';
+  }
+  if (
+    /\b(?:turno\s*1|1\s*[oº°]?\s*turno|primeiro\s*turno|turno\s*(?:i|a)|t1)\b/.test(norm)
+  ) {
+    return 'DIURNO';
+  }
+
+  return null;
+}
+
+const inferBinaryShiftFromStopReasons = (entry?: {
+  manutencaoMotivo?: string;
+  processoMotivo?: string;
+  outrosMotivo?: string;
+}): BinaryShiftGroup | null => {
+  if (!entry) return null;
+  const rawList = [entry.manutencaoMotivo, entry.processoMotivo, entry.outrosMotivo].filter(Boolean) as string[];
+  if (rawList.length === 0) return null;
+
+  let nightHits = 0;
+  let dayHits = 0;
+
+  const inspectHourStr = (val?: string) => {
+    if (!val) return;
+    const m = String(val).match(/\b(\d{1,2}):(\d{2})\b/g);
+    if (!m) return;
+    m.forEach((hhmm) => {
+      const [hStr, mStr] = hhmm.split(':');
+      const h = parseInt(hStr, 10);
+      const min = parseInt(mStr, 10);
+      if (isNaN(h) || isNaN(min) || h < 0 || h > 23 || min < 0 || min > 59) return;
+      if (h >= 18 || h < 6) nightHits += 1;
+      else dayHits += 1;
+    });
+  };
+
+  rawList.forEach((raw) => {
+    const trimmed = String(raw).trim();
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          parsed.forEach((item: any) => {
+            inspectHourStr(item?.de);
+            inspectHourStr(item?.ate);
+          });
+          return;
+        }
+      } catch {}
+    }
+    inspectHourStr(trimmed);
+  });
+
+  if (nightHits === 0 && dayHits === 0) return null;
+  return nightHits > dayHits ? 'NOTURNO' : 'DIURNO';
+};
+
+const lookupOperatorHint = (
+  candidateName: string | undefined | null,
+  hintMap?: Map<string, BinaryShiftGroup>
+): BinaryShiftGroup | null => {
+  if (!candidateName || !hintMap || hintMap.size === 0) return null;
+  const norm = normalizeShiftLookupText(candidateName);
+  if (!norm || norm.length < 3) return null;
+
+  const exact = hintMap.get(norm);
+  if (exact) return exact;
+
+  // Correspondência parcial única (ex.: primeiro + segundo nome vs nome completo)
+  let found: BinaryShiftGroup | null = null;
+  let matches = 0;
+  for (const [key, shift] of hintMap.entries()) {
+    if (key.length >= 4 && (key.includes(norm) || norm.includes(key))) {
+      if (found === null) found = shift;
+      else if (found !== shift) return null; // ambíguo entre operadores de turnos diferentes
+      matches += 1;
+    }
+  }
+  return matches > 0 ? found : null;
+};
+
+/**
+ * Pré-indexa o turno predominante de cada operador a partir do cadastro de equipe (employees)
+ * e dos próprios lançamentos claramente identificados, permitindo classificar registros cujo
+ * campo de turno esteja vazio ou com nome de operador misturado.
+ */
+export function buildAnnualOperatorShiftHints(
+  entries: Array<{ shift?: string; operator?: string }>,
+  employees?: Array<{ name?: string; shift?: string }>,
+  availableShifts?: Array<{ name?: string; type?: string; startTime?: string; endTime?: string }>
+): AnnualShiftLookupContext {
+  const employeeShiftMap = new Map<string, BinaryShiftGroup>();
+  if (Array.isArray(employees)) {
+    employees.forEach((emp) => {
+      const nameNorm = normalizeShiftLookupText(emp?.name);
+      if (!nameNorm) return;
+      const cls = classifyExplicitAnnualShift(emp?.shift, availableShifts);
+      if (cls) employeeShiftMap.set(nameNorm, cls);
+    });
+  }
+
+  const counts = new Map<string, { DIURNO: number; NOTURNO: number }>();
+  if (Array.isArray(entries)) {
+    entries.forEach((entry) => {
+      const opNorm = normalizeShiftLookupText(entry?.operator);
+      if (!opNorm) return;
+      const cls = classifyExplicitAnnualShift(entry?.shift, availableShifts);
+      if (!cls) return;
+      const curr = counts.get(opNorm) || { DIURNO: 0, NOTURNO: 0 };
+      curr[cls] += 1;
+      counts.set(opNorm, curr);
+    });
+  }
+
+  const operatorHistoryMap = new Map<string, BinaryShiftGroup>();
+  counts.forEach((c, opNorm) => {
+    operatorHistoryMap.set(opNorm, c.NOTURNO > c.DIURNO ? 'NOTURNO' : 'DIURNO');
+  });
+
+  return {
+    availableShifts,
+    employeeShiftMap,
+    operatorHistoryMap,
+  };
+}
+
+/**
+ * Normaliza qualquer lançamento de produção estritamente em DIURNO ou NOTURNO.
+ * Nunca cria "Outros", "Sem Turno", "Não Informado" nem grupos por operador.
+ */
+export function classifyAnnualShiftBinary(
+  entry: {
+    shift?: string;
+    operator?: string;
+    manutencaoMotivo?: string;
+    processoMotivo?: string;
+    outrosMotivo?: string;
+  },
+  context?: AnnualShiftLookupContext
+): BinaryShiftGroup {
+  // 1. Classificação direta pelo campo de turno (qualquer variação + cadastro availableShifts)
+  const direct = classifyExplicitAnnualShift(entry?.shift, context?.availableShifts);
+  if (direct) return direct;
+
+  // 2. Classificação pelos horários registrados nas paradas do próprio lançamento
+  const fromStops = inferBinaryShiftFromStopReasons(entry);
+  if (fromStops) return fromStops;
+
+  // 3. Vínculo com o cadastro do colaborador (verifica tanto operator quanto o campo shift caso contenha nome de operador)
+  const fromEmpOp = lookupOperatorHint(entry?.operator, context?.employeeShiftMap);
+  if (fromEmpOp) return fromEmpOp;
+
+  const fromEmpShiftField = lookupOperatorHint(entry?.shift, context?.employeeShiftMap);
+  if (fromEmpShiftField) return fromEmpShiftField;
+
+  // 4. Histórico predominante do operador no ano
+  const fromHistOp = lookupOperatorHint(entry?.operator, context?.operatorHistoryMap);
+  if (fromHistOp) return fromHistOp;
+
+  const fromHistShiftField = lookupOperatorHint(entry?.shift, context?.operatorHistoryMap);
+  if (fromHistShiftField) return fromHistShiftField;
+
+  // 5. Fallback garantido dentro dos dois únicos grupos permitidos
+  return 'DIURNO';
+}
+
+

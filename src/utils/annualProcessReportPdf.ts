@@ -1,6 +1,6 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { ProductionEntry, RibbonCuttingEntry, SystemUser } from '../types';
+import { Employee, ProductionEntry, RibbonCuttingEntry, Shift, SystemUser } from '../types';
 import { GOAL_VALUE } from '../constants';
 import { calculateOeeMetrics } from './exportOeeReportPDF';
 import { extractStopKeyword } from '../components/WeeklyProductionSummaryModal';
@@ -11,6 +11,11 @@ import {
 } from './bonusRuleHelpers';
 import { getRibbonTotalGoal } from './ribbonGoalsUtils';
 import { getEremaStandardGoal, getRibbonShiftConfigForDate } from './ribbonStandardGoals';
+import {
+  BinaryShiftGroup,
+  buildAnnualOperatorShiftHints,
+  classifyAnnualShiftBinary,
+} from './shiftUtils';
 import {
   MANU_COLORS,
   renderAnnualEremaAndRibbonChart,
@@ -33,6 +38,8 @@ export interface AnnualProcessReportParams {
   extrusionWasteLimits: Record<string, number>;
   loggedUser: SystemUser | null;
   systemLogo?: string;
+  availableShifts?: Shift[];
+  employees?: Employee[];
 }
 
 const DEFAULT_COMPANY_LOGO =
@@ -356,7 +363,19 @@ export async function generateAnnualProcessReportPDF(
     };
   });
 
-  const shiftStats: Record<string, { shift: string; netKg: number; lossKg: number; ecoA: number; procMin: number; kgHrSum: number; kgHrCnt: number; entries: number }> = {};
+  const shiftLookupCtx = buildAnnualOperatorShiftHints(
+    extYearEntries,
+    params.employees,
+    params.availableShifts
+  );
+
+  const shiftStats: Record<
+    BinaryShiftGroup,
+    { shift: BinaryShiftGroup; netKg: number; lossKg: number; ecoA: number; procMin: number; kgHrSum: number; kgHrCnt: number; entries: number }
+  > = {
+    DIURNO: { shift: 'DIURNO', netKg: 0, lossKg: 0, ecoA: 0, procMin: 0, kgHrSum: 0, kgHrCnt: 0, entries: 0 },
+    NOTURNO: { shift: 'NOTURNO', netKg: 0, lossKg: 0, ecoA: 0, procMin: 0, kgHrSum: 0, kgHrCnt: 0, entries: 0 },
+  };
   const materialMap: Record<string, { label: string; volumes: number }> = {};
   const recipeInsumoStats: Record<string, { label: string; uses: number; pctSum: number }> = {};
   let totalRecipeEntries = 0;
@@ -473,12 +492,9 @@ export async function generateAnnualProcessReportPDF(
         totalExtKgHrCnt += 1;
       }
 
-      // Turno
+      // Turno (centralizado estritamente em DIURNO e NOTURNO)
       if (!e.isNoWorkDay) {
-        const sh = (e.shift || 'Não Informado').trim();
-        if (!shiftStats[sh]) {
-          shiftStats[sh] = { shift: sh, netKg: 0, lossKg: 0, ecoA: 0, procMin: 0, kgHrSum: 0, kgHrCnt: 0, entries: 0 };
-        }
+        const sh: BinaryShiftGroup = classifyAnnualShiftBinary(e, shiftLookupCtx);
         shiftStats[sh].netKg += net;
         shiftStats[sh].lossKg += ecoBP + ecoBM + borra;
         shiftStats[sh].ecoA += ecoA;
@@ -1188,8 +1204,10 @@ export async function generateAnnualProcessReportPDF(
 
   y = ((doc as any).lastAutoTable?.finalY || y) + 5;
 
-  // Comparativo de Turnos (Diurno vs Noturno) & Receitas/Insumos
-  const shiftRows = Object.values(shiftStats).sort((a, b) => b.netKg - a.netKg);
+  // Comparativo de Turnos (DIURNO vs NOTURNO exclusivamente) & Receitas/Insumos
+  const shiftRows = (['DIURNO', 'NOTURNO'] as BinaryShiftGroup[])
+    .map((k) => shiftStats[k])
+    .filter((s) => s.entries > 0);
   if (shiftRows.length > 0) {
     ensureSpace(32);
     drawSectionHeading('5', `Performance de Processo por Turno & Consumo de Insumos (${year})`);
@@ -1217,7 +1235,27 @@ export async function generateAnnualProcessReportPDF(
 
   const insumoList = Object.values(recipeInsumoStats).sort((a, b) => b.uses - a.uses);
   if (insumoList.length > 0) {
-    ensureSpace(32);
+    const insumoNoteText = sanitizePdf(
+      'Observação: o registro de consumo de insumos/componentes de receita iniciou-se no mês de dezembro; não levar em consideração para o ano todo.'
+    );
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.6);
+    const noteLines = doc.splitTextToSize(insumoNoteText, contentW - 8);
+    const noteBoxH = Math.max(9.5, noteLines.length * 3.8 + 4.2);
+
+    ensureSpace(noteBoxH + 30);
+    doc.setFillColor(255, 247, 237); // fundo âmbar suave de alta legibilidade
+    doc.setDrawColor(217, 119, 6); // borda âmbar destaque
+    doc.setLineWidth(0.35);
+    doc.roundedRect(marginX, y, contentW, noteBoxH, 1.5, 1.5, 'FD');
+    doc.setFillColor(217, 119, 6);
+    doc.rect(marginX, y, 2.0, noteBoxH, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.6);
+    doc.setTextColor(146, 64, 14);
+    doc.text(noteLines, marginX + 4.5, y + 4.6);
+    y += noteBoxH + 2.5;
+
     autoTable(doc, {
       ...commonTableOpts,
       startY: y,
