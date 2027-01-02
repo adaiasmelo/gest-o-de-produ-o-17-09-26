@@ -4,7 +4,8 @@ import {
   Utensils, ArrowLeft, RefreshCw, AlertCircle, Info, CheckCircle2, ChevronRight, Sparkles,
   FileDown
 } from 'lucide-react';
-import { Employee } from '../types';
+import { Employee, PersonnelLog, Vacation } from '../types';
+import { isOperatorOnVacation } from '../utils/vacationUtils';
 import {
   fetchTableSmartCachedFromSupabase,
   updateSupabaseTableCacheRow,
@@ -20,6 +21,8 @@ import autoTable from 'jspdf-autotable';
 
 interface LunchScheduleProps {
   employees: Employee[];
+  vacations?: Vacation[];
+  personnelLogs?: PersonnelLog[];
   onClose: () => void;
   canManage: boolean;
   isReadOnly?: boolean;
@@ -74,7 +77,9 @@ const getSlotsForShift = (shift: string) => {
 };
 
 export function LunchSchedule({ 
-  employees, 
+  employees,
+  vacations = [],
+  personnelLogs = [],
   onClose, 
   canManage,
   isReadOnly = false,
@@ -158,16 +163,17 @@ export function LunchSchedule({
       .replace(/[^a-z0-9_-]/g, '_');
   };
 
-  // Filtrar funcionários ativos (desconsiderando demitidos, em férias ou silenciados)
+  // Filtrar funcionários ativos (desconsiderando demitidos, efetivamente em férias ou silenciados)
   const activeEmployees = useMemo(() => {
     return employees.filter(emp => {
       if (emp.isSilenced) return false;
       if (!emp.name || emp.name === 'VAGA DISPONÍVEL' || emp.name === 'Em Contratação') return false;
-      const status = (emp.status || '').toLowerCase().trim();
+      const status = (emp.status || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
       if (status.includes('silenciad') || (emp.name && emp.name.toLowerCase().includes('silenciad'))) return false;
+      if (isOperatorOnVacation(emp, undefined, vacations, personnelLogs)) return false;
       return ['ativo', 'atestado', 'ferias'].includes(status);
     });
-  }, [employees]);
+  }, [employees, vacations, personnelLogs]);
 
   // Mapeamento rápido de ID para Funcionário
   const employeeMap = useMemo(() => {

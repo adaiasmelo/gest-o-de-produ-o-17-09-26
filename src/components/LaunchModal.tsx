@@ -3924,7 +3924,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                             {isNewBonusRulesDate(formData.date) ? (
                               <>
                                 <optgroup label="1. Qualidade, Erro Operacional e Apontamento (Desde 01/11/2026)">
-                                  <option value="devolucao_externa">📦 Erro Operacional / Devolução Externa (-10% | Teto 10%)</option>
+                                  <option value="devolucao_externa">📦 Erro operacional — Tudo relacionado a erro de operação: ação do operador na máquina, devolução externa e outros problemas de operação. (-10% | Teto 10%)</option>
                                   <option value="reclamacao_interna">⚠️ Qualidade / Reclamação Interna (-20% | Teto 20%)</option>
                                   <option value="materia_prima_molhada">💧 Qualidade / Matéria-Prima Molhada (-20% | Teto 20%)</option>
                                   <option value="mau_preenchimento">📝 Mau Preenchimento de Apontamento (-10% | Teto 10%)</option>
@@ -3958,7 +3958,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                             ) : (
                               <>
                                 <optgroup label="1. Qualidade &amp; Apontamento (Regra Pré-Nov/2026)">
-                                  <option value="devolucao_externa">📦 Devolução Externa (-20%)</option>
+                                  <option value="devolucao_externa">📦 Erro operacional — Tudo relacionado a erro de operação: ação do operador na máquina, devolução externa e outros problemas de operação. (-20%)</option>
                                   <option value="reclamacao_interna">⚠️ Reclamação Interna (-20%)</option>
                                   <option value="materia_prima_molhada">💧 Matéria-Prima Molhada (-20%)</option>
                                   <option value="mau_preenchimento">📝 Mau Preenchimento de Apontamento (-10%)</option>
@@ -3985,7 +3985,7 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                                   <option value="limpeza_excessiva">⏱️ Limpeza &gt; 30 min (-20%)</option>
                                   <option value="partida_demorada">⏳ Partida Demorada (-15%)</option>
                                   <option value="informacao_falsa">🚨 Informação Falsa / Fraude (-100%)</option>
-                                  <option value="meta_maquina_nao_atingida">📉 Meta de Produção Não Atingida (-30%)</option>
+                                  <option value="meta_maquina_nao_atingida">📉 Meta de Máquina Não Atingida (-30%)</option>
                                   <option value="outra">📝 Outra Ocorrência Personalizada...</option>
                                 </optgroup>
                               </>
@@ -4019,6 +4019,15 @@ const LaunchModal: React.FC<LaunchModalProps> = ({
                           </div>
                         </div>
                       </div>
+
+                      {formData.bonusOccurrenceType === 'devolucao_externa' && (
+                        <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-[11px] text-amber-950 space-y-0.5">
+                          <div className="font-black text-amber-900">Erro operacional</div>
+                          <p className="text-amber-800 leading-snug">
+                            Tudo relacionado a erro de operação: ação do operador na máquina, devolução externa e outros problemas de operação.
+                          </p>
+                        </div>
+                      )}
 
                       {/* 3. Observação e Motivo */}
                       <div className="space-y-1">

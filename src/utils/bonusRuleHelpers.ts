@@ -134,10 +134,10 @@ export const BONUS_CRITERIA_DEFINITIONS: BonusCriterionDefinition[] = [
   },
   {
     key: 'erroOperacional',
-    label: 'Erro Operacional',
+    label: 'Erro operacional',
     shortLabel: 'Erro Op.',
     maxWeightPercent: 10,
-    ruleSummary: 'Devoluções externas, desperdício ou falhas na operação (teto de 10%).',
+    ruleSummary: 'Tudo relacionado a erro de operação: ação do operador na máquina, devolução externa e outros problemas de operação.',
   },
   {
     key: 'mauPreenchimento',

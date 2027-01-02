@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { X, Search, Users, HardHat, Briefcase, UserPlus, Factory, Building2, Clock, CheckCircle2, AlertCircle, Copy, Check, Palmtree, Calendar, Edit2, UserCheck, UserX, Trash2 } from 'lucide-react';
-import { Employee, CustomSector } from '../types';
+import { Employee, CustomSector, Vacation, PersonnelLog } from '../types';
+import { isOperatorOnVacation } from '../utils/vacationUtils';
 
 export type PersonnelStatType = 'colaboradores' | 'operadores' | 'auxiliares' | 'vagas' | 'ferias';
 
@@ -24,6 +25,8 @@ interface PersonnelStatModalProps {
   employees: Employee[];
   vacancies: VacancyDetail[];
   customSectors?: CustomSector[];
+  vacations?: Vacation[];
+  personnelLogs?: PersonnelLog[];
   onManageVacation?: (employee: Employee) => void;
   onSelectVacancy?: (vacancy: VacancyDetail) => void;
   onDeleteVacancy?: (vacancy: VacancyDetail) => void;
@@ -36,6 +39,8 @@ export const PersonnelStatModal: React.FC<PersonnelStatModalProps> = ({
   employees,
   vacancies,
   customSectors = [],
+  vacations = [],
+  personnelLogs = [],
   onManageVacation,
   onSelectVacancy,
   onDeleteVacancy
@@ -46,9 +51,11 @@ export const PersonnelStatModal: React.FC<PersonnelStatModalProps> = ({
 
   const normalize = (s?: string) => (s || '').trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 
-  const isEmployed = (status?: string) => {
-    const s = normalize(status);
-    return ['ativo', 'atestado', 'afastado'].includes(s);
+  const isEmployed = (emp: Employee) => {
+    const s = normalize(emp.status);
+    if (['ativo', 'atestado', 'afastado'].includes(s)) return true;
+    if (s.includes('feria') && !isOperatorOnVacation(emp, undefined, vacations, personnelLogs)) return true;
+    return false;
   };
 
   const isRelevantSector = (s?: string) => {
@@ -61,27 +68,27 @@ export const PersonnelStatModal: React.FC<PersonnelStatModalProps> = ({
     if (!type) return [];
 
     if (type === 'ferias') {
-      return employees.filter(e => normalize(e.status) === 'ferias')
+      return employees.filter(e => isOperatorOnVacation(e, undefined, vacations, personnelLogs))
         .sort((a, b) => (a.returnDate || '9999').localeCompare(b.returnDate || '9999') || (a.name || '').localeCompare(b.name || ''));
     }
 
     if (type === 'colaboradores') {
-      return employees.filter(e => isEmployed(e.status) && normalize(e.sector) !== 'lideranca' && isRelevantSector(e.sector))
+      return employees.filter(e => isEmployed(e) && normalize(e.sector) !== 'lideranca' && isRelevantSector(e.sector))
         .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
     }
 
     if (type === 'operadores') {
-      return employees.filter(e => isEmployed(e.status) && normalize(e.sector) !== 'lideranca' && (e.role || '').toLowerCase().includes('operador'))
+      return employees.filter(e => isEmployed(e) && normalize(e.sector) !== 'lideranca' && (e.role || '').toLowerCase().includes('operador'))
         .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
     }
 
     if (type === 'auxiliares') {
-      return employees.filter(e => isEmployed(e.status) && normalize(e.sector) !== 'lideranca' && (e.role || '').toLowerCase().includes('auxiliar'))
+      return employees.filter(e => isEmployed(e) && normalize(e.sector) !== 'lideranca' && (e.role || '').toLowerCase().includes('auxiliar'))
         .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
     }
 
     return [];
-  }, [type, employees]);
+  }, [type, employees, vacations, personnelLogs]);
 
   // Filtered employees by search and sector
   const filteredEmployees = useMemo(() => {

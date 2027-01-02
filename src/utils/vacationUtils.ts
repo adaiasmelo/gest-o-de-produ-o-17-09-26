@@ -225,7 +225,8 @@ function resolveVacationFromList(
     return { startYMD: null, returnYMD: null };
   }
 
-  // Sem returnDate no card: pega o período que cobre refYMD ou o mais próximo futuro/recente (até 90 dias)
+  // Sem returnDate no card:
+  // 1) Se algum período cobre refYMD, retorna esse imediatamente
   const activeCovering = matched.find(
     item => item.startYMD && refYMD >= item.startYMD && (!item.computedReturnYMD || refYMD < item.computedReturnYMD)
   );
@@ -233,29 +234,38 @@ function resolveVacationFromList(
     return { startYMD: activeCovering.startYMD, returnYMD: activeCovering.computedReturnYMD };
   }
 
-  let closest: { startYMD: string | null; returnYMD: string | null } | null = null;
-  let closestDist = Number.POSITIVE_INFINITY;
-  for (const item of matched) {
-    if (!item.startYMD) continue;
-    const dist = Math.abs(diffDaysYMD(refYMD, item.startYMD) ?? 999);
-    if (dist <= 90 && dist < closestDist) {
-      closestDist = dist;
-      closest = { startYMD: item.startYMD, returnYMD: item.computedReturnYMD };
-    }
+  // 2) Se existir férias futuras registradas (independentemente de quantos meses à frente, ex.: 02/07),
+  //    escolhe a próxima férias futura mais próxima para garantir que o colaborador continue ativo antes do início.
+  const upcoming = matched
+    .filter(item => item.startYMD && item.startYMD > refYMD)
+    .sort((a, b) => String(a.startYMD).localeCompare(String(b.startYMD)));
+  if (upcoming.length > 0) {
+    return { startYMD: upcoming[0].startYMD, returnYMD: upcoming[0].computedReturnYMD };
   }
-  return closest || { startYMD: null, returnYMD: null };
+
+  // 3) Caso contrário, retorna o período passado mais recente
+  const past = matched
+    .filter(item => item.startYMD && item.startYMD <= refYMD)
+    .sort((a, b) => String(b.startYMD).localeCompare(String(a.startYMD)));
+  if (past.length > 0) {
+    return { startYMD: past[0].startYMD, returnYMD: past[0].computedReturnYMD };
+  }
+
+  return { startYMD: null, returnYMD: null };
 }
 
-function resolveStartFromPersonnelLogs(
+function resolveVacationDatesFromPersonnelLogs(
   emp: Employee,
   personnelLogs: PersonnelLog[] | undefined,
   retYMD: string | null,
   refYMD: string
-): string | null {
-  if (!personnelLogs || !Array.isArray(personnelLogs) || personnelLogs.length === 0) return null;
+): { startYMD: string | null; returnYMD: string | null } {
+  if (!personnelLogs || !Array.isArray(personnelLogs) || personnelLogs.length === 0) {
+    return { startYMD: null, returnYMD: null };
+  }
 
   const empNameNorm = normalizeText(emp.name);
-  if (!empNameNorm) return null;
+  if (!empNameNorm) return { startYMD: null, returnYMD: null };
 
   const refYear = parseInt(refYMD.slice(0, 4), 10) || new Date().getFullYear();
 
@@ -273,61 +283,83 @@ function resolveStartFromPersonnelLogs(
   for (const log of matchingLogs) {
     const details = String(log.details || '');
     const extracted = extractVacationDatesFromText(details, refYear, refYMD);
+    const effectiveRet = retYMD || extracted.returnYMD;
 
     // 1. Log já registra explicitamente a data de início
     if (extracted.startYMD) {
-      if (!retYMD) return extracted.startYMD;
-      const span = diffDaysYMD(extracted.startYMD, retYMD);
-      if (span !== null && span >= 1 && span <= 45) {
-        return extracted.startYMD;
+      if (!effectiveRet) {
+        return { startYMD: extracted.startYMD, returnYMD: extracted.returnYMD };
+      }
+      const span = diffDaysYMD(extracted.startYMD, effectiveRet);
+      if (span !== null && span >= 1 && span <= 60) {
+        return { startYMD: extracted.startYMD, returnYMD: effectiveRet };
       }
     }
 
     // 2. Log legado do EmployeeModal: "30 dias. Retorno em 03/02/2027"
     const durationMatch = details.match(/(\d{1,2})\s*dias?/i);
-    if (durationMatch && retYMD) {
+    if (durationMatch && effectiveRet) {
       const durationDays = parseInt(durationMatch[1], 10);
-      if (durationDays >= 1 && durationDays <= 45) {
-        // Se o log também menciona uma data de retorno, confirma que pertence a estas mesmas férias (±3 dias por fuso)
-        if (extracted.returnYMD) {
+      if (durationDays >= 1 && durationDays <= 60) {
+        if (retYMD && extracted.returnYMD) {
           const delta = Math.abs(diffDaysYMD(extracted.returnYMD, retYMD) ?? 999);
           if (delta > 3) continue;
         }
-        const computedStart = addDaysYMD(retYMD, -durationDays);
-        if (computedStart) return computedStart;
+        const computedStart = addDaysYMD(effectiveRet, -durationDays);
+        if (computedStart) {
+          return { startYMD: computedStart, returnYMD: effectiveRet };
+        }
       }
     }
   }
 
-  return null;
+  return { startYMD: null, returnYMD: null };
+}
+
+export interface EffectiveVacationPeriod {
+  isStatusVacation: boolean;
+  isEffectivelyOnVacation: boolean;
+  isScheduledFuture: boolean;
+  hasReturned: boolean;
+  startYMD: string | null;
+  returnYMD: string | null;
 }
 
 /**
- * Verifica se um operador está em período de férias na data de referência (data do lançamento ou hoje).
- *
- * Regra:
- * - Se o status no card da tela de pessoal NÃO for 'Férias' (ex: 'Ativo'):
- *   O operador está disponível -> retorna false.
- * - Se o colaborador estiver com status 'Férias' no card da tela de pessoal:
- *   - Antes da data de início das férias (refDate < data de início):
- *     Ele ainda NÃO entrou de férias -> retorna false (continua aparecendo na tela de lançamento).
- *   - A partir da data de início (inclusive) e antes da data de retorno (data de início <= refDate < data de retorno):
- *     Ele está de férias -> retorna true (some da tela de lançamento).
- *   - A partir da data de retorno (refDate >= data de retorno):
- *     Ele já retornou -> retorna false (volta automaticamente para a tela de lançamento).
+ * Avalia o estado efetivo de férias de qualquer colaborador em uma data de referência
+ * (data do lançamento ou hoje):
+ * - Antes da data de início (refYMD < startYMD): isEffectivelyOnVacation = false, isScheduledFuture = true
+ * - Durante o período (startYMD <= refYMD < returnYMD): isEffectivelyOnVacation = true
+ * - A partir da data de retorno (refYMD >= returnYMD): isEffectivelyOnVacation = false, hasReturned = true
  */
-export function isOperatorOnVacation(
+export function getEffectiveVacationPeriod(
   emp?: Employee | null,
   referenceDate?: string | null,
   vacations?: Vacation[],
   personnelLogs?: PersonnelLog[]
-): boolean {
-  if (!emp) return false;
+): EffectiveVacationPeriod {
+  if (!emp) {
+    return {
+      isStatusVacation: false,
+      isEffectivelyOnVacation: false,
+      isScheduledFuture: false,
+      hasReturned: false,
+      startYMD: null,
+      returnYMD: null,
+    };
+  }
 
   const statusNorm = normalizeText(emp.status);
-  // Se o status no card NÃO for de férias, o operador está disponível para qualquer data de lançamento
-  if (!statusNorm.includes('feria')) {
-    return false;
+  const isStatusVacation = statusNorm.includes('feria');
+  if (!isStatusVacation) {
+    return {
+      isStatusVacation: false,
+      isEffectivelyOnVacation: false,
+      isScheduledFuture: false,
+      hasReturned: false,
+      startYMD: null,
+      returnYMD: null,
+    };
   }
 
   const refYMD = getReferenceDateYMD(referenceDate);
@@ -347,19 +379,35 @@ export function isOperatorOnVacation(
     if (!retYMD && vacDates.returnYMD) retYMD = vacDates.returnYMD;
   }
 
-  if (!startYMD) {
-    startYMD = resolveStartFromPersonnelLogs(emp, personnelLogs, retYMD, refYMD);
+  if (!startYMD || !retYMD) {
+    const logDates = resolveVacationDatesFromPersonnelLogs(emp, personnelLogs, retYMD, refYMD);
+    if (!startYMD && logDates.startYMD) startYMD = logDates.startYMD;
+    if (!retYMD && logDates.returnYMD) retYMD = logDates.returnYMD;
   }
 
   // 3. Regra principal de período de férias:
-  // Antes da data de início -> continua aparecendo normalmente
+  // Antes da data de início -> ainda NÃO entrou de férias (aparece normalmente em todas as telas)
   if (startYMD && refYMD < startYMD) {
-    return false;
+    return {
+      isStatusVacation: true,
+      isEffectivelyOnVacation: false,
+      isScheduledFuture: true,
+      hasReturned: false,
+      startYMD,
+      returnYMD: retYMD,
+    };
   }
 
-  // A partir da data de retorno (inclusive) -> volta automaticamente
+  // A partir da data de retorno (inclusive) -> já retornou (volta automaticamente)
   if (retYMD && refYMD >= retYMD) {
-    return false;
+    return {
+      isStatusVacation: true,
+      isEffectivelyOnVacation: false,
+      isScheduledFuture: false,
+      hasReturned: true,
+      startYMD,
+      returnYMD: retYMD,
+    };
   }
 
   // Proteção adicional para registros legados sem data de início salva:
@@ -368,16 +416,47 @@ export function isOperatorOnVacation(
   if (!startYMD && retYMD) {
     const daysUntilReturn = diffDaysYMD(refYMD, retYMD);
     if (daysUntilReturn !== null && daysUntilReturn > 30) {
-      return false;
+      return {
+        isStatusVacation: true,
+        isEffectivelyOnVacation: false,
+        isScheduledFuture: true,
+        hasReturned: false,
+        startYMD: null,
+        returnYMD: retYMD,
+      };
     }
   }
 
   // Dentro do período [startYMD, retYMD) ou status 'Férias' sem datas restritivas
-  return true;
+  return {
+    isStatusVacation: true,
+    isEffectivelyOnVacation: true,
+    isScheduledFuture: false,
+    hasReturned: false,
+    startYMD,
+    returnYMD: retYMD,
+  };
 }
 
 /**
- * Retorna um Set com todos os nomes normalizados de operadores que estão em período efetivo de férias
+ * Verifica se um colaborador está efetivamente em período de férias na data de referência (data do lançamento ou hoje).
+ *
+ * Regra geral (válida para todo e qualquer colaborador e módulo):
+ * - Antes da data de início registrada (refDate < data de início): retorna false (aparece normalmente).
+ * - A partir da data de início (inclusive) até antes da data de retorno (início <= refDate < retorno): retorna true (sai das telas).
+ * - A partir da data de retorno (inclusive) (refDate >= retorno): retorna false (volta automaticamente).
+ */
+export function isOperatorOnVacation(
+  emp?: Employee | null,
+  referenceDate?: string | null,
+  vacations?: Vacation[],
+  personnelLogs?: PersonnelLog[]
+): boolean {
+  return getEffectiveVacationPeriod(emp, referenceDate, vacations, personnelLogs).isEffectivelyOnVacation;
+}
+
+/**
+ * Retorna um Set com todos os nomes normalizados de colaboradores que estão em período efetivo de férias
  * na data de referência informada (ou na data atual se não informada).
  */
 export function getVacationingOperatorNamesSet(
@@ -399,3 +478,4 @@ export function getVacationingOperatorNamesSet(
 
   return set;
 }
+

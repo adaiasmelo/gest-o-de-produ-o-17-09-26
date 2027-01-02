@@ -22,6 +22,7 @@ import {
   formatAvailabilityHoursDecimal,
 } from '../utils/plantAvailabilityUtils';
 import { getRibbonEffectiveCategoryStops } from '../utils/bonusRuleHelpers';
+import { BRAND_LOGO_M_25, BRAND_SLOGAN_25 } from '../constants/brand25Years';
 import { lazyWithRetry } from './ErrorBoundary';
 const CompanyNoticeModal = lazyWithRetry(() =>
   import('./CompanyNoticeModal').then((m) => ({ default: m.CompanyNoticeModal }))
@@ -2537,12 +2538,13 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
 
           <div className="flex items-center gap-2.5 md:gap-4 min-w-0 relative z-10">
             <div className="relative shrink-0">
-              <div className="w-10 h-10 md:w-12 md:h-12 bg-white rounded-xl flex items-center justify-center text-[#005A7D] shadow-md border-2 border-[#A8D419] overflow-hidden">
-                {systemLogo ? (
-                  <img src={systemLogo} alt="Logo" className="w-full h-full object-cover" />
-                ) : (
-                  <Tv className="w-5 h-5 md:w-7 md:h-7 text-[#005A7D]" />
-                )}
+              <div className="w-10 h-10 md:w-12 md:h-12 bg-[#017389] rounded-xl flex items-center justify-center shadow-md border-2 border-[#A8D419] overflow-hidden">
+                <img
+                  src={BRAND_LOGO_M_25}
+                  alt="Manupackaging 25 Anos"
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
               </div>
             </div>
             <div className="min-w-0 border-l-2 border-[#A8D419] pl-3">
@@ -2564,8 +2566,8 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                   </span>
                 )}
               </div>
-              <p className="hidden md:block text-[11px] md:text-xs font-bold text-[#CBE7F2] tracking-[0.16em] uppercase truncate mt-0.5">
-                PAINEL INDUSTRIAL AUTOMÁTICO
+              <p className="hidden md:block text-[11px] md:text-xs lg:text-[13px] font-semibold text-[#E5F6FC] tracking-wide truncate mt-0.5">
+                {BRAND_SLOGAN_25}
               </p>
             </div>
           </div>
@@ -2622,12 +2624,13 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
 
             <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 relative z-10">
               <div className="relative shrink-0">
-                <div className="w-9 h-9 sm:w-10 sm:h-10 bg-white rounded-xl flex items-center justify-center text-[#005A7D] shadow-md border-2 border-[#A8D419] overflow-hidden">
-                  {systemLogo ? (
-                    <img src={systemLogo} alt="Logo" className="w-full h-full object-cover" />
-                  ) : (
-                    <Tv className="w-5 h-5 sm:w-6 sm:h-6 text-[#005A7D]" />
-                  )}
+                <div className="w-9 h-9 sm:w-10 sm:h-10 bg-[#017389] rounded-xl flex items-center justify-center shadow-md border-2 border-[#A8D419] overflow-hidden">
+                  <img
+                    src={BRAND_LOGO_M_25}
+                    alt="Manupackaging 25 Anos"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
                 </div>
               </div>
               <div className="min-w-0 border-l-2 border-[#A8D419] pl-2.5 sm:pl-3">
@@ -2636,8 +2639,8 @@ export const ProjectionDashboard: React.FC<ProjectionDashboardProps> = ({
                     {systemName} <span className="text-[#C5F028] font-black">| GESTÃO VISUAL</span>
                   </h1>
                 </div>
-                <p className="hidden sm:block text-[10px] md:text-[11px] font-bold text-[#CBE7F2] tracking-[0.14em] uppercase truncate mt-0.5">
-                  PAINEL INDUSTRIAL AUTOMÁTICO
+                <p className="hidden sm:block text-[10px] md:text-xs font-semibold text-[#E5F6FC] tracking-wide truncate mt-0.5">
+                  {BRAND_SLOGAN_25}
                 </p>
               </div>
             </div>

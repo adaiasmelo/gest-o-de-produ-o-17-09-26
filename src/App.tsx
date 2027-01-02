@@ -30,6 +30,7 @@ const WeeklyProductionSummaryModal = lazyWithRetry(() => import('./components/We
 let IMPORTED_COLLABORATORS_CACHE: Array<{ registration: string; name: string; role: string }> = [];
 import { INITIAL_DATA, GOAL_VALUE, DEFAULT_OPERATORS, INITIAL_EMPLOYEES, INITIAL_LOGS } from './constants';
 import { extractDowntimeMotives } from './constants/downtimeReasons';
+import { BRAND_LOGO_M_25, BRAND_SLOGAN_25 } from './constants/brand25Years';
 const isBiometricFeatureAllowed = (): boolean => {
   try {
     if (typeof window === 'undefined' || !window.PublicKeyCredential) return false;
@@ -48,7 +49,7 @@ const registerBiometrics = (user: SystemUser): Promise<string | null> =>
 const authenticateBiometrics = (credentialIdBase64: string): Promise<boolean> =>
   import('./services/biometricService').then(m => m.authenticateBiometrics(credentialIdBase64));
 import { isEmployeeSilenced, isCollaboratorSilenced, getSilencedNamesSet, isOperatorNameSilenced, normalizeText, getSilencedLookup } from './utils/silenceUtils';
-import { isOperatorOnVacation, getVacationingOperatorNamesSet } from './utils/vacationUtils';
+import { isOperatorOnVacation, getVacationingOperatorNamesSet, getEffectiveVacationPeriod } from './utils/vacationUtils';
 import { isRecentCollaborator, getRecentCollaborators, getUnallocatedRecentCollaborators, formatRecentRegistrationBadge } from './utils/recentCollaborators';
 import { formatEntryMaterialSummary } from './utils/extrusionMaterialUtils';
 import { 
@@ -11854,7 +11855,7 @@ Atenciosamente,
     };
 
     // 1. Liderança
-    const liderança = employees.filter(e => normalize(e.sector) === 'lideranca' && isEmployed(e.status) && e.status !== 'Férias' && !isEmployeeSilenced(e, collaborators)).sort(sortByRole);
+    const liderança = employees.filter(e => normalize(e.sector) === 'lideranca' && isEmployed(e.status) && !isOperatorOnVacation(e, undefined, vacations, personnelLogs) && !isEmployeeSilenced(e, collaborators)).sort(sortByRole);
     if (liderança.length > 0) {
         addSectionTable('LIDERANÇA E GESTÃO', liderança.map(e => {
             let displayShift = e.shift;
@@ -11902,9 +11903,10 @@ Atenciosamente,
             yPos += 12;
 
             validMachines.forEach(machine => {
-                const isVisible = (statusStr: string) => {
-                    const n = normalize(statusStr);
-                    return ['ativo', 'atestado', 'em contratacao'].includes(n);
+                const isVisible = (empItem: Employee) => {
+                    const n = normalize(empItem.status);
+                    if (['ativo', 'atestado', 'em contratacao'].includes(n)) return true;
+                    return n.includes('feria') && !isOperatorOnVacation(empItem, undefined, vacations, personnelLogs);
                 };
 
                 const machineEmps = employees.filter(e => 
@@ -11912,7 +11914,7 @@ Atenciosamente,
                     normalize(e.sector) === normalize(sectorKey) && 
                     matchPersonnelMachine(e.machine, machine) && 
                     normalize(e.shift) === normalize(shift) && 
-                    isVisible(e.status)
+                    isVisible(e)
                 ).sort((a, b) => {
                     if (a.orderIndex !== undefined && b.orderIndex !== undefined) {
                         return a.orderIndex - b.orderIndex;
@@ -11928,7 +11930,7 @@ Atenciosamente,
                     normalize(e.sector) === normalize(sectorKey) && 
                     matchPersonnelMachine(e.machine, machine) && 
                     normalize(e.shift) === normalize(shift) && 
-                    normalize(e.status) === 'ferias'
+                    isOperatorOnVacation(e, undefined, vacations, personnelLogs)
                 );
 
                 const uncoveredVacationing = vacationingInGroup.filter(v => 
@@ -15094,7 +15096,7 @@ Atenciosamente,
       const isRel = isRelevantSector(e.sector);
       const isOp = (e.role || '').toLowerCase().includes('operador');
       const isAux = (e.role || '').toLowerCase().includes('auxiliar');
-      const isFer = normalize(e.status) === 'ferias';
+      const isFer = isOperatorOnVacation(e, undefined, vacations, personnelLogs);
 
       if (isEmp && !isLider && isRel) ativos++;
       if (isEmp && !isLider && isOp) opAtivos++;
@@ -15108,7 +15110,7 @@ Atenciosamente,
       totalAuxiliaresAtivos: auxAtivos,
       totalFerias: ferias
     };
-  }, [employees, customSectors]);
+  }, [employees, customSectors, vacations, personnelLogs]);
 
   // 2. Índice O(1) de Colaboradores e Brigadistas (elimina .find() nos slots)
   const collaboratorBrigadeMap = useMemo(() => {
@@ -15125,17 +15127,17 @@ Atenciosamente,
     return map;
   }, [collaborators]);
 
-  // 3. Índice O(1) de Colaboradores em Férias
+  // 3. Índice O(1) de Colaboradores em Férias (somente a partir da data de início até antes do retorno)
   const vacationingEmployeesMap = useMemo(() => {
     const map = new Map<string, Employee>();
     for (let i = 0; i < employees.length; i++) {
       const e = employees[i];
-      if (e.status === 'Férias' || normalize(e.status) === 'ferias') {
+      if (isOperatorOnVacation(e, undefined, vacations, personnelLogs)) {
         map.set(e.id, e);
       }
     }
     return map;
-  }, [employees]);
+  }, [employees, vacations, personnelLogs]);
 
   // 4. Verificador O(1) de silenciamento de colaboradores
   const silencedLookup = useMemo(() => getSilencedLookup(collaborators), [collaborators]);
@@ -15521,7 +15523,8 @@ Atenciosamente,
         normalize(e.sector) === normalize(sectorKey) && 
         matchPersonnelMachine(e.machine, ma) && 
         normalize(e.shift) === normalize(sh) && 
-        ['ativo', 'atestado', 'em contratacao'].includes(normalize(e.status))
+        (['ativo', 'atestado', 'em contratacao'].includes(normalize(e.status)) ||
+          (normalize(e.status).includes('feria') && !isOperatorOnVacation(e, undefined, vacations, personnelLogs)))
       );
       const excluded = employees.filter(e => 
         normalize(e.sector) === normalize(sectorKey) && 
@@ -15632,7 +15635,7 @@ Atenciosamente,
     });
 
     return list;
-  }, [employees, collaborators, customSectors]);
+  }, [employees, collaborators, customSectors, vacations, personnelLogs]);
 
   const totalVacancies = useMemo(() => {
     return vacanciesDetailedList.length;
@@ -15770,7 +15773,8 @@ Atenciosamente,
         normalize(x.sector) === normalize(targetSector) &&
         normalize(x.machine) === normalize(targetMachine) &&
         normalize(x.shift) === normalize(targetShift) &&
-        ['ativo', 'atestado', 'em contratacao'].includes(normalize(x.status))
+        (['ativo', 'atestado', 'em contratacao'].includes(normalize(x.status)) ||
+          (normalize(x.status).includes('feria') && !isOperatorOnVacation(x, undefined, vacations, personnelLogs)))
       ).sort((a, b) => {
         if (a.orderIndex !== undefined && b.orderIndex !== undefined) {
           return a.orderIndex - b.orderIndex;
@@ -15812,7 +15816,8 @@ Atenciosamente,
         normalize(x.sector) === normalize(targetSector) &&
         normalize(x.machine) === normalize(targetMachine) &&
         normalize(x.shift) === normalize(targetShift) &&
-        ['ativo', 'atestado', 'em contratacao'].includes(normalize(x.status))
+        (['ativo', 'atestado', 'em contratacao'].includes(normalize(x.status)) ||
+          (normalize(x.status).includes('feria') && !isOperatorOnVacation(x, undefined, vacations, personnelLogs)))
       ).sort((a, b) => {
         if (a.orderIndex !== undefined && b.orderIndex !== undefined) {
           return a.orderIndex - b.orderIndex;
@@ -16083,21 +16088,22 @@ Atenciosamente,
   const liderancaEmployees = useMemo(() => {
     const roles = ['Gerente', 'Supervisor de Produção', 'Líder'];
     return employees
-      .filter(e => !silencedLookup.isSilenced(e) && normalize(e.sector) === 'lideranca' && isEmployed(e.status) && e.status !== 'Férias')
+      .filter(e => !silencedLookup.isSilenced(e) && normalize(e.sector) === 'lideranca' && isEmployed(e.status) && !isOperatorOnVacation(e, undefined, vacations, personnelLogs))
       .sort((a, b) => roles.indexOf(a.role) - roles.indexOf(b.role));
-  }, [employees, silencedLookup]);
+  }, [employees, silencedLookup, vacations, personnelLogs]);
 
   const renderMachineGroup = (sector: string, machine: string, shift: string, minCapacity: number) => {
-    const isVisible = (s: string) => {
-      const n = normalize(s);
-      return ['ativo', 'atestado', 'em contratacao'].includes(n);
+    const isVisible = (empItem: Employee) => {
+      const n = normalize(empItem.status);
+      if (['ativo', 'atestado', 'em contratacao'].includes(n)) return true;
+      return n.includes('feria') && !isOperatorOnVacation(empItem, undefined, vacations, personnelLogs);
     };
     const rawMachineEmps = employees.filter(e => 
       !silencedLookup.isSilenced(e) &&
       normalize(e.sector) === normalize(sector) && 
       matchPersonnelMachine(e.machine, machine) && 
       normalize(e.shift) === normalize(shift) && 
-      isVisible(e.status)
+      isVisible(e)
     );
 
     // Deduplicação estrita para impedir que o mesmo colaborador apareça repetido no posto
@@ -16117,13 +16123,13 @@ Atenciosamente,
       return getRank(a.role) - getRank(b.role);
     });
 
-    // Colaboradores deste posto que estão em FÉRIAS
+    // Colaboradores deste posto que estão efetivamente em FÉRIAS (a partir da data de início até antes do retorno)
     const vacationingInGroup = employees.filter(e => 
       !silencedLookup.isSilenced(e) &&
       normalize(e.sector) === normalize(sector) && 
       matchPersonnelMachine(e.machine, machine) && 
       normalize(e.shift) === normalize(shift) && 
-      normalize(e.status) === 'ferias'
+      isOperatorOnVacation(e, undefined, vacations, personnelLogs)
     );
 
     // Identifica quais colaboradores de férias NÃO possuem um substituto ativo cobrindo seu posto
@@ -16470,7 +16476,7 @@ Atenciosamente,
 
   const renderLoginView = (isLockOverlay = false) => (
       <div className={isLockOverlay ? 'fixed inset-0 z-[999999] overflow-hidden flex items-center justify-center p-2 sm:p-4 select-none bg-[#002233]' : 'h-screen max-h-screen w-screen overflow-hidden flex items-center justify-center p-2 sm:p-4 select-none relative bg-[#002233]'}>
-        {/* Fundo Corporativo de Alta Definição nas Cores da Empresa */}
+        {/* Fundo Corporativo Normal de Alta Definição nas Cores da Empresa */}
         <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none">
           <img 
             src={systemCoverImage || corporateBackdropImg} 
@@ -16495,26 +16501,32 @@ Atenciosamente,
         )}
 
         <div className="relative z-10 flex items-center justify-center w-full max-w-5xl px-1">
-        <div className="w-full max-w-[360px] sm:max-w-[375px] md:max-w-[400px] bg-[#002638]/88 backdrop-blur-2xl rounded-[2.25rem] px-5 py-5 sm:px-6 sm:py-6 shadow-[0_24px_60px_rgba(0,18,28,0.68)] border border-[#5299B0]/30 relative z-10 animate-in fade-in zoom-in-95 duration-500 text-white overflow-hidden">
+        <div className="w-full max-w-[375px] sm:max-w-[395px] md:max-w-[420px] max-h-[96vh] overflow-y-auto no-scrollbar bg-[#002638]/88 backdrop-blur-2xl rounded-[2.25rem] px-5 py-5 sm:px-6 sm:py-6 shadow-[0_24px_60px_rgba(0,18,28,0.68)] border border-[#5299B0]/30 relative z-10 animate-in fade-in zoom-in-95 duration-500 text-white">
            {/* Filete superior institucional nas cores da empresa */}
            <div className="absolute inset-x-8 top-0 h-[2.5px] bg-gradient-to-r from-transparent via-[#A8D419] to-transparent pointer-events-none" />
 
-           <div className="flex flex-col items-center mb-3.5">
+           {/* Círculos decorativos sutis no fundo interno do card para contraste */}
+           <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-[2.25rem]">
+             <div className="absolute -right-20 -top-20 w-56 h-56 rounded-full border border-[#A8D419]/15" />
+             <div className="absolute -right-12 -top-12 w-40 h-40 rounded-full border border-[#0086B3]/25" />
+           </div>
+
+           <div className="relative z-10 flex flex-col items-center mb-3.5">
               <div className="relative inline-flex items-center justify-center mb-2.5">
                 <div 
                   id="login-screen-logo"
-                  className="w-16 h-16 sm:w-18 sm:h-18 bg-gradient-to-br from-[#003E58] via-[#005A7D] to-[#007399] rounded-[1.4rem] flex items-center justify-center text-white shadow-[0_10px_28px_rgba(0,90,125,0.45)] relative overflow-hidden group select-none animate-logo-glow border border-[#A8D419]/50"
+                  className="w-16 h-16 sm:w-18 sm:h-18 bg-[#017389] rounded-[1.4rem] flex items-center justify-center shadow-[0_10px_28px_rgba(0,90,125,0.45)] relative overflow-hidden group select-none animate-logo-glow"
                 >
-                  <div className="absolute inset-0 bg-[#0086B3]/20 rounded-[1.4rem] blur-xl"></div>
                   {/* Feixe de luz sutil sobre o logo */}
                   <div className="absolute inset-0 overflow-hidden rounded-[1.4rem] pointer-events-none z-20">
-                    <div className="w-[140%] h-full absolute top-0 -left-1/3 bg-gradient-to-r from-transparent via-white/35 to-transparent skew-x-[-25deg] animate-logo-shimmer" />
+                    <div className="w-[140%] h-full absolute top-0 -left-1/3 bg-gradient-to-r from-transparent via-white/30 to-transparent skew-x-[-25deg] animate-logo-shimmer" />
                   </div>
-                  {systemLogo ? (
-                    <img src={systemLogo} alt="Logo" className="w-full h-full object-cover relative z-10" />
-                  ) : (
-                    <img src="https://static.wixstatic.com/media/765089_472b535780514937a09c07be49495392~mv2.png" alt="Default Logo" className="w-full h-full object-contain p-2 relative z-10" />
-                  )}
+                  <img
+                    src={BRAND_LOGO_M_25}
+                    alt="Manupackaging 25 Anos"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover relative z-10"
+                  />
                 </div>
               </div>
               <h2 className="text-xl sm:text-2xl font-black text-white uppercase tracking-tight text-center leading-none drop-shadow-sm">
@@ -16743,14 +16755,22 @@ Atenciosamente,
             </div>
 
 
-            <div className="mt-2.5 pt-2 border-t border-[#5299B0]/25 flex flex-col gap-0.5 items-center">
-              <p className="text-[8px] sm:text-[8.5px] font-bold text-[#D6EFF8] uppercase tracking-wider text-center">
-                Manupackaging Fitasa e Amazônia
+            {/* Slogan comemorativo 25 anos */}
+            <div className="relative z-10 mt-3.5 pt-3 border-t border-[#5299B0]/20 text-center">
+              <p className="text-xs sm:text-[13px] font-bold text-white leading-snug tracking-tight text-balance">
+                “{BRAND_SLOGAN_25}”
               </p>
+            </div>
+
+            {/* Rodapé do card */}
+            <div className="relative z-10 mt-3 pt-2.5 border-t border-[#5299B0]/25 flex flex-col items-center justify-center gap-1">
+              <span className="text-[8px] sm:text-[8.5px] font-bold text-[#D6EFF8] uppercase tracking-wider text-center">
+                MANUPACKAGING FITASA &amp; AMAZÔNIA
+              </span>
               <button
                 type="button"
                 onClick={() => setIsSystemInfoModalOpen(true)}
-                className="text-[7.5px] sm:text-[8px] font-bold text-[#C5F028] hover:text-white uppercase tracking-widest transition-colors cursor-pointer flex items-center gap-1 hover:underline group"
+                className="text-[8px] sm:text-[8.5px] font-bold text-[#C5F028] hover:text-white uppercase tracking-widest transition-colors cursor-pointer flex items-center justify-center gap-1 hover:underline group"
                 title="Clique para ver informações sobre o sistema e versão"
               >
                 <span>Versão 2.0.0</span>
@@ -16966,23 +16986,20 @@ Atenciosamente,
       <div className="min-h-screen lg:h-screen bg-[#dce6f2] text-slate-900 flex flex-col select-none lg:overflow-hidden">
         <header className="bg-white px-4 py-2 flex items-center justify-between border-b border-slate-300/80 shadow-xs shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-8 h-8 sm:w-9 sm:h-9 bg-blue-600 rounded-xl flex items-center justify-center text-white shadow-sm overflow-hidden border border-blue-500 shrink-0">
-              {systemLogo ? (
-                <img src={systemLogo} alt="Logo Manupackaging" className="w-full h-full object-cover" />
-              ) : (
-                <img
-                  src="https://static.wixstatic.com/media/765089_472b535780514937a09c07be49495392~mv2.png"
-                  alt="Logo Manupackaging"
-                  className="w-full h-full object-contain p-1"
-                />
-              )}
+            <div className="w-8 h-8 sm:w-9 sm:h-9 bg-[#017389] rounded-xl flex items-center justify-center shadow-sm overflow-hidden shrink-0">
+              <img
+                src={BRAND_LOGO_M_25}
+                alt="Manupackaging 25 Anos"
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover"
+              />
             </div>
             <div className="min-w-0">
-              <h1 className="text-sm sm:text-base font-black text-slate-800 uppercase tracking-tight truncate leading-tight">
+              <h1 className="text-sm sm:text-base font-black text-[#003E58] uppercase tracking-tight truncate leading-tight">
                 Manutenção Manupackaging
               </h1>
               <p className="text-[10px] text-slate-500 font-bold uppercase tracking-wider truncate">
-                Almoxarifado · <span className="text-blue-600">{loggedUser.name}</span> ({loggedUser.role})
+                Almoxarifado · <span className="text-[#007399]">{loggedUser.name}</span> ({loggedUser.role})
               </p>
             </div>
           </div>
@@ -17057,9 +17074,9 @@ Atenciosamente,
         <footer className="bg-white/90 border-t border-slate-300/80 px-4 py-2 shrink-0 no-print">
           <div className="max-w-[1440px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-slate-500 text-xs font-bold uppercase tracking-wide">
             <div className="text-center sm:text-left min-w-0 max-w-2xl">
-              <h4 className="text-slate-800 font-black text-xs tracking-tight leading-tight">{systemName}</h4>
-              <p className="text-[10px] text-slate-500 normal-case font-medium truncate">
-                Sistema integrado para controle de produção industrial, manutenção e gestão de estoque em escala contínua.
+              <h4 className="text-[#003E58] font-black text-xs tracking-tight leading-tight">{systemName}</h4>
+              <p className="text-[10px] text-[#005A7D] normal-case font-semibold truncate">
+                {BRAND_SLOGAN_25}
               </p>
             </div>
             <div className="text-center sm:text-right flex flex-wrap sm:flex-col items-center sm:items-end justify-center gap-x-3 gap-y-0.5 shrink-0">
@@ -17128,20 +17145,25 @@ Atenciosamente,
           <div className="relative flex-shrink-0">
             <div 
               id="header-system-logo"
-              className="w-8 h-8 sm:w-9 sm:h-9 md:w-11 md:h-11 bg-gradient-to-br from-[#003E58] to-[#005A7D] rounded-lg sm:rounded-xl flex items-center justify-center text-white shadow-sm overflow-hidden border border-[#005A7D]/40 relative select-none"
+              className="w-8 h-8 sm:w-9 sm:h-9 md:w-11 md:h-11 bg-[#017389] rounded-lg sm:rounded-xl flex items-center justify-center shadow-sm overflow-hidden relative select-none"
             >
-              {systemLogo ? (
-                <img src={systemLogo} alt="Logo" className="w-full h-full object-cover" />
-              ) : (
-                <img src="https://static.wixstatic.com/media/765089_472b535780514937a09c07be49495392~mv2.png" alt="Default Logo" className="w-full h-full object-contain p-1" />
-              )}
+              <img
+                src={BRAND_LOGO_M_25}
+                alt="Manupackaging 25 Anos"
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover"
+              />
             </div>
           </div>
           <div className="min-w-0 flex-1">
             <h1 className="text-xs sm:text-sm md:text-xl font-black text-[#003E58] uppercase tracking-tight truncate leading-tight">{systemName}</h1>
-            <p className="text-[8px] sm:text-[8.5px] md:text-[10px] font-bold text-slate-500 uppercase tracking-wider truncate">
-              <span className="md:hidden">{loggedUser.role}</span>
-              <span className="hidden md:inline">{loggedUser.name} — {loggedUser.role}</span>
+            <p className="text-[8px] sm:text-[8.5px] md:text-[10px] font-bold text-slate-500 uppercase tracking-wider truncate flex items-center gap-1.5">
+              <span className="md:hidden truncate">{loggedUser.role}</span>
+              <span className="hidden md:inline truncate">{loggedUser.name} — {loggedUser.role}</span>
+              <span className="hidden xl:inline text-[#005A7D]/40" aria-hidden="true">·</span>
+              <span className="hidden xl:inline text-[#005A7D] font-semibold normal-case tracking-normal truncate">
+                {BRAND_SLOGAN_25}
+              </span>
             </p>
           </div>
         </div>
@@ -17270,12 +17292,13 @@ Atenciosamente,
               {/* Topo do Menu */}
               <div className="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50/80">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#003E58] to-[#005A7D] text-white flex items-center justify-center font-black text-sm shrink-0 shadow-sm overflow-hidden border border-[#005A7D]/40">
-                    {systemLogo ? (
-                      <img src={systemLogo} alt="Logo" className="w-full h-full object-cover" />
-                    ) : (
-                      'MP'
-                    )}
+                  <div className="w-10 h-10 rounded-xl bg-[#017389] flex items-center justify-center shrink-0 shadow-sm overflow-hidden">
+                    <img
+                      src={BRAND_LOGO_M_25}
+                      alt="Manupackaging 25 Anos"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
                   </div>
                   <div className="min-w-0">
                     <h3 className="text-xs sm:text-sm font-black text-slate-800 uppercase tracking-tight truncate leading-tight">
@@ -25765,7 +25788,7 @@ Atenciosamente,
                                   <>
                                     <optgroup label="1. Qualidade (20%), Erro Operacional (10%) &amp; Apontamento (10%)">
                                       <option value="mau_preenchimento">📝 Mau Preenchimento de Ficha/Apontamento (-10% | Teto 10%)</option>
-                                      <option value="devolucao_externa">📦 Erro Operacional / Bobina Não Conforme (-10% | Teto 10%)</option>
+                                      <option value="devolucao_externa">📦 Erro operacional — Tudo relacionado a erro de operação: ação do operador na máquina, devolução externa e outros problemas de operação. (-10% | Teto 10%)</option>
                                       <option value="reclamacao_interna">⚠️ Qualidade: Reclamação Interna / Retrabalho (-20% | Teto 20%)</option>
                                     </optgroup>
                                     <optgroup label="2. Segurança (10%), Paradas (20%) &amp; Eliminatórios (-100%)">
@@ -25784,7 +25807,7 @@ Atenciosamente,
                                   <>
                                     <optgroup label="1. Qualidade e Apontamentos (Pré-Nov/2026)">
                                       <option value="mau_preenchimento">📝 Mau Preenchimento de Ficha/Apontamento (-10%)</option>
-                                      <option value="devolucao_externa">📦 Erro Operacional / Bobina Não Conforme (-20%)</option>
+                                      <option value="devolucao_externa">📦 Erro operacional — Tudo relacionado a erro de operação: ação do operador na máquina, devolução externa e outros problemas de operação. (-20%)</option>
                                       <option value="reclamacao_interna">⚠️ Reclamação Interna / Retrabalho (-20%)</option>
                                     </optgroup>
                                     <optgroup label="2. Disciplina &amp; Operacional (Pré-Nov/2026)">
@@ -25821,6 +25844,15 @@ Atenciosamente,
                               </div>
                             </div>
                           </div>
+
+                          {ribbonBonusOccurrenceType === 'devolucao_externa' && (
+                            <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-950 space-y-1">
+                              <div className="font-black text-amber-900">Erro operacional</div>
+                              <p className="text-[11px] text-amber-800 leading-snug">
+                                Tudo relacionado a erro de operação: ação do operador na máquina, devolução externa e outros problemas de operação.
+                              </p>
+                            </div>
+                          )}
 
                           {/* Justificativa / Motivo */}
                           <div className="space-y-1.5">
@@ -28658,6 +28690,8 @@ Atenciosamente,
           ) : personnelSubView === 'lunch' ? (
             <LunchSchedule
               employees={employees}
+              vacations={vacations}
+              personnelLogs={personnelLogs}
               onClose={() => setPersonnelSubView('board')}
               canManage={canManagePersonnel}
               isReadOnly={isReadOnlyAccount}
@@ -28722,6 +28756,8 @@ Atenciosamente,
                 ribbonEntries={ribbonEntries}
                 goals={goals}
                 wasteLimit={currentExtrusionWasteLimit}
+                vacations={vacations}
+                personnelLogs={personnelLogs}
                 onClose={() => setPersonnelSubView('board')}
                 canManage={canManagePersonnel}
                 isReadOnly={isReadOnlyAccount}
@@ -29369,7 +29405,7 @@ Atenciosamente,
                   !silencedLookup.isSilenced(e) && 
                   normalize(e.sector) === normalize(sec.name) && 
                   isEmployed(e.status) && 
-                  e.status !== 'Férias'
+                  !isOperatorOnVacation(e, undefined, vacations, personnelLogs)
                 ).length;
 
                 return (
@@ -29738,24 +29774,37 @@ Atenciosamente,
 
       {/* Rodapé de Créditos e Informações Gerais */}
       <footer className="max-w-7xl mx-auto px-6 pb-12 mt-8 text-center no-print">
-        <div className="border-t border-slate-200/60 pt-8 flex flex-col md:flex-row items-center justify-between gap-6 text-slate-500 text-xs font-bold uppercase tracking-wide">
-          <div className="text-left space-y-2 max-w-lg md:max-w-2xl">
-            <h4 className="text-slate-800 font-black text-sm tracking-tight">{systemName}</h4>
-            <p className="text-[10px] text-slate-400 normal-case font-medium leading-relaxed">
-              Sistema integrado para controle de produção industrial de extrusão, acompanhamento de metas operacionais, análise de indicadores de desempenho diário e mensal, monitoramento de paradas e gestão de equipes em escala contínua.
-            </p>
+        <div className="border-t border-slate-200/80 pt-7 flex flex-col md:flex-row items-center justify-between gap-6 text-slate-500 text-xs font-bold uppercase tracking-wide">
+          <div className="flex items-start gap-3.5 text-left max-w-lg md:max-w-2xl">
+            <div className="w-10 h-10 rounded-xl bg-[#017389] shadow-sm flex items-center justify-center shrink-0 mt-0.5 overflow-hidden">
+              <img
+                src={BRAND_LOGO_M_25}
+                alt="Manupackaging 25 Anos"
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover"
+              />
+            </div>
+            <div className="space-y-1">
+              <h4 className="text-[#003E58] font-black text-sm tracking-tight">{systemName}</h4>
+              <p className="text-[11px] text-[#005A7D] normal-case font-semibold leading-snug">
+                {BRAND_SLOGAN_25}
+              </p>
+              <p className="text-[10px] text-slate-400 normal-case font-medium leading-relaxed">
+                Sistema integrado para controle de produção industrial de extrusão, acompanhamento de metas operacionais, análise de indicadores de desempenho diário e mensal, monitoramento de paradas e gestão de equipes em escala contínua.
+              </p>
+            </div>
           </div>
           <div className="text-center md:text-right flex flex-col items-center md:items-end gap-1">
-            <p className="text-slate-600 font-bold text-xs uppercase tracking-wide">
-              Manupackaging Fitasa e Amazônia
+            <p className="text-[#003E58] font-bold text-xs uppercase tracking-wide">
+              Manupackaging Fitasa e Amazônia · 25 Anos
             </p>
-            <p className="text-blue-600 font-bold text-xs tracking-wider uppercase">
+            <p className="text-[#007399] font-bold text-xs tracking-wider uppercase">
               desenvolvido por Adaias Melo
             </p>
             <button
               type="button"
               onClick={() => setIsSystemInfoModalOpen(true)}
-              className="text-[8px] text-slate-400 font-mono hover:text-blue-600 hover:underline cursor-pointer"
+              className="text-[8px] text-slate-400 font-mono hover:text-[#005A7D] hover:underline cursor-pointer"
               title="Ver informações sobre o sistema e versão"
             >
               © 2026 • Versão 2.0.0
@@ -29825,6 +29874,7 @@ Atenciosamente,
                   : null;
 
                 if (employeeDetailData.status === 'Férias') {
+                  const vacPeriod = getEffectiveVacationPeriod(employeeDetailData, undefined, vacations, personnelLogs);
                   return (
                     <div className="p-4 bg-amber-50 rounded-2xl border border-amber-200 flex items-center justify-between">
                       <div className="flex items-center gap-2.5">
@@ -29833,10 +29883,15 @@ Atenciosamente,
                         </div>
                         <div>
                           <span className="text-[10px] font-black uppercase text-amber-800 tracking-wider block">
-                            Status: Em Gozo de Férias
+                            {vacPeriod.isScheduledFuture
+                              ? 'Status: Férias Programadas (Ativo até o início)'
+                              : vacPeriod.hasReturned
+                                ? 'Status: Férias Encerradas (Retorno atingido)'
+                                : 'Status: Em Gozo de Férias'}
                           </span>
                           <span className="text-xs font-bold text-slate-800">
-                            Retorno: {formatDateBR(employeeDetailData.returnDate) || 'Não definida'}
+                            {vacPeriod.startYMD ? `Início: ${formatDateBR(vacPeriod.startYMD)} · ` : ''}
+                            Retorno: {formatDateBR(vacPeriod.returnYMD || employeeDetailData.returnDate) || 'Não definida'}
                           </span>
                         </div>
                       </div>
@@ -31043,6 +31098,8 @@ Atenciosamente,
             employees={employees}
             vacancies={vacanciesDetailedList}
             customSectors={customSectors}
+            vacations={vacations}
+            personnelLogs={personnelLogs}
             onManageVacation={(emp) => handleOpenVacationReturnModal(emp)}
             onSelectVacancy={(v) => {
               setPersonnelStatModalType(null);

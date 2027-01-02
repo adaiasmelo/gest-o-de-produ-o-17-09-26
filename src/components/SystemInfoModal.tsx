@@ -13,6 +13,7 @@ import {
   Smartphone,
   CheckCircle2
 } from 'lucide-react';
+import { BRAND_LOGO_M_25, BRAND_SLOGAN_25 } from '../constants/brand25Years';
 
 interface SystemInfoModalProps {
   isOpen: boolean;
@@ -49,29 +50,24 @@ export const SystemInfoModal: React.FC<SystemInfoModalProps> = ({
 
         {/* Cabeçalho do Modal */}
         <div className="flex items-center gap-4 pb-4 border-b border-cyan-900/60 pr-8">
-          <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-cyan-600 via-cyan-700 to-teal-900 flex items-center justify-center text-white shadow-[0_0_20px_rgba(6,182,212,0.35)] border border-cyan-400/40 shrink-0 overflow-hidden">
-            {systemLogo ? (
-              <img src={systemLogo} alt="Logo" className="w-full h-full object-cover" />
-            ) : (
-              <img 
-                src="https://static.wixstatic.com/media/765089_472b535780514937a09c07be49495392~mv2.png" 
-                alt="Logo" 
-                className="w-full h-full object-contain p-1.5" 
-              />
-            )}
+          <div className="w-14 h-14 rounded-2xl bg-[#017389] flex items-center justify-center shadow-[0_0_20px_rgba(6,182,212,0.28)] shrink-0 overflow-hidden">
+            <img src={BRAND_LOGO_M_25} alt="Manupackaging 25 Anos" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
           </div>
           <div>
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-[10px] font-black uppercase tracking-widest text-cyan-400 bg-cyan-950/70 px-2 py-0.5 rounded-full border border-cyan-500/30">
-                Manupackaging Fitasa e Amazônia
+              <span className="text-[10px] font-black uppercase tracking-widest text-cyan-300">
+                Manupackaging Fitasa e Amazônia · 25 Anos
               </span>
-              <span className="text-[10px] font-bold text-emerald-400 bg-emerald-950/60 px-2 py-0.5 rounded-full border border-emerald-500/30 flex items-center gap-1">
-                <Sparkles size={11} /> Versão 2.0.0
+              <span className="text-[10px] font-bold text-[#C5F028]">
+                · Versão 2.0.0
               </span>
             </div>
             <h3 className="text-lg sm:text-xl font-black uppercase tracking-tight text-white mt-1 leading-tight">
               {systemName} (CGP)
             </h3>
+            <p className="text-[11px] font-medium text-[#CBE7F2]/90 mt-0.5">
+              {BRAND_SLOGAN_25}
+            </p>
           </div>
         </div>
 

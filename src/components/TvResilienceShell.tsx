@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useRef } from 'react';
+import { BRAND_LOGO_M_25, BRAND_SLOGAN_25 } from '../constants/brand25Years';
 
 export interface TvSyncHealthState {
   hasValidData: boolean;
@@ -154,7 +155,7 @@ export const TvLoadingScreen: React.FC<{
   }, [nextRetryAt]);
 
   const remainingSec = nextRetryAt ? Math.max(0, Math.ceil((nextRetryAt - nowMs) / 1000)) : 0;
-  const resolvedLogo = !logoFailed ? systemLogo || '/pwa-192x192.png' : null;
+  const resolvedLogo = !logoFailed ? BRAND_LOGO_M_25 : null;
 
   return (
     <div
@@ -162,16 +163,17 @@ export const TvLoadingScreen: React.FC<{
       role="status"
       aria-live="polite"
     >
-      <div className="w-20 h-20 rounded-2xl bg-white border-2 border-[#A8D419] shadow-xl flex items-center justify-center overflow-hidden">
+      <div className="w-20 h-20 rounded-2xl bg-[#017389] border-2 border-[#A8D419] shadow-xl flex items-center justify-center overflow-hidden">
         {resolvedLogo ? (
           <img
             src={resolvedLogo}
-            alt={systemName}
-            className="w-full h-full object-contain"
+            alt="Manupackaging 25 Anos"
+            referrerPolicy="no-referrer"
+            className="w-full h-full object-cover"
             onError={() => setLogoFailed(true)}
           />
         ) : (
-          <span className="text-[#003E58] font-black text-2xl">M</span>
+          <span className="text-white font-black text-2xl">M</span>
         )}
       </div>
 
@@ -179,7 +181,10 @@ export const TvLoadingScreen: React.FC<{
         <h1 className="text-xl md:text-2xl font-black uppercase tracking-wider text-white">
           {systemName} <span className="text-[#C5F028]">| GESTÃO À VISTA</span>
         </h1>
-        <p className="text-sm md:text-base font-bold tracking-wider text-[#CBE7F2]">
+        <p className="text-xs md:text-sm font-semibold text-[#E5F6FC]">
+          {BRAND_SLOGAN_25}
+        </p>
+        <p className="text-xs md:text-sm font-bold tracking-wider text-[#CBE7F2]/85">
           {subtitle}
         </p>
       </div>
@@ -326,11 +331,12 @@ export class TvErrorBoundary extends React.Component<TvErrorBoundaryProps, TvErr
           className="absolute inset-0 w-full h-full bg-[#003E58] flex flex-col items-center justify-center gap-5 text-white select-none z-[99999] px-8 text-center"
           role="alert"
         >
-          <div className="w-20 h-20 rounded-2xl bg-white border-2 border-[#A8D419] shadow-xl flex items-center justify-center overflow-hidden">
+          <div className="w-20 h-20 rounded-2xl bg-[#017389] border-2 border-[#A8D419] shadow-xl flex items-center justify-center overflow-hidden">
             <img
-              src={this.props.systemLogo || '/pwa-192x192.png'}
-              alt={this.props.systemName || 'Manupackaging'}
-              className="w-full h-full object-contain"
+              src={BRAND_LOGO_M_25}
+              alt="Manupackaging 25 Anos"
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover"
               onError={(e) => {
                 (e.currentTarget as HTMLImageElement).style.display = 'none';
               }}

@@ -10,7 +10,8 @@ import {
   ExternalLink, Check, DollarSign, Activity, Zap,
   Timer, Gauge, Scale, Sparkles, CheckSquare, Wrench, PlayCircle, LogOut, MonitorPlay, Pencil, BookOpen, Eye, Package
 } from 'lucide-react';
-import { Employee, RibbonCuttingEntry } from '../types';
+import { Employee, PersonnelLog, RibbonCuttingEntry, Vacation } from '../types';
+import { isOperatorOnVacation } from '../utils/vacationUtils';
 import {
   fetchCollectionSmartFromSupabase,
   saveKvCollectionToSupabase
@@ -131,6 +132,8 @@ interface ProductionBonusManagerProps {
   dashboardMonth?: string;
   onMonthChange?: (month: string) => void;
   wasteLimit?: number;
+  vacations?: Vacation[];
+  personnelLogs?: PersonnelLog[];
 }
 
 const MONTH_NAMES = [
@@ -345,7 +348,7 @@ const getIncidentTypeLabel = (type?: string, dateOrCycle?: string): string => {
     case 'advertencia_escrita': return 'Medida Disciplinar / Advertência (-100%)';
     case 'atraso_10min': return isNewRule ? 'RH: Atraso (-1% / 10min)' : 'Atraso (-1% / 10min)';
     case 'hora_extra_nao_autorizada': return isNewRule ? 'RH: Hora Extra Não Autorizada (-1% / 10min)' : 'Hora Extra Não Autorizada (-1% / 10min)';
-    case 'devolucao_externa': return isNewRule ? 'Erro Op.: Devolução Externa (-10%)' : 'Devolução Externa (-20%)';
+    case 'devolucao_externa': return isNewRule ? 'Erro operacional (-10%)' : 'Erro operacional (-20%)';
     case 'reclamacao_interna': return isNewRule ? 'Qualidade: Reclamação Interna (-20%)' : 'Reclamação Interna (-20%)';
     case 'materia_prima_molhada': return isNewRule ? 'Qualidade: Matéria-Prima Molhada (-20%)' : 'Matéria-Prima Molhada (-20%)';
     case 'mau_preenchimento': return 'Mau Preenchimento (-10%)';
@@ -381,7 +384,9 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
   loggedUser,
   dashboardMonth,
   onMonthChange,
-  wasteLimit
+  wasteLimit,
+  vacations = [],
+  personnelLogs = []
 }) => {
   const effectiveWasteLimit = wasteLimit !== undefined ? wasteLimit : 8.0;
   // Navigation tabs: 'overview' | 'teams_evolution' | 'payroll' | 'incidents'
@@ -734,7 +739,11 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
 
     const validCandidates = (employees || [])
       .filter(e => {
-        if (!e || e.status !== 'Ativo' || e.isSilenced) return false;
+        if (!e || e.isSilenced) return false;
+        const statusNorm = normalizeTextSimple(e.status);
+        const isAvailableBeforeOrAfterVacation =
+          statusNorm.includes('feria') && !isOperatorOnVacation(e, undefined, vacations, personnelLogs);
+        if (statusNorm !== 'ativo' && !isAvailableBeforeOrAfterVacation) return false;
         const normName = normalizePersonName(e.name);
         if (isPlaceholderEmployeeName(normName)) return false;
         return true;
@@ -924,7 +933,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
         rawNames: Array.from(excludedRawNames)
       }
     };
-  }, [employees]);
+  }, [employees, vacations, personnelLogs]);
 
   // Operator Consistency database (grouped by accent/case/whitespace-normalized operator name)
   // Refugo Eco A e Refugo Eco B (Eco BP marcado + Borra; Eco BM isento) são acompanhados separadamente
@@ -3322,7 +3331,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                             <optgroup label="1. Qualidade (20%), Erro Operacional (10%) &amp; Apontamento (10%)">
                               <option value="reclamacao_interna">⚠️ Qualidade: Reclamação Interna (-20% | Teto 20%)</option>
                               <option value="materia_prima_molhada">💧 Qualidade: Matéria-Prima Molhada (-20% | Teto 20%)</option>
-                              <option value="devolucao_externa">📦 Erro Operacional: Devolução Externa (-10% | Teto 10%)</option>
+                              <option value="devolucao_externa">📦 Erro operacional — Tudo relacionado a erro de operação: ação do operador na máquina, devolução externa e outros problemas de operação. (-10% | Teto 10%)</option>
                               <option value="mau_preenchimento">📝 Mau Preenchimento de Apontamento (-10% | Teto 10%)</option>
                             </optgroup>
                             <optgroup label="2. RH (10%), Segurança (10%) &amp; Faltas Eliminatórias (-100%)">
@@ -3356,7 +3365,7 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                             <optgroup label="1. Qualidade &amp; Apontamento (Regra Pré-Nov/2026)">
                               <option value="reclamacao_interna">⚠️ Reclamação Interna (-20%)</option>
                               <option value="materia_prima_molhada">💧 Matéria-Prima Molhada (-20%)</option>
-                              <option value="devolucao_externa">📦 Devolução Externa (-20%)</option>
+                              <option value="devolucao_externa">📦 Erro operacional — Tudo relacionado a erro de operação: ação do operador na máquina, devolução externa e outros problemas de operação. (-20%)</option>
                               <option value="uso_celular">📱 Uso de Celular (-20%)</option>
                               <option value="mau_preenchimento">📝 Mau Preenchimento de Apontamento (-10%)</option>
                             </optgroup>
@@ -3389,6 +3398,18 @@ export const ProductionBonusManager: React.FC<ProductionBonusManagerProps> = ({
                       })()}
                     </select>
                   </div>
+
+                  {incidentType === 'devolucao_externa' && (
+                    <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-950 space-y-1">
+                      <div className="font-black flex items-center gap-1.5 text-amber-900">
+                        <Package className="w-4 h-4 text-amber-700 shrink-0" />
+                        Erro operacional
+                      </div>
+                      <p className="text-[11px] text-amber-900 leading-snug">
+                        Tudo relacionado a erro de operação: ação do operador na máquina, devolução externa e outros problemas de operação.
+                      </p>
+                    </div>
+                  )}
 
                   {incidentType === 'informacao_falsa' && (
                     <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-900 space-y-1">

@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { saveSystemUserToSupabase } from '../lib/supabase';
 import { SystemUser, Employee, Collaborator, Vacation, PersonnelLog, Shift, ProductionEntry, RibbonCuttingEntry } from '../types';
+import { BRAND_LOGO_M_25, BRAND_SLOGAN_25 } from '../constants/brand25Years';
 import LaunchModal from './LaunchModal';
 import { triggerHaptic } from '../utils/haptics';
 
@@ -699,17 +700,14 @@ export const ExternalOperatorExtrusion: React.FC<ExternalOperatorExtrusionProps>
         {/* Header do Operador Autenticado */}
         <div className="w-full max-w-lg mx-auto flex items-center justify-between py-2 border-b border-slate-800 pb-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            {systemLogo ? (
+            <div className="w-9 h-9 rounded-xl bg-[#017389] flex items-center justify-center shrink-0 shadow-sm overflow-hidden">
               <img
-                src={systemLogo}
-                alt="Logo"
-                className="h-8 w-auto max-w-[110px] object-contain drop-shadow-md rounded-md"
+                src={BRAND_LOGO_M_25}
+                alt="Manupackaging 25 Anos"
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover"
               />
-            ) : (
-              <div className="w-8 h-8 rounded-xl bg-blue-600 flex items-center justify-center text-white font-black text-xs">
-                MP
-              </div>
-            )}
+            </div>
             <div className="min-w-0 truncate">
               <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block flex items-center gap-1">
                 {isEremaOp ? (
@@ -1032,33 +1030,35 @@ export const ExternalOperatorExtrusion: React.FC<ExternalOperatorExtrusionProps>
   return (
     <div className="fixed inset-0 w-screen h-screen bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950 flex flex-col justify-between overflow-y-auto p-4 sm:p-6 z-[99999]">
       {/* Top Header / Branding */}
-      <div className="w-full max-w-md mx-auto flex items-center justify-between py-2">
-        <div className="flex items-center gap-2.5">
-          {systemLogo ? (
-            <img
-              src={systemLogo}
-              alt="Logo da Empresa"
-              className="h-9 w-auto max-w-[130px] object-contain drop-shadow-md rounded-md"
-            />
-          ) : (
-            <div className="w-9 h-9 rounded-xl bg-blue-600 flex items-center justify-center text-white font-black text-sm shadow-md">
-              MP
+      <div className="w-full max-w-md mx-auto flex flex-col gap-2 py-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-[#017389] shadow-md shrink-0 overflow-hidden flex items-center justify-center">
+              <img
+                src={BRAND_LOGO_M_25}
+                alt="Manupackaging 25 Anos"
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover"
+              />
             </div>
-          )}
-          <div className="leading-tight">
-            <h1 className="text-xs sm:text-sm font-black text-white tracking-wider uppercase">
-              {systemName || 'CONTROLE DE PRODUÇÃO'}
-            </h1>
-            <p className="text-[10px] font-bold text-blue-400 uppercase tracking-widest flex items-center gap-1">
-              <Factory size={11} /> Chão de Fábrica • Apontamento
-            </p>
+            <div className="leading-tight min-w-0">
+              <h1 className="text-xs sm:text-sm font-black text-white tracking-wider uppercase truncate">
+                {systemName || 'CONTROLE DE PRODUÇÃO'}
+              </h1>
+              <p className="text-[10px] font-bold text-[#CBE7F2] uppercase tracking-widest flex items-center gap-1 truncate">
+                <Factory size={11} className="text-[#C5F028] shrink-0" /> Chão de Fábrica • Apontamento
+              </p>
+            </div>
           </div>
-        </div>
 
-        <div className="flex items-center gap-1 bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 rounded-full text-[9px] font-bold text-emerald-400">
+        <div className="flex items-center gap-1 bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 rounded-full text-[9px] font-bold text-emerald-400 shrink-0">
           <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
           <span>Online</span>
         </div>
+        </div>
+        <p className="text-[10.5px] font-semibold text-[#CBE7F2] text-center">
+          {BRAND_SLOGAN_25}
+        </p>
       </div>
 
       {/* Main Login Card */}

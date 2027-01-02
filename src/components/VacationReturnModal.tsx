@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { X, Calendar, Clock, Check, AlertCircle, User, Briefcase, Palmtree, ArrowRight, UserCheck, RefreshCw } from 'lucide-react';
 import { Employee } from '../types';
+import { isOperatorOnVacation } from '../utils/vacationUtils';
 
 interface VacationReturnModalProps {
   isOpen: boolean;
@@ -230,7 +231,7 @@ export const VacationReturnModal: React.FC<VacationReturnModalProps> = ({
                     >
                       <option value="">-- Sem substituto (manter como vaga temporária) --</option>
                       {availableEmployees
-                        .filter(e => e.id !== employee.id && e.status === 'Ativo')
+                        .filter(e => e.id !== employee.id && (e.status === 'Ativo' || (e.status === 'Férias' && !isOperatorOnVacation(e))))
                         .map(e => (
                           <option key={e.id} value={e.id}>
                             {e.name} ({e.role} • {e.sector} - {e.machine} • Turno {e.shift})
